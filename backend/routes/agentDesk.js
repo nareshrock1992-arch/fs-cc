@@ -3,6 +3,7 @@ import { requireAgentAuth } from '../middleware/auth.js';
 import { asyncHandler }     from '../utils/asyncHandler.js';
 import * as desk from '../controllers/agentDeskController.js';
 import * as wrapupDesk from '../controllers/agentWrapupController.js';
+import { agentColleagues } from '../controllers/agentColleaguesController.js';
 import { createLoginLimiter } from '../middleware/loginLimiter.js';
 import { config } from '../config/index.js';
 import { modeAllowsWebrtc } from '../utils/telephony.js';
@@ -21,6 +22,8 @@ router.get('/queues',      asyncHandler(desk.agentQueues));
 router.get('/calls',       asyncHandler(desk.agentCalls));
 router.get('/performance', asyncHandler(desk.agentPerformance));
 router.get('/esl-status',  asyncHandler(desk.eslStatus));
+// Colleagues directory with live presence (M8; read-only, agent JWT)
+router.get('/colleagues',  asyncHandler(agentColleagues));
 
 // Browser phone (CP3). The route does not exist at all for EXTERNAL_PBX customers.
 if (modeAllowsWebrtc(config.telephony?.mode)) {

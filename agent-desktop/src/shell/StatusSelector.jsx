@@ -16,10 +16,16 @@ export function statusLevel(status) {
   return 'off';
 }
 
-export default function StatusSelector({ currentStatus, breakName, breakCodes, onStatusChange, onError, availableBlockedReason = null }) {
+export default function StatusSelector({ currentStatus, breakName, breakCodes, onStatusChange, onError, availableBlockedReason = null, openRequest = 0 }) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(null);
   const ref = useRef(null);
+  // Keyboard shortcut "Not ready" (M8): open the menu so the agent picks a break reason.
+  useEffect(() => {
+    if (!openRequest) return;
+    setOpen(true);
+    setTimeout(() => ref.current?.querySelector('[role=menuitem]:not([disabled])')?.focus(), 0);
+  }, [openRequest]);
 
   useEffect(() => {
     if (!open) return undefined;
