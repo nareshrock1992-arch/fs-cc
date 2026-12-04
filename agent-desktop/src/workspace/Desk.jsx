@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import CurrentBreakPanel from '../components/CurrentBreakPanel.jsx';
 import CallHistory from '../components/CallHistory.jsx';
@@ -18,6 +18,12 @@ import PhoneConnectionStatus from '../shell/PhoneConnectionStatus.jsx';
 import { phonePresence, availableBlockedReason, showRecoveryPrompt, PHONE } from '../features/softphone/presence.js';
 import InteractionWorkspace from './InteractionWorkspace.jsx';
 import CallStrip from './CallStrip.jsx';
+import ColleaguesPanel from '../colleagues/ColleaguesPanel.jsx';
+import ShortcutHelp from '../shortcuts/ShortcutHelp.jsx';
+import { shortcutFor, allowedActions } from '../shortcuts/shortcuts.js';
+import { startRingAlert } from '../alerts/ringAlert.js';
+import RingAlertOffer from '../alerts/RingAlertOffer.jsx';
+import { api } from '../api/client.js';
 import {
   CustomerPanel, QueueSummary, ActivityStrip, NotReachableBanner,
 } from './ContextPanels.jsx';
@@ -72,9 +78,59 @@ export default function Desk({ phone, data, actions, theme, nav }) {
   // supervisor switched the phone off; hide it once the call is over.
   const showConsole = usesBrowserPhone && Boolean(phone) && (!webrtcRevoked || callOnPhone);
 
+  // ── M8: keyboard shortcuts, help overlay, hidden-tab ring alert ─────────────
+  const interaction = result.interaction;
+  const ixStatus = interaction?.status;
+  const controllable = Boolean(showConsole && interaction?.controllable);
+  const ringingHere = controllable && ixStatus === 'ringing';
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [statusMenuRequest, setStatusMenuRequest] = useState(0);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+  const shortcutCtx = useRef(null);
+  shortcutCtx.current = {
+    phone, ringingHere,
+    inCall: controllable && (ixStatus === 'connected' || ixStatus === 'held'),
+    progressing: controllable && ['dialing', 'ringing-out', 'connecting'].includes(ixStatus),
+    consulting: Boolean(phone?.state?.consult && phone.state.consult.status !== 'ended' && phone?.state?.call),
+    agentStatus, readyBlocked: blockedReason,
+  };
+  useEffect(() => {
+    const onKey = async (e) => {
+      const action = shortcutFor(e);
+      if (!action) return;
+      const ctx = shortcutCtx.current;
+      if (!allowedActions(ctx)[action]) return;
+      e.preventDefault();
+      const p = ctx.phone;
+      switch (action) {
+        case 'help': setHelpOpen((o) => !o); break;
+        case 'answer': p?.answer(); break;
+        case 'hangup': if (ctx.ringingHere) p?.reject(); else p?.hangup(); break;
+        case 'mute': p?.toggleMute(); break;
+        case 'hold': p?.toggleHold(); break;
+        case 'notReady': setStatusMenuRequest((n) => n + 1); break;
+        case 'ready':
+          try { const r = await api.setStatus('Available'); onStatusChange(r.status ?? 'Available'); }
+          catch (err) { setToast(err.message || 'Failed to change status'); }
+          break;
+        default: break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads the latest state through shortcutCtx
+
+  // A call ringing on this browser phone while the tab is in the background:
+  // flash the tab title and show one notification (if the agent allowed it).
+  useEffect(() => {
+    if (!ringingHere) return undefined;
+    return startRingAlert({ caller: interaction?.name || interaction?.number, queue: interaction?.queue });
+  }, [ringingHere, interaction?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const context = (
     <>
       <CustomerPanel interaction={result.interaction} />
+      <ColleaguesPanel phone={showConsole ? phone : null} interaction={result.interaction} />
       <QueueSummary queues={queues} />
     </>
   );
@@ -99,6 +155,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
           onStatusChange={onStatusChange}
           onError={setToast}
           availableBlockedReason={blockedReason}
+          openRequest={statusMenuRequest}
         />
       }
     >
@@ -118,6 +175,8 @@ export default function Desk({ phone, data, actions, theme, nav }) {
         <IncomingCallNotification interaction={result.interaction} phone={showConsole ? phone : null} />
       )}
 
+      <ShortcutHelp open={helpOpen} onClose={closeHelp} />
+      {showConsole && presence.key === PHONE.REGISTERED && <RingAlertOffer />}
       {webrtcRevoked && <PhoneDisabledNotice inCall={callOnPhone} />}
       {recovered && <PhoneRecoveredPrompt onAvailable={onReturnFromBreak} />}
       {notReachable && <NotReachableBanner extension={phone?.eligibility?.extension || agent?.avaya_extension} />}
@@ -185,7 +244,10 @@ export default function Desk({ phone, data, actions, theme, nav }) {
       {view === 'calls' && <CallHistory />}
       {view === 'breaks' && <BreakHistory breakCodes={breakCodes} />}
 
-      <p className="text-[0.6875rem] text-ink-faint text-center pt-2">CC Version 1.0.0 · © Naresh — All Rights Reserved</p>
+      <p className="text-[0.6875rem] text-ink-faint text-center pt-2">
+        <button type="button" className="underline-offset-2 hover:underline hover:text-ink-dim" onClick={() => setHelpOpen(true)}>Keyboard shortcuts (?)</button>
+        {' · '}CC Version 1.0.0 · © Naresh — All Rights Reserved
+      </p>
     </AppShell>
   );
 }
