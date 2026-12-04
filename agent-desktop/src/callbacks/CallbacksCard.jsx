@@ -76,7 +76,10 @@ export default function CallbacksCard({ interaction, onDial, scheduleRequest }) 
     if (!result) { setMessage({ tone: 'error', text: 'Choose how the call went.' }); return; }
     setBusy('attempt'); setMessage(null);
     try {
-      const r = await api.callbackAttempt(mineActive.id, result, note.trim());
+      const doneId = mineActive.id;
+      const r = await api.callbackAttempt(doneId, result, note.trim());
+      // Drop the claim locally too, so the form does not flash back before the reload returns.
+      setData((d) => (d ? { ...d, callbacks: d.callbacks.map((x) => (x.id === doneId ? { ...x, calling_by_me: false } : x)) } : d));
       setActive(null); setResult(''); setNote('');
       const text = r.status === 'completed' ? 'Callback completed.'
         : r.status === 'failed' ? 'No more attempts — callback closed.'
@@ -93,7 +96,7 @@ export default function CallbacksCard({ interaction, onDial, scheduleRequest }) 
     setScheduling({
       number: interaction?.number || '',
       name: interaction?.name || '',
-      queue: interaction?.queue || "",
+      queue: interaction?.queue || '',
       origin_call_uuid: interaction?.callUuid,
     });
   };

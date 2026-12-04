@@ -112,6 +112,23 @@ describe('queue form — Callbacks section', () => {
     expect(m.cbSave).toHaveBeenCalledWith('billing', { ...CALLBACK_DEFAULTS, max_attempts: 5 });
   });
 
+  it('a late answer for the previously opened queue never fills the current form', async () => {
+    const S = { name: 'support', display_name: 'Support', strategy: 'longest-idle-agent', max_wait_time: 300, max_queue_size: 50, sla_seconds: 20 };
+    m.queues.mockResolvedValue([Q, S]); m.agents.mockResolvedValue([]); m.drift.mockResolvedValue(null);
+    let answerBilling;
+    m.cbGet.mockImplementation((name) => (name === 'billing'
+      ? new Promise((r) => { answerBilling = r; })
+      : Promise.resolve({ ...CALLBACK_DEFAULTS, max_attempts: 4 })));
+    await render(createElement(Queues));
+    await act(async () => { document.querySelector('[aria-label="Edit queue Billing"]').click(); });
+    await act(async () => { button('Cancel').click(); });
+    await act(async () => { document.querySelector('[aria-label="Edit queue Support"]').click(); });
+    await flush();
+    await act(async () => { answerBilling({ ...CALLBACK_DEFAULTS, max_attempts: 9 }); });
+    await flush();
+    expect(document.querySelector('fieldset[aria-label="Callbacks"] input[type="number"]').value).toBe('4');
+  });
+
   it('settings that could not be loaded are not overwritten', async () => {
     m.queues.mockResolvedValue([Q]); m.agents.mockResolvedValue([]); m.drift.mockResolvedValue(null);
     m.cbGet.mockRejectedValue(new Error('down'));

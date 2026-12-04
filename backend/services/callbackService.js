@@ -80,7 +80,7 @@ export function validateSettings(body, current = DEFAULT_SETTINGS) {
 
   for (const k of ['agent_callbacks_enabled', 'calling_hours_enabled']) {
     if (b[k] === undefined) continue;
-    if (typeof b[k] !== 'boolean') errors.push(`${k} must be true or false`);
+    if (typeof b[k] !== 'boolean') errors.push(`${k === 'agent_callbacks_enabled' ? 'Agents can schedule callbacks' : 'Only call back during calling hours'} must be on or off`);
     else v[k] = b[k];
   }
   const words = {

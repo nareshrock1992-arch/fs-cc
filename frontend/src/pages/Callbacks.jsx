@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Callbacks as CallbacksApi, Queues as QueuesApi } from '../api/client.js';
 import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
@@ -54,11 +54,15 @@ export default function Callbacks() {
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(null);
 
+  // Only the newest request may update the table (a slow refresh never replaces a newer filter).
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
-      setData(await CallbacksApi.list({ status, queue: queue || undefined }));
-      setError(null);
-    } catch (err) { setError(err.response?.data?.error || err.message); }
+      const r = await CallbacksApi.list({ status, queue: queue || undefined });
+      if (mine !== seq.current) return;
+      setData(r); setError(null);
+    } catch (err) { if (mine === seq.current) setError(err.response?.data?.error || err.message); }
   }, [status, queue]);
 
   useEffect(() => { load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);

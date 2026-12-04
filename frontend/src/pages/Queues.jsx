@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, Users2, X, Layers } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth.js';
 import { Queues as QueuesApi, Agents as AgentsApi } from '../api/client.js';
@@ -45,6 +45,7 @@ export default function Queues() {
   const [cbSettings, setCbSettings] = useState(CALLBACK_DEFAULTS);
   const [cbZone, setCbZone]         = useState(null);
   const [cbLoadError, setCbLoadError] = useState(false);
+  const cbFor = useRef(null);
 
   const [tierQueue, setTierQueue]         = useState(null);
   const [tierAgentToAdd, setTierAgentToAdd] = useState('');
@@ -71,6 +72,7 @@ export default function Queues() {
     setEditingName(null);
     setForm(EMPTY_FORM);
     setFormError(null);
+    cbFor.current = null;
     setCbSettings(CALLBACK_DEFAULTS); setCbZone(null); setCbLoadError(false);
     setModalOpen(true);
   }
@@ -83,9 +85,11 @@ export default function Queues() {
     setFormError(null);
     setCbSettings(null); setCbZone(null); setCbLoadError(false);
     setModalOpen(true);
+    // Ignore a late answer for a queue that is no longer the one being edited.
+    cbFor.current = q.name;
     QueuesApi.callbackSettings(q.name)
-      .then((s) => { setCbSettings(callbackPayload(s)); setCbZone(s?.effective_timezone || null); })
-      .catch(() => { setCbSettings(null); setCbLoadError(true); });
+      .then((s) => { if (cbFor.current !== q.name) return; setCbSettings(callbackPayload(s)); setCbZone(s?.effective_timezone || null); })
+      .catch(() => { if (cbFor.current !== q.name) return; setCbSettings(null); setCbLoadError(true); });
   }
 
   async function handleSave(e) {

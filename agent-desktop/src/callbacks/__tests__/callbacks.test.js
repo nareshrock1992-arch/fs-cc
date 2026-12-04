@@ -108,6 +108,21 @@ describe('CallbacksCard', () => {
     expect(host.textContent).toContain('We will try again');
   });
 
+  it('after a page reload the outcome form returns; after Save it does not flash back while reloading', async () => {
+    const calling = { ...DATA, callbacks: [{ ...DATA.callbacks[0], calling_by_me: true }] };
+    api.callbacks.mockResolvedValueOnce(calling).mockReturnValue(new Promise(() => {})); // reload never answers
+    api.callbackAttempt.mockResolvedValue({ status: 'completed', attempts: 2 });
+    await render(createElement(CallbacksCard, { interaction: null, onDial: vi.fn() }));
+    await flush();
+    expect(host.querySelector('form[aria-label="How did it go"]')).toBeTruthy();
+    await click(byText('button', 'Reached'));
+    await click(byText('button', 'Save'));
+    await flush();
+    expect(api.callbackAttempt).toHaveBeenCalledWith(7, 'reached', '');
+    expect(host.querySelector('form[aria-label="How did it go"]')).toBeNull();
+    expect(host.textContent).toContain('Callback completed.');
+  });
+
   it('a colleague already calling → plain message from the server', async () => {
     api.callbacks.mockResolvedValue(DATA);
     api.claimCallback.mockRejectedValue(new Error('Tom Becker is calling this customer'));

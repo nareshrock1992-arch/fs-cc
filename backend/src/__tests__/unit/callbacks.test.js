@@ -135,7 +135,7 @@ describe('settings', () => {
     expect(validateSettings({ calling_start: '18:00', calling_end: '09:00' }).errors[0]).toMatch(/end after they start/);
     expect(validateSettings({ calling_timezone: 'Mars/Base' }).errors[0]).toMatch(/time zone/);
     expect(validateSettings({ default_owner: 'boss' }).errors[0]).toMatch(/queue/);
-    expect(validateSettings({ agent_callbacks_enabled: 'yes' }).errors[0]).toMatch(/true or false/);
+    expect(validateSettings({ agent_callbacks_enabled: 'yes' }).errors[0]).toBe('Agents can schedule callbacks must be on or off');
   });
   it('partial update merges over current values', () => {
     const { value } = validateSettings({ max_attempts: 5, calling_timezone: '' }, { ...DUBAI });
@@ -269,7 +269,9 @@ describe('agent API', () => {
     expect(res.body).toMatchObject({ status: 'failed', attempts: 3, max_attempts: 3, next_attempt_at: null });
     expect(upd.mock.calls[0][1].slice(0, 5)).toEqual(['agent_1', 7, 'failed', 3, 'no_answer']);
     expect(upd.mock.calls[0][1][7]).toBe(2);           // optimistic check on the old attempts
-    expect(log.mock.calls[0][1]).toEqual([7, 'agent_1', 'no_answer', 'voicemail full']);
+    expect(upd.mock.calls[0][1][8]).toBe('voicemail full');  // note goes into the history row
+    expect(upd.mock.calls[0][0]).toMatch(/WITH upd AS \(\s*UPDATE callbacks[\s\S]*INSERT INTO callback_attempts[\s\S]*FROM upd/);  // one statement
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('attempt: bad result 400; not claimed 409; changed meanwhile 409 without logging', async () => {
@@ -292,10 +294,15 @@ describe('agent API', () => {
   });
 
   it('cancel: only own personal callbacks or ones the agent scheduled', async () => {
-    sqlRouter([['UPDATE callbacks c', (sql, p) => { expect(sql).toMatch(/owner_agent_id = \$1 OR \(c\.source = 'agent' AND c\.created_by = \$1\)/); return { rows: [] }; }]]);
+    sqlRouter([['UPDATE callbacks c', (sql, p) => {
+      expect(sql).toMatch(/owner_agent_id = \$1 OR \(c\.source = 'agent' AND c\.created_by = \$1\)/);
+      // never while a colleague is calling this customer
+      expect(sql).toMatch(/NOT \(c\.claimed_by IS NOT NULL AND c\.claimed_by <> \$1 AND c\.claim_until > now\(\)\)/);
+      return { rows: [] }; }]]);
     const res = makeRes();
     await agentCancelCallback(req({ params: { id: '7' } }), res);
     expect(res.statusCode).toBe(409);
+    expect(res.body.error).toMatch(/no colleague is calling/);
   });
 });
 

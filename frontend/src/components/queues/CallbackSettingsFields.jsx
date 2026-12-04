@@ -111,7 +111,7 @@ export default function CallbackSettingsFields({ value, onChange, businessZone }
           <input type="checkbox" disabled /> Let callers request a callback while waiting (“keep your place”)
         </label>
         <p className="text-xs">Caller ID for callbacks: uses the agent’s normal outbound caller ID.</p>
-        <p className="text-xs">Needs phone-system setup — coming in a later step, after approval.</p>
+        <p className="text-xs">Coming soon — needs phone-system setup.</p>
       </div>
     </fieldset>
   );

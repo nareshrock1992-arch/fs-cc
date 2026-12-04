@@ -187,22 +187,24 @@ export async function agentRecordAttempt(req, res) {
   const settings = await loadSettings(cb.queue_id);
   const next = applyResult(cb, b.result, settings);
   const closed = next.status !== 'pending';
+  // One statement: the callback update and its history row succeed or fail together.
   const { rows: upd } = await query(
-    `UPDATE callbacks
-        SET status = $3, attempts = $4, last_result = $5, last_attempt_at = now(),
-            next_attempt_at = COALESCE($6, next_attempt_at),
-            claimed_by = NULL, claim_until = NULL,
-            closed_at = CASE WHEN $7 THEN now() ELSE NULL END,
-            closed_by = CASE WHEN $7 THEN $1 ELSE NULL END
-      WHERE id = $2 AND status = 'pending' AND claimed_by = $1 AND attempts = $8
-      RETURNING id`,
+    `WITH upd AS (
+       UPDATE callbacks
+          SET status = $3, attempts = $4, last_result = $5, last_attempt_at = now(),
+              next_attempt_at = COALESCE($6, next_attempt_at),
+              claimed_by = NULL, claim_until = NULL,
+              closed_at = CASE WHEN $7 THEN now() ELSE NULL END,
+              closed_by = CASE WHEN $7 THEN $1 ELSE NULL END
+        WHERE id = $2 AND status = 'pending' AND claimed_by = $1 AND attempts = $8
+        RETURNING id)
+     INSERT INTO callback_attempts (callback_id, agent_id, result, note)
+     SELECT id, $1, $5, $9 FROM upd
+     RETURNING callback_id`,
     [me, id, next.status, next.attempts, b.result,
-      next.next_attempt_at ? new Date(next.next_attempt_at) : null, closed, Number(cb.attempts) || 0]);
+      next.next_attempt_at ? new Date(next.next_attempt_at) : null, closed, Number(cb.attempts) || 0, note || null]);
   if (!upd[0]) return res.status(409).json({ error: 'This callback changed meanwhile. Refresh and try again.' });
 
-  await query(
-    `INSERT INTO callback_attempts (callback_id, agent_id, result, note) VALUES ($1,$2,$3,$4)`,
-    [id, me, b.result, note || null]);
   res.json({
     id, status: next.status, attempts: next.attempts, max_attempts: settings.max_attempts,
     next_attempt_at: next.next_attempt_at ? new Date(next.next_attempt_at).toISOString() : null,
@@ -219,7 +221,10 @@ export async function agentCancelCallback(req, res) {
         SET status = 'cancelled', closed_at = now(), closed_by = $1, claimed_by = NULL, claim_until = NULL
       WHERE c.id = $2 AND c.status = 'pending' AND ${VISIBLE}
         AND (c.owner_agent_id = $1 OR (c.source = 'agent' AND c.created_by = $1))
+        AND NOT (c.claimed_by IS NOT NULL AND c.claimed_by <> $1 AND c.claim_until > now())
       RETURNING c.id`, [me, id]);
-  if (!rows[0]) return res.status(409).json({ error: 'You can only cancel your own open callbacks' });
+  if (!rows[0]) {
+    return res.status(409).json({ error: 'You can only cancel your own open callbacks that no colleague is calling right now' });
+  }
   res.json({ id, status: 'cancelled' });
 }
