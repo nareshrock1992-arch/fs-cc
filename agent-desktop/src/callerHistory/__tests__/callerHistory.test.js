@@ -76,6 +76,19 @@ describe('CallerHistoryCard', () => {
     expect(host.querySelector('[aria-label="Full note"]').textContent).toBe('Wants a refund\nTicket 4471 raised');
     await act(async () => b.click());
     expect(host.querySelector('[aria-label="Full note"]')).toBeNull();
+    // keyboard: a real <button>, so Enter/Space work natively; it is focusable
+    expect(b.tagName).toBe('BUTTON');
+    expect(b.getAttribute('type')).toBe('button');
+    b.focus();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it('shows at most what the API returns (API caps at 5) and the count from calls_30d', async () => {
+    const five = Array.from({ length: 5 }, (_, i) => ({ started_at: '2026-12-0' + (i + 1) + 'T10:00:00Z', queue: 'Q', agent: 'A', talk_seconds: 10, answered: true, outcome: null, notes: null }));
+    callerHistory.mockResolvedValue({ calls_30d: 12, calls: five });
+    await render(createElement(CallerHistoryCard, { interaction: { id: 'i9', number: '0501234567', status: 'ringing' } }));
+    expect(rows()).toHaveLength(5);
+    expect(host.textContent).toContain('12 calls in the last 30 days');
   });
 
   it('empty state: "First call from this number"', async () => {
