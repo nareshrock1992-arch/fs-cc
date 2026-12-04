@@ -132,6 +132,16 @@ describe('ColleaguesPanel', () => {
     expect(btn('Transfer to Amy Free').disabled).toBe(true);
   });
 
+  it('shows a failed transfer in the panel, caller still connected', async () => {
+    const p = phone();
+    p.state.call.transfer = { status: 'failed', target: '1002', reason: 'Busy' };
+    await act(async () => root.render(createElement(ColleaguesPanel, { phone: p, interaction: talking })));
+    await flush();
+    const st = host.querySelector('[aria-label="Colleague transfer status"]');
+    expect(st.textContent).toBe('Transfer to 1002 failed: Busy. The caller is still with you.');
+    expect(btn('Transfer to Amy Free').disabled).toBe(false); // can try someone else
+  });
+
   it('shows a plain error when the list cannot load', async () => {
     apiMock.colleagues.mockRejectedValue(new Error('HTTP 500'));
     await act(async () => root.render(createElement(ColleaguesPanel, {})));
