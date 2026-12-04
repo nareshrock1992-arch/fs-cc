@@ -41,7 +41,7 @@ export function startRingAlert(info = {}, { doc = globalThis.document, win = glo
   let note = null;
   let on = false;
 
-  const begin = () => {
+  const startFlash = () => {
     if (timer) return;
     timer = win.setInterval(() => { on = !on; doc.title = on ? flashText : original; }, FLASH_MS);
     on = true; doc.title = flashText;
@@ -60,10 +60,10 @@ export function startRingAlert(info = {}, { doc = globalThis.document, win = glo
     doc.title = original;
     if (note) { try { note.close(); } catch { /* ignore */ } note = null; }
   };
-  const onVisibility = () => { if (doc.hidden) begin(); else end(); };
+  const onVisibility = () => { if (doc.hidden) startFlash(); else end(); };
 
   doc.addEventListener('visibilitychange', onVisibility);
-  if (doc.hidden) begin();
+  if (doc.hidden) startFlash();
   return () => {
     doc.removeEventListener('visibilitychange', onVisibility);
     end();
