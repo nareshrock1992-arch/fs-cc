@@ -49,7 +49,9 @@ describe('GET /agent-desk/caller-history', () => {
     const res = makeRes();
     await agentCallerHistory({ agentId: 'alice', query: { number: '+971 50-123-4567' } }, res);
     const [sql, params] = query.mock.calls[0];
-    expect(params).toEqual(['971501234567']);
+    expect(params).toEqual(['971501234567', 'alice']);
+    expect(sql).toContain('x.agent_id = $2 OR EXISTS');
+    expect(sql).toMatch(/agent_tiers/);
     expect(sql).toContain(`interval '${WINDOW_DAYS} days'`);
     expect(sql).toMatch(/c\.end_time IS NOT NULL/);
     expect(sql).toMatch(/'inbound'/);
@@ -59,25 +61,29 @@ describe('GET /agent-desk/caller-history', () => {
     expect(res.body).toEqual({ calls_30d: 0, calls: [] });
   });
 
-  it('returns only the card fields; unanswered calls have no agent/duration', async () => {
+  it('returns only the card fields; unanswered calls have no agent/duration; notes only from my queues or my calls', async () => {
     query.mockResolvedValue({ rows: [
       { total: '7', start_time: '2026-12-03T14:12:00Z', agent_answer_time: '2026-12-03T14:12:20Z', talk_seconds: 271,
-        queue: 'Sales', agent: 'Priya Shah', outcome: 'Billing question', notes: 'Refund promised',
+        queue: 'Sales', agent: 'Priya Shah', outcome: 'Billing question', notes: 'Refund promised', note_shared: true,
         call_uuid: 'secret-uuid', ani: '0501234567' },
       { total: '7', start_time: '2026-11-28T09:40:00Z', agent_answer_time: null, talk_seconds: 0,
-        queue: 'Sales', agent: 'bob', outcome: null, notes: null },
+        queue: 'Sales', agent: 'bob', outcome: null, notes: null, note_shared: false },
+      { total: '7', start_time: '2026-11-20T09:00:00Z', agent_answer_time: '2026-11-20T09:00:10Z', talk_seconds: 30,
+        queue: 'Billing', agent: 'Carol', outcome: 'Resolved', notes: 'Card ending 1234 replaced', note_shared: false },
     ] });
     const res = makeRes();
     await agentCallerHistory({ agentId: 'alice', query: { number: '0501234567' } }, res);
     expect(res.body.calls_30d).toBe(7);
     expect(res.body.calls).toEqual([
       { started_at: '2026-12-03T14:12:00Z', queue: 'Sales', agent: 'Priya Shah', talk_seconds: 271,
-        answered: true, outcome: 'Billing question', notes: 'Refund promised' },
+        answered: true, outcome: 'Billing question', notes: 'Refund promised', note_hidden: false },
       { started_at: '2026-11-28T09:40:00Z', queue: 'Sales', agent: null, talk_seconds: null,
-        answered: false, outcome: null, notes: null },
+        answered: false, outcome: null, notes: null, note_hidden: false },
+      { started_at: '2026-11-20T09:00:00Z', queue: 'Billing', agent: 'Carol', talk_seconds: 30,
+        answered: true, outcome: 'Resolved', notes: null, note_hidden: true },
     ]);
     for (const c of res.body.calls) {
-      expect(Object.keys(c).sort()).toEqual(['agent', 'answered', 'notes', 'outcome', 'queue', 'started_at', 'talk_seconds']);
+      expect(Object.keys(c).sort()).toEqual(['agent', 'answered', 'note_hidden', 'notes', 'outcome', 'queue', 'started_at', 'talk_seconds']);
     }
   });
 });

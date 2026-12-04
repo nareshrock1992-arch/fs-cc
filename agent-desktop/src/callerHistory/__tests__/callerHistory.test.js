@@ -91,6 +91,16 @@ describe('CallerHistoryCard', () => {
     expect(host.textContent).toContain('12 calls in the last 30 days');
   });
 
+  it('note from another team: says so, shows no text and is not expandable', async () => {
+    callerHistory.mockResolvedValue({ calls_30d: 1, calls: [
+      { started_at: '2026-11-20T09:00:00Z', queue: 'Billing', agent: 'Carol', talk_seconds: 30, answered: true,
+        outcome: 'Resolved', notes: null, note_hidden: true },
+    ] });
+    await render(createElement(CallerHistoryCard, { interaction: { id: 'h1', number: '0501234567', status: 'ringing' } }));
+    expect(rows()[0].textContent).toContain('Note kept by another team');
+    expect(host.querySelectorAll('li button')).toHaveLength(0);
+  });
+
   it('empty state: "First call from this number"', async () => {
     callerHistory.mockResolvedValue({ calls_30d: 0, calls: [] });
     await render(createElement(CallerHistoryCard, { interaction: { id: 'i2', number: '+971 50 999 0000', status: 'ringing' } }));

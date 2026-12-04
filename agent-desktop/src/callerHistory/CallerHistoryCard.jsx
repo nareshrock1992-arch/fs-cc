@@ -23,6 +23,8 @@ export function notePreview(notes) {
  * Data: GET /agent-desk/caller-history (last 30 days, last 5 calls, all agents, M1
  * outcome + note). Numbers match by the desk's existing digits() rule (server side).
  * The live call is never listed: the API only returns calls that have ended.
+ * Notes are shared only from the agent's own queues or own calls (server decides);
+ * otherwise the row says so instead of showing the text.
  */
 export default function CallerHistoryCard({ interaction }) {
   const number = interaction?.number;
@@ -95,6 +97,9 @@ function CallRow({ call, open, onToggle }) {
         <span className="truncate">{call.queue || '—'} · {call.agent || '—'}</span>
         <span className="font-mono tabular-nums">{call.answered ? formatDuration(call.talk_seconds) : '—'}</span>
       </div>
+      {call.note_hidden && (
+        <p className="text-ink-faint">Note kept by another team</p>
+      )}
       {preview && !open && (
         <p className="flex items-center gap-1 text-ink-dim">
           <ChevronRight size={12} className="shrink-0" aria-hidden="true" />

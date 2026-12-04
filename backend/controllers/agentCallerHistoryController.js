@@ -7,7 +7,10 @@ import { query } from '../db/pool.js';
 // inbound calls came from the number in the last 30 days and the last 5 of them,
 // with queue, answering agent, talk time, M1 outcome and note. Agent JWT only
 // (router.use(requireAgentAuth)); single-tenant install (no tenant column), so the
-// scope is the whole install — the purpose of the card is to show colleagues' notes.
+// scope is the whole install for the call list. The free-text NOTE (may hold personal
+// details) follows least access: it is returned only when the call was in one of the
+// signed-in agent's own queues (agent_tiers) or the agent handled it; otherwise
+// notes = null and note_hidden = true. Outcome (a coded category) is always shown.
 //
 // Number matching reuses the desk's existing rule (agent-desktop/src/interactions/
 // correlate.js digits() + numbersCompatible()): strip "sip:" and "@domain", keep
@@ -30,7 +33,7 @@ export function callerDigits(value) {
 // it has no digits, so the digit filter removes it (same result as callerDigits()).
 const ANI_DIGITS = `ltrim(regexp_replace(split_part(COALESCE(c.ani, ''), '@', 1), '[^0-9]', '', 'g'), '0')`;
 
-// $1 = caller digits. "recent" is MATERIALIZED so the digit expression runs once per row
+// $1 = caller digits, $2 = signed-in agent_id (note visibility only). "recent" is MATERIALIZED so the digit expression runs once per row
 // (inlined, the planner repeats it in every OR branch). The window count is evaluated
 // before LIMIT, so calls_30d is the full count. Uses idx_calls_start_time; no new index.
 const CALLER_HISTORY_SQL = `
@@ -56,7 +59,12 @@ const CALLER_HISTORY_SQL = `
   SELECT x.total, x.start_time, x.agent_answer_time, x.talk_seconds,
          COALESCE(q.display_name, x.queue_name) AS queue,
          COALESCE(a.full_name, x.agent_id)      AS agent,
-         w.disposition_name AS outcome, w.notes
+         w.disposition_name AS outcome, w.notes,
+         (x.agent_id = $2 OR EXISTS (
+            SELECT 1 FROM agent_tiers t
+              JOIN agents me ON me.id = t.agent_id
+              JOIN queues mq ON mq.id = t.queue_id
+             WHERE me.agent_id = $2 AND mq.name = x.queue_name)) AS note_shared
     FROM matched x
     LEFT JOIN queues q        ON q.name = x.queue_name
     LEFT JOIN agents a        ON a.agent_id = x.agent_id
@@ -70,7 +78,7 @@ export async function agentCallerHistory(req, res) {
     return res.status(400).json({ error: 'A caller number with at least 3 digits is required' });
   }
 
-  const { rows } = await query(CALLER_HISTORY_SQL, [key]);
+  const { rows } = await query(CALLER_HISTORY_SQL, [key, req.agentId]);
   res.set('Cache-Control', 'no-store');
   res.json({
     calls_30d: rows.length ? Number(rows[0].total) : 0,
@@ -83,7 +91,8 @@ export async function agentCallerHistory(req, res) {
         talk_seconds: answered ? (Number(r.talk_seconds) || 0) : null,
         answered,
         outcome: r.outcome || null,
-        notes: r.notes || null,
+        notes: r.note_shared && r.notes ? r.notes : null,
+        note_hidden: Boolean(r.notes) && !r.note_shared,
       };
     }),
   });
