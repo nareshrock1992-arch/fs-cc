@@ -7,6 +7,9 @@ import Modal from '../components/Modal.jsx';
 import StatusLamp from '../components/StatusLamp.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary } from '../components/form.jsx';
+import CallbackSettingsFields, {
+  CALLBACK_DEFAULTS, callbackPayload, callbackSettingsError,
+} from '../components/queues/CallbackSettingsFields.jsx';
 
 const STRATEGIES = [
   { value: 'longest-idle-agent',          label: 'Longest Idle Agent' },
@@ -38,6 +41,10 @@ export default function Queues() {
   const [form, setForm]           = useState(EMPTY_FORM);
   const [saving, setSaving]       = useState(false);
   const [formError, setFormError] = useState(null);
+  // M8 part 3a: callback rules for the queue in the form (null while loading).
+  const [cbSettings, setCbSettings] = useState(CALLBACK_DEFAULTS);
+  const [cbZone, setCbZone]         = useState(null);
+  const [cbLoadError, setCbLoadError] = useState(false);
 
   const [tierQueue, setTierQueue]         = useState(null);
   const [tierAgentToAdd, setTierAgentToAdd] = useState('');
@@ -64,6 +71,7 @@ export default function Queues() {
     setEditingName(null);
     setForm(EMPTY_FORM);
     setFormError(null);
+    setCbSettings(CALLBACK_DEFAULTS); setCbZone(null); setCbLoadError(false);
     setModalOpen(true);
   }
 
@@ -73,23 +81,37 @@ export default function Queues() {
               maxWaitTime: q.max_wait_time, maxQueueSize: q.max_queue_size,
               agentNoAnswerStatus: q.agent_no_answer_status || 'On Break', slaSeconds: q.sla_seconds ?? 20 });
     setFormError(null);
+    setCbSettings(null); setCbZone(null); setCbLoadError(false);
     setModalOpen(true);
+    QueuesApi.callbackSettings(q.name)
+      .then((s) => { setCbSettings(callbackPayload(s)); setCbZone(s?.effective_timezone || null); })
+      .catch(() => { setCbSettings(null); setCbLoadError(true); });
   }
 
   async function handleSave(e) {
     e.preventDefault();
+    const cbError = cbSettings ? callbackSettingsError(cbSettings) : null;
+    if (cbError) { setFormError(cbError); return; }
     setSaving(true);
     setFormError(null);
+    let queueSaved = false;
     try {
       if (editingName) {
         await QueuesApi.update(editingName, form);
       } else {
         await QueuesApi.create(form);
       }
+      queueSaved = true;
+      // Callback rules are saved after the queue (they need the queue to exist).
+      // Not sent when they could not be loaded, so nothing is overwritten by accident.
+      if (cbSettings) await QueuesApi.saveCallbackSettings(editingName || form.name, callbackPayload(cbSettings));
       setModalOpen(false);
       await load();
     } catch (err) {
-      setFormError(err.response?.data?.error || err.message);
+      const msg = err.response?.data?.error || err.message;
+      setFormError(queueSaved ? `The queue was saved, but the callback settings were not: ${msg}` : msg);
+      if (queueSaved && !editingName) setEditingName(form.name);
+      if (queueSaved) load();
     } finally {
       setSaving(false);
     }
@@ -299,6 +321,11 @@ export default function Queues() {
               ))}
             </select>
           </FormField>
+          {cbSettings
+            ? <CallbackSettingsFields value={cbSettings} onChange={setCbSettings} businessZone={cbZone} />
+            : <p className="text-xs text-ink-dim border-t border-border pt-4">
+                {cbLoadError ? 'Callback settings could not be loaded; they are left unchanged.' : 'Loading callback settings…'}
+              </p>}
         </form>
       </Modal>}
 
