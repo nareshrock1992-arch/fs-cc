@@ -4,6 +4,8 @@
 --   monitor_gateway '<name>'  → FreeSWITCH calls sofia/gateway/<name>/<number>
 -- Existing rows keep NULL, so nothing changes for them.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS monitor_gateway VARCHAR(64);
+-- "+" plus up to 15 digits is 16 characters (018 made the column 15). Widening only; safe to re-run.
+ALTER TABLE users ALTER COLUMN monitor_extension TYPE VARCHAR(16);
 
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_monitor_gateway_chk;
 ALTER TABLE users ADD CONSTRAINT users_monitor_gateway_chk

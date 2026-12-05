@@ -75,6 +75,8 @@ describe('buildOriginate', () => {
     expect(m.validMonitorPhone('2001', null)).toBe(true);
     expect(m.validMonitorPhone('+2001', null)).toBe(false);
     expect(m.validMonitorPhone('+4915112345678', 'mobile_gw')).toBe(true);
+    expect(m.validMonitorPhone('+491511234567890', 'mobile_gw')).toBe(true);    // full E.164: + and 15 digits (16 chars, column is VARCHAR(16))
+    expect(m.validMonitorPhone('+4915112345678901', 'mobile_gw')).toBe(false);
     expect(m.validMonitorPhone('5001', 'gw/../x')).toBe(false);
     expect(m.validMonitorPhone('5001', 'gw,x=y')).toBe(false);
     expect(m.validMonitorPhone('50 01', 'gw')).toBe(false);
