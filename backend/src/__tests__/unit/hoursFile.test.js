@@ -391,6 +391,18 @@ describe('cc_hours.lua call flow (fake FreeSWITCH)', () => {
     const calls = runCall({ globals: { sounds_dir: SOUNDS }, files: { '/opt/freeswitch/var/lib/freeswitch/cc-hours/sales@default.hrs': hrs(true) } });
     expect(calls.at(-1)).toMatch(/decision=open/);
   });
+  it('no cc_hours_dir: reads <storage_dir>/cc-hours first (any FreeSWITCH layout), then the old folder', () => {
+    const st = '/usr/local/freeswitch/storage';
+    const calls = runCall({ globals: { sounds_dir: SOUNDS, storage_dir: st }, files: { [`${st}/cc-hours/sales@default.hrs`]: hrs(true) } });
+    expect(calls.at(-1)).toMatch(/decision=open/);
+    const old = runCall({ globals: { sounds_dir: SOUNDS, storage_dir: st }, files: { '/opt/freeswitch/var/lib/freeswitch/cc-hours/sales@default.hrs': hrs(true) } });
+    expect(old.at(-1)).toMatch(/decision=open/);
+  });
+  it('a set cc_hours_dir is the only folder used', () => {
+    const st = '/usr/local/freeswitch/storage';
+    const calls = runCall({ globals: { ...base, storage_dir: st }, files: { [`${st}/cc-hours/sales@default.hrs`]: hrs(false) } });
+    expect(calls.at(-1)).toMatch(/reason=no_file/);
+  });
   it('any script error → fails open (logged), never answered', () => {
     const calls = runCall({ globals: base, files: fileOf(hrs(false)), broken: true });
     expect(calls).toHaveLength(1);
