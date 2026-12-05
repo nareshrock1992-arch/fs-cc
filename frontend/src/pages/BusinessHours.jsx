@@ -170,9 +170,14 @@ function Editor({ id, onBack, onChanged }) {
   }
 
   async function afterClosure(msg) {
-    setDlg(null); setNotice(msg);
-    const s = await Schedules.get(saved.id);
-    setSaved(s); onChanged(null);
+    setDlg(null); setNotice(msg); setErr(null);
+    try {
+      const s = await Schedules.get(saved.id);
+      setSaved(s); onChanged(null);
+    } catch {
+      // The change itself was saved; only the refresh failed. Say so instead of reporting a failed save.
+      setErr('Saved, but the list could not be refreshed. Reload the page to see it.');
+    }
   }
   async function removeClosure(c) {
     if (!window.confirm(`Remove "${c.name}"?`)) return;

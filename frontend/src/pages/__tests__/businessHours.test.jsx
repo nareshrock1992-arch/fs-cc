@@ -158,6 +158,17 @@ describe('Business hours — editor', () => {
     expect(host.textContent).toContain('Added "Eid al-Fitr".');
   });
 
+  it('does not call a removed holiday a failure when only the refresh fails', async () => {
+    m.get.mockResolvedValueOnce(FULL).mockRejectedValueOnce(new Error('network'));
+    m.removeClosure.mockResolvedValue({});
+    await render();
+    await click(byLabel('Edit Main office hours'));
+    await click(byLabel('Remove Staff event'));
+    expect(m.removeClosure).toHaveBeenCalledWith(1, 5);
+    expect(host.textContent).not.toContain('Could not remove the holiday.');
+    expect(host.textContent).toContain('Saved, but the list could not be refreshed.');
+  });
+
   it('shows the API error inside the holiday dialog and keeps it open', async () => {
     m.get.mockResolvedValue(FULL);
     m.addClosure.mockRejectedValue({ response: { data: { error: 'A holiday cannot last more than 366 days.' } } });
