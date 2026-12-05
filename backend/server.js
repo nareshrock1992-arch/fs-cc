@@ -28,6 +28,7 @@ import agentDeskRoutes from './routes/agentDesk.js';
 import dispositionCodesRoutes from './routes/dispositionCodes.js';
 import activityRoutes  from './routes/activity.js';
 import callbacksRoutes from './routes/callbacks.js';
+import schedulesRoutes from './routes/schedules.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
 
 const app    = express();
@@ -74,6 +75,7 @@ app.use('/api/break-codes', breakCodesRoutes);
 app.use('/api/disposition-codes', dispositionCodesRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/callbacks', callbacksRoutes);
+app.use('/api/schedules', schedulesRoutes);
 
 // Customer telephony mode (CP3) — read-only, lets the admin UI show or hide the
 // per-agent browser-phone setting. Admin JWT required (requireAuth above).
