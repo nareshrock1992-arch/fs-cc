@@ -378,12 +378,14 @@ describe('cc_hours.lua call flow (fake FreeSWITCH)', () => {
     expect(missing.at(-1)).toBe('hangup');
     expect(missing.some((l) => l.includes('target_queue_missing'))).toBe(true);
   });
-  it('no file / stale → fails open with one WARNING line, never answered', () => {
+  it('no file → fails open with a quiet INFO line (queue without a schedule); stale → WARNING; never answered', () => {
     expect(runCall({ globals: base })).toEqual([
-      'set:cc_hours_checked=true', 'log:WARNING:[cc_hours] queue=sales@default decision=failopen reason=no_file',
+      'set:cc_hours_checked=true', 'log:INFO:[cc_hours] queue=sales@default decision=failopen reason=no_file',
     ]);
     const stale = hrs(true).replace(`valid_until=${NOW + 3600}`, `valid_until=${NOW - 1}`);
-    expect(runCall({ globals: base, files: fileOf(stale) }).at(-1)).toMatch(/decision=failopen reason=stale$/);
+    const staleCalls = runCall({ globals: base, files: fileOf(stale) });
+    expect(staleCalls.at(-1)).toMatch(/^log:WARNING:.*decision=failopen reason=stale$/);
+    expect(staleCalls.some((l) => l.startsWith('answer'))).toBe(false);
   });
   it('default hours folder when cc_hours_dir is not set', () => {
     const calls = runCall({ globals: { sounds_dir: SOUNDS }, files: { '/opt/freeswitch/var/lib/freeswitch/cc-hours/sales@default.hrs': hrs(true) } });
