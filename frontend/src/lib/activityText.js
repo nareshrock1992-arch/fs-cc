@@ -131,10 +131,16 @@ const HOURS_ENTITY = {
     return `Holiday ${q(n.name || r.entity_id)} ${verbOf(r.action)}${sched ? ` on business hours ${q(sched)}` : ''}${dayRange(n)}`;
   },
   queue_hours: (r) => {
+    // The backend logs only the fields that changed (QUEUE_HOURS_UPDATED), or QUEUE_HOURS_REMOVED.
     const nv = r.new_value || {};
-    if (!nv.schedule_id && !nv.schedule_name) return `Queue ${r.entity_id}: opening hours removed (always open)`;
+    if (verbOf(r.action) === 'deleted') return `Queue ${r.entity_id}: opening hours removed (always open)`;
+    const parts = [];
+    if (nv.schedule_id != null || nv.schedule_name) parts.push(`opening hours set to ${q(nv.schedule_name || `schedule ${nv.schedule_id}`)}`);
     const act = CLOSED_ACTION_WORDS[nv.closed_action];
-    return `Queue ${r.entity_id}: opening hours set to ${q(nv.schedule_name || `schedule ${nv.schedule_id}`)}${act ? `; when closed: ${act}${nv.closed_target ? ` ${nv.closed_target}` : ''}` : ''}`;
+    if (act) parts.push(`when closed: ${act}${nv.closed_target ? ` ${nv.closed_target}` : ''}`);
+    else if (nv.closed_target) parts.push(`closed target ${nv.closed_target}`);
+    if ('closed_message' in nv) parts.push('closed message changed');
+    return `Queue ${r.entity_id}: ${parts.length ? parts.join('; ') : 'opening hours updated'}`;
   },
 };
 

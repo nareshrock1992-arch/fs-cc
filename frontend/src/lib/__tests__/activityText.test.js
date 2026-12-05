@@ -72,8 +72,12 @@ describe('Activity log sentences (plain words, not field names)', () => {
     expect(describeActivity({ action: 'QUEUE_HOURS_UPDATED', entity_type: 'queue_hours', entity_id: 'billing@default',
       new_value: { schedule_id: 4, schedule_name: 'Main', closed_action: 'queue', closed_target: 'overnight@default' } }))
       .toBe('Queue billing@default: opening hours set to "Main"; when closed: go to another queue overnight@default');
-    expect(describeActivity({ action: 'QUEUE_HOURS_UPDATED', entity_type: 'queue_hours', entity_id: 'billing@default', new_value: { schedule_id: null } }))
+    expect(describeActivity({ action: 'QUEUE_HOURS_REMOVED', entity_type: 'queue_hours', entity_id: 'billing@default', new_value: { schedule_id: null } }))
       .toBe('Queue billing@default: opening hours removed (always open)');
+    // Only the changed fields are logged: a closed-action change alone must not read as "removed".
+    expect(describeActivity({ action: 'QUEUE_HOURS_UPDATED', entity_type: 'queue_hours', entity_id: 'billing@default',
+      new_value: { closed_action: 'number', closed_target: '+97142223333' } }))
+      .toBe('Queue billing@default: when closed: go to a number +97142223333');
     expect(describeActivity({ action: 'USER_PERMISSIONS_SET', entity_id: 'sara', new_value: { permissions: ['manage_business_hours'] } }))
       .toBe('User sara may now: manage business hours');
   });
