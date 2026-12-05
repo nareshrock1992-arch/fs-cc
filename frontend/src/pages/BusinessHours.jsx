@@ -7,7 +7,7 @@ import EmptyState from '../components/EmptyState.jsx';
 import HoursBadge from '../components/HoursBadge.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary } from '../components/form.jsx';
 import {
-  WEEK, isTime, isCloseTime, describeNextChange, formatRange, closureHours, usedByText, describeCheck,
+  WEEK, isTime, isCloseTime, describeNextChange, formatRange, closureHours, usedByText, describeCheck, phoneStatusLine,
 } from '../lib/hoursText.js';
 
 const errText = (e, fallback) => e?.response?.data?.error || e?.message || fallback;
@@ -321,6 +321,32 @@ function Editor({ id, onBack, onChanged }) {
   );
 }
 
+// ---- "do calls follow these hours?" (M4b) ----------------------------------------
+const TONE = {
+  ok:   'text-lamp-available',
+  warn: 'text-lamp-warn',
+  off:  'text-ink-dim',
+};
+export function PhoneStatusLine() {
+  const [state, setState] = useState({ loading: true, status: null });
+  useEffect(() => {
+    let live = true;
+    Schedules.phoneStatus()
+      .then((s) => live && setState({ loading: false, status: s }))
+      .catch(() => live && setState({ loading: false, status: null }));
+    return () => { live = false; };
+  }, []);
+  if (state.loading) return null;
+  const line = phoneStatusLine(state.status);
+  return (
+    <div role="status" aria-label="Do calls follow these hours" data-tone={line.tone}
+      className={`rounded-md border px-3 py-2 text-[0.8125rem] ${line.tone === 'warn' ? 'border-lamp-warn/40' : 'border-border'}`}>
+      <span className={`font-medium ${TONE[line.tone]}`}>{line.text}</span>
+      {line.detail && <span className="block text-xs text-ink-dim mt-0.5">Details for IT: {line.detail}</span>}
+    </div>
+  );
+}
+
 // ---- list -----------------------------------------------------------------------------
 export default function BusinessHours() {
   const [rows, setRows] = useState([]);
@@ -354,8 +380,9 @@ export default function BusinessHours() {
 
   return (
     <div className="space-y-4">
+      <PhoneStatusLine />
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <p className="text-sm text-ink-dim">When each team is open, with holidays. Saved here; calls follow these hours only after the phone-system step is switched on.</p>
+        <p className="text-sm text-ink-dim">When each team is open, with holidays. Choose a schedule in a queue's Opening hours.</p>
         <button className={buttonPrimary} onClick={() => setEditing('new')}><Plus size={15} /> New schedule</button>
       </div>
       {notice && <p role="status" className="text-sm text-lamp-available">{notice}</p>}

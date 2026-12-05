@@ -93,6 +93,7 @@ export const Queues = {
 export const Schedules = {
   list:        ()              => api.get('/schedules').then(r => r.data),
   queueStatus: ()              => api.get('/schedules/queue-status').then(r => r.data),
+  phoneStatus: ()              => api.get('/schedules/phone-status').then(r => r.data),
   get:         (id)            => api.get(`/schedules/${id}`).then(r => r.data),
   create:      (payload)       => api.post('/schedules', payload).then(r => r.data),
   update:      (id, payload)   => api.put(`/schedules/${id}`, payload).then(r => r.data),
