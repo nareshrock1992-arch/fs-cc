@@ -2,7 +2,10 @@ import bcrypt from 'bcryptjs';
 import { query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 
-const SAFE_COLS = `id, username, role, permissions, created_at`;
+const SAFE_COLS = `id, username, role, permissions, monitor_extension, created_at`;
+
+// M3: the extension FreeSWITCH rings when this supervisor/admin presses Listen.
+const MONITOR_EXT_RE = /^[0-9]{2,15}$/;
 
 const VALID_PERMISSIONS = ['view_reports', 'change_agent_state', 'manage_break_codes', 'manage_dispositions', 'view_caller_id', 'view_activity_log'];
 
@@ -107,4 +110,27 @@ export async function resetPassword(req, res) {
   if (!rows[0]) return res.status(404).json({ error: 'User not found' });
   await auditUser(req, 'USER_PASSWORD_RESET', rows[0], null, null);   // the fact only, never the password
   res.json({ ok: true });
+}
+
+// M3: set or clear the "phone for listening" (admin only — the router is requireAdmin).
+// Body: { extension: "2001" } to set, { extension: null } or "" to clear.
+export async function setMonitorExtension(req, res) {
+  const id = parseInt(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid user id' });
+  const raw = req.body?.extension;
+  const ext = raw === null || raw === undefined || String(raw).trim() === '' ? null : String(raw).trim();
+  if (ext !== null && !MONITOR_EXT_RE.test(ext)) {
+    return res.status(400).json({ error: 'Phone for listening must be an extension of 2–15 digits' });
+  }
+  const { rows } = await query(
+    `WITH prev AS (SELECT monitor_extension FROM users WHERE id=$2)
+     UPDATE users SET monitor_extension=$1 WHERE id=$2
+     RETURNING ${SAFE_COLS}, (SELECT monitor_extension FROM prev) AS previous_monitor_extension`,
+    [ext, id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'User not found' });
+  const { previous_monitor_extension: prev, ...user } = rows[0];
+  await auditUser(req, 'USER_MONITOR_EXTENSION_SET', user,
+    { monitor_extension: prev ?? null }, { monitor_extension: user.monitor_extension ?? null });
+  res.json(user);
 }

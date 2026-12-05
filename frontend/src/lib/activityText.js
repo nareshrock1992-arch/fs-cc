@@ -66,6 +66,9 @@ const SENTENCES = {
   USER_DELETED:         (r) => `User ${r.entity_id} removed`,
   USER_PERMISSIONS_SET: (r) => `User ${r.entity_id} may now: ${perms(r.new_value?.permissions)}`,
   USER_PASSWORD_RESET:  (r) => `User ${r.entity_id}: password reset`,
+  USER_MONITOR_EXTENSION_SET: (r) => r.new_value?.monitor_extension
+    ? `User ${r.entity_id}: phone for listening set to ${r.new_value.monitor_extension}${r.old_value?.monitor_extension ? ` (was ${r.old_value.monitor_extension})` : ''}`
+    : `User ${r.entity_id}: phone for listening removed`,
   BREAK_CODE_CREATED:   (r) => `Break code ${q(r.new_value?.name || r.entity_id)} added`,
   BREAK_CODE_UPDATED:   (r) => `Break code ${q(r.new_value?.name || r.old_value?.name || r.entity_id)} changed${diffFields(r.old_value, r.new_value)}`,
   BREAK_CODE_ACTIVATED:   (r) => `Break code ${r.entity_id} switched on`,
@@ -85,8 +88,15 @@ const SENTENCES = {
   QUEUE_AGENT_UPDATED:  (r) => `Agent ${r.new_value?.agent_id} in queue ${r.entity_id}: ${tier(r.old_value)} → ${tier(r.new_value)}`,
   QUEUE_AGENT_STATE_SET: (r) => `Agent ${r.new_value?.agent_id} in queue ${r.entity_id} set to ${q(r.new_value?.state)}`,
   QUEUE_AGENT_REMOVED:  (r) => `Agent ${r.old_value?.agent_id} removed from queue ${r.entity_id}`,
+  monitor_listen:  (r) => `${r.result?.startsWith('ringing') ? 'Started listening to' : 'Back to listening on'} a call${ofAgent(r)}${failed(r)}`,
+  monitor_whisper: (r) => `Whispered to the agent on a call${ofAgent(r)}${failed(r)}`,
+  monitor_barge:   (r) => `Joined (barged into) a call${ofAgent(r)}${failed(r)}`,
+  monitor_stop:    (r) => `Stopped listening to a call${ofAgent(r)}`,
   force_hangup:         (r) => `Ended a call${r.new_value?.agent_id ? ` of agent ${r.new_value.agent_id}` : ''} (force hang-up)${r.result && r.result !== 'ok' ? ` — ${r.result}` : ''}`,
 };
+
+function ofAgent(r) { return r.new_value?.agent_id ? ` of agent ${r.new_value.agent_id}` : ''; }
+function failed(r) { return r.result?.startsWith('failed') ? ` — ${r.result}` : ''; }
 
 /** Plain-language description of one activity row. */
 export function describeActivity(row) {

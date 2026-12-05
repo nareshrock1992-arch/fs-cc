@@ -8,7 +8,7 @@ import Modal  from '../components/Modal.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary, buttonDanger } from '../components/form.jsx';
 
 const EMPTY_CREATE = { username: '', password: '', role: 'supervisor' };
-const EMPTY_EDIT   = { username: '', role: 'supervisor' };
+const EMPTY_EDIT   = { username: '', role: 'supervisor', monitor_extension: '' };
 const ALL_PERMISSIONS = [
   {
     key:         'view_reports',
@@ -116,7 +116,7 @@ export default function UserManagement() {
   // ── Action helpers ────────────────────────────────────────────────────────
   function openEdit(user) {
     setSelected(user);
-    setEditForm({ username: user.username, role: user.role });
+    setEditForm({ username: user.username, role: user.role, monitor_extension: user.monitor_extension ?? '' });
     setFormErr('');
     setEditOpen(true);
   }
@@ -183,9 +183,12 @@ export default function UserManagement() {
     e.preventDefault();
     setFormErr('');
     if (!editForm.username.trim()) return setFormErr('Username is required');
+    const ext = editForm.monitor_extension.trim();
+    if (ext && !/^[0-9]{2,15}$/.test(ext)) return setFormErr('Phone for listening must be an extension of 2–15 digits');
     setSaving(true);
     try {
-      await UsersApi.update(selected.id, editForm);
+      await UsersApi.update(selected.id, { username: editForm.username, role: editForm.role });
+      if (ext !== (selected.monitor_extension ?? '')) await UsersApi.setMonitorExtension(selected.id, ext || null);
       setEditOpen(false);
       load();
     } catch (err) {
@@ -310,7 +313,7 @@ export default function UserManagement() {
                           )}
                         </p>
                         <p className="text-[0.6875rem] text-ink-faint font-mono">
-                          #{u.id}
+                          #{u.id}{u.monitor_extension ? ` · listens on ext ${u.monitor_extension}` : ''}
                         </p>
                       </div>
                     </div>
@@ -455,6 +458,17 @@ export default function UserManagement() {
             <option value="supervisor">Supervisor</option>
             <option value="admin">Admin</option>
           </select>
+        </FormField>
+        <FormField label="Phone for listening"
+          hint="The extension that rings when this user presses Listen on a live call. Leave empty if they don't monitor calls.">
+          <input
+            type="text"
+            inputMode="numeric"
+            placeholder="e.g. 2001"
+            className={inputClass}
+            value={editForm.monitor_extension}
+            onChange={e => setEditForm(f => ({ ...f, monitor_extension: e.target.value }))}
+          />
         </FormField>
       </Modal>
 
