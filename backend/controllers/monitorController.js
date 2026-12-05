@@ -46,12 +46,21 @@ export function safeLabel(s) {
   return String(s ?? '').replace(/[^A-Za-z0-9_.@-]/g, '').slice(0, 40) || 'agent';
 }
 
-/** The originate command for a monitor leg. All inputs are validated by the caller. */
-export function buildOriginate({ monitorUuid, extension, sipDomain, agentLeg, agentId }) {
+/** The agent's extension from a mod_callcenter contact like "{…}user/1003@pbx", or null. */
+export function agentExtOf(contact) {
+  const m = /(?:^|[}\s])user\/([0-9]{2,15})@/.exec(String(contact ?? ''));
+  return m ? m[1] : null;
+}
+
+/** The originate command for a monitor leg. All inputs are validated by the caller.
+ *  Caller ID: name "Listen <agent>", number "Listen-<agent ext>". Readable on phones that show only
+ *  the number, and a call back by mistake goes nowhere (it can never ring the agent mid-call). */
+export function buildOriginate({ monitorUuid, extension, sipDomain, agentLeg, agentId, agentExt }) {
+  const cidNumber = /^[0-9]{2,15}$/.test(String(agentExt ?? '')) ? `Listen-${agentExt}` : 'Listen';
   const vars = [
     `origination_uuid=${monitorUuid}`,
     `origination_caller_id_name='Listen ${safeLabel(agentId)}'`,
-    'origination_caller_id_number=0000',
+    `origination_caller_id_number=${cidNumber}`,
     'originate_timeout=30',
     'eavesdrop_enable_dtmf=true',
     'ignore_early_media=true',
@@ -190,7 +199,7 @@ export async function startMonitor(req, res) {
 
     const s = {
       monitorUuid: randomUUID(), callUuid, agentId: call.agent_id, agentLeg, extension,
-      mode: 'listen', startedAt: new Date().toISOString(),
+      agentExt: agentExtOf(agentRow?.contact), mode: 'listen', startedAt: new Date().toISOString(),
     };
     await audit('monitor_listen', s, `ringing extension ${extension}`, req);   // logged before the phone rings
     try { eslBgapi(buildOriginate({ ...s, sipDomain })); }

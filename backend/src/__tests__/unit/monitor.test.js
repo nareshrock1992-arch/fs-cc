@@ -53,8 +53,21 @@ describe('buildOriginate', () => {
     const cmd = m.buildOriginate({ monitorUuid: 'MU', extension: '2001', sipDomain: 'pbx.local',
       agentLeg: AGENT_LEG, agentId: "wed'nes,day}@default x" });
     expect(cmd).toBe(`originate {origination_uuid=MU,origination_caller_id_name='Listen wednesday@defaultx',`
-      + `origination_caller_id_number=0000,originate_timeout=30,eavesdrop_enable_dtmf=true,ignore_early_media=true}`
+      + `origination_caller_id_number=Listen,originate_timeout=30,eavesdrop_enable_dtmf=true,ignore_early_media=true}`
       + `user/2001@pbx.local &eavesdrop(${AGENT_LEG})`);
+  });
+  it('shows "Listen-<agent ext>" as the caller number (never a dialable agent number)', () => {
+    const cmd = m.buildOriginate({ monitorUuid: 'MU', extension: '2001', sipDomain: 'pbx.local',
+      agentLeg: AGENT_LEG, agentId: 'wednesday@default', agentExt: '1003' });
+    expect(cmd).toContain('origination_caller_id_number=Listen-1003,');
+    expect(m.buildOriginate({ monitorUuid: 'MU', extension: '2001', sipDomain: 'p', agentLeg: AGENT_LEG,
+      agentId: 'a', agentExt: '1003,x=y' })).toContain('origination_caller_id_number=Listen,');
+  });
+  it('reads the agent extension from the mod_callcenter contact', () => {
+    expect(m.agentExtOf('{sip_cid_type=pid}user/1003@10.0.0.1')).toBe('1003');
+    expect(m.agentExtOf('user/2001@pbx')).toBe('2001');
+    expect(m.agentExtOf('sofia/gateway/gw/5551234')).toBeNull();
+    expect(m.agentExtOf(undefined)).toBeNull();
   });
   it('mode keys: listen 0, whisper 2 (agent only), barge 3', () => {
     expect(m.MODE_DIGIT).toEqual({ listen: '0', whisper: '2', barge: '3' });
@@ -114,6 +127,12 @@ describe('startMonitor', () => {
     const cmd = eslBgapi.mock.calls[0][0];
     expect(cmd).toMatch(/^originate \{origination_uuid=[0-9a-f-]{36},/);
     expect(cmd).toContain(`}user/2001@192.168.1.124 &eavesdrop(${AGENT_LEG})`);
+    expect(cmd).toContain('origination_caller_id_number=Listen,');   // no contact in this mock
+    agentList.mockResolvedValue([{ name: 'wednesday@default', uuid: AGENT_LEG,
+      contact: '{sip_cid_type=pid}user/1003@192.168.1.124' }]);
+    m.__sessions.clear();
+    await m.startMonitor(req(), res());
+    expect(eslBgapi.mock.calls[1][0]).toContain('origination_caller_id_number=Listen-1003,');
     expect(eslApi.mock.calls.some((c) => c[0].startsWith('originate'))).toBe(false);
     const [row] = audits();
     expect(row[0]).toBe('monitor_listen');

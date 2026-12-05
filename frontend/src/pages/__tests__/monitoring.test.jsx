@@ -95,19 +95,31 @@ describe('User Management — phone for listening', () => {
   };
   const save = async () => { await act(async () => byText('button', 'Save Changes').click()); await flush(); };
 
-  it('saves a new extension after the user update, and sends only name + role to the update', async () => {
+  it('saves only the extension when only the extension changed (no extra "user changed" log row)', async () => {
     const input = await openEdit();
     expect(input).toBeTruthy();
     await typeInto(input, ' 2001 ');
     await save();
-    expect(m.update).toHaveBeenCalledWith(2, { username: 'sara', role: 'supervisor' });
+    expect(m.update).not.toHaveBeenCalled();
     expect(m.setExt).toHaveBeenCalledWith(2, '2001');
   });
 
-  it('does not call the extension API when it did not change', async () => {
+  it('sends name + role to the update when the role changed, and nothing else', async () => {
+    await openEdit();
+    const sel = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'admin'));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'admin');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await save();
+    expect(m.update).toHaveBeenCalledWith(2, { username: 'sara', role: 'admin' });
+    expect(m.setExt).not.toHaveBeenCalled();
+  });
+
+  it('calls nothing when nothing changed', async () => {
     await openEdit();
     await save();
-    expect(m.update).toHaveBeenCalled();
+    expect(m.update).not.toHaveBeenCalled();
     expect(m.setExt).not.toHaveBeenCalled();
   });
 

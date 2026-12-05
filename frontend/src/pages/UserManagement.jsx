@@ -187,7 +187,10 @@ export default function UserManagement() {
     if (ext && !/^[0-9]{2,15}$/.test(ext)) return setFormErr('Phone for listening must be an extension of 2–15 digits');
     setSaving(true);
     try {
-      await UsersApi.update(selected.id, { username: editForm.username, role: editForm.role });
+      // Only send what changed, so the Activity Log shows only real changes.
+      if (editForm.username.trim().toLowerCase() !== selected.username || editForm.role !== selected.role) {
+        await UsersApi.update(selected.id, { username: editForm.username, role: editForm.role });
+      }
       if (ext !== (selected.monitor_extension ?? '')) await UsersApi.setMonitorExtension(selected.id, ext || null);
       setEditOpen(false);
       load();
