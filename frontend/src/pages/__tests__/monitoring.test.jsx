@@ -43,7 +43,7 @@ describe('MonitorBar', () => {
     const onMode = vi.fn(); const onStop = vi.fn();
     await render(createElement(MonitorBar, { session: SESSION, agentName: 'Wednesday', onMode, onStop }));
     expect(host.textContent).toContain('Monitoring Wednesday');
-    expect(host.textContent).toContain('Your phone (ext 2001) rings first');
+    expect(host.textContent).toContain('Your phone (ext 2001) rings — answer it to hear the call.');
     expect(byText('button', 'Listen').getAttribute('aria-pressed')).toBe('true');
     await act(async () => byText('button', 'Listen').click());
     expect(onMode).not.toHaveBeenCalled();                       // already listening
@@ -70,7 +70,7 @@ describe('Activity Log sentences', () => {
     expect(describeActivity(row('monitor_whisper', 'ok'))).toBe('Whispered to the agent on a call of agent sunday@default');
     expect(describeActivity(row('monitor_barge', 'failed: -ERR no such channel')))
       .toBe('Joined (barged into) a call of agent sunday@default — failed: -ERR no such channel');
-    expect(describeActivity(row('monitor_stop', '+OK'))).toBe('Stopped listening to a call of agent sunday@default');
+    expect(describeActivity(row('monitor_stop', '+OK'))).toBe('Stopped listening — call of agent sunday@default');
   });
   it('phone for listening set / removed', () => {
     expect(describeActivity({ action: 'USER_MONITOR_EXTENSION_SET', entity_id: 'sara',
@@ -117,5 +117,14 @@ describe('User Management — phone for listening', () => {
     await save();
     expect(document.body.textContent).toContain('Phone for listening must be an extension of 2–15 digits');
     expect(m.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('Activity Log sentences — review round 1', () => {
+  it('refused attempts and a phone leg that ended', () => {
+    expect(describeActivity({ action: 'monitor_refused', new_value: { agent_id: null }, result: 'Call already ended' }))
+      .toBe('Listening refused: Call already ended');
+    expect(describeActivity({ action: 'monitor_stop', new_value: { agent_id: 'sunday@default' }, result: 'phone leg ended' }))
+      .toBe('Listening ended (phone hung up or call over) — call of agent sunday@default');
   });
 });

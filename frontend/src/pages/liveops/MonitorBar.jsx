@@ -25,8 +25,10 @@ export default function MonitorBar({ session, agentName, busy = false, onMode, o
         <Headphones size={16} className="shrink-0 text-brand" aria-hidden="true" />
         <div className="min-w-0 leading-tight">
           <p className="text-sm font-medium text-ink">Monitoring {who}</p>
-          <p className="text-xs text-ink-dim">
-            Your phone (ext {session.extension}) rings first — answer it to hear the call. {current.help}
+          <p className="text-xs text-ink-dim" role="status">
+            {session.mode === 'listen'
+              ? `Your phone (ext ${session.extension}) rings — answer it to hear the call. ${current.help}`
+              : `On your phone (ext ${session.extension}). ${current.help}`}
           </p>
         </div>
       </div>
@@ -36,14 +38,14 @@ export default function MonitorBar({ session, agentName, busy = false, onMode, o
             <button key={m.mode} type="button" disabled={busy}
               aria-pressed={session.mode === m.mode} title={m.help}
               onClick={() => { if (session.mode !== m.mode) onMode(m.mode); }}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+              className={`px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/50 ${
                 session.mode === m.mode ? 'bg-brand text-white' : 'bg-surface text-ink hover:bg-surface-2'}`}>
               {m.label}
             </button>
           ))}
         </div>
         <button type="button" disabled={busy} onClick={onStop}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-status-error hover:bg-surface-2 disabled:opacity-50">
+          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-status-error hover:bg-surface-2 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
           <PhoneOff size={13} aria-hidden="true" /> Stop
         </button>
       </div>

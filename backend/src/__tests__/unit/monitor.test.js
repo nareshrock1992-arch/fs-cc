@@ -221,3 +221,101 @@ describe('stopMonitor + currentMonitor', () => {
     expect(r.json).toHaveBeenCalledWith({ session: null });
   });
 });
+
+describe('review round 1 — audit, races, restart', () => {
+  it('logs refused attempts (who tried which call, and why)', async () => {
+    db({ ext: null });
+    await m.startMonitor(req(), res());
+    db({ call: { call_uuid: CALL, agent_id: 'a', end_time: '2026-12-05T10:00:00Z' } });
+    await m.startMonitor(req(), res());
+    const rows = audits();
+    expect(rows.map((r) => [r[0], r[1], r[4]])).toEqual([
+      ['monitor_refused', CALL, expect.stringMatching(/phone for listening/i)],
+      ['monitor_refused', CALL, 'Call already ended']]);
+    expect(rows.every((r) => r[5] === 'sara')).toBe(true);
+  });
+
+  it('refuses when the agent leg now belongs to a different call', async () => {
+    const OTHER = '11111111-2222-4333-8444-555555555555';
+    eslApi.mockImplementation(async (cmd) => (cmd.startsWith('uuid_getvar') && cmd.endsWith('cc_member_uuid') ? OTHER : 'true'));
+    const r = res();
+    await m.startMonitor(req(), r);
+    expect(r.status).toHaveBeenCalledWith(409);
+    expect(r.json.mock.calls[0][0].error).toMatch(/different call/);
+    expect(eslBgapi).not.toHaveBeenCalled();
+  });
+
+  it('allows it when the agent leg reports this call', async () => {
+    eslApi.mockImplementation(async (cmd) => (cmd.startsWith('uuid_getvar') && cmd.endsWith('cc_member_uuid') ? CALL : 'true'));
+    const r = res();
+    await m.startMonitor(req(), r);
+    expect(r.status).toHaveBeenCalledWith(202);
+  });
+
+  it('writes the start row BEFORE asking FreeSWITCH to ring, and never rings if that write fails', async () => {
+    const order = [];
+    query.mockImplementation(async (sql) => {
+      if (sql.startsWith('SELECT monitor_extension')) return { rows: [{ monitor_extension: '2001' }] };
+      if (sql.startsWith('SELECT call_uuid')) return { rows: [{ call_uuid: CALL, agent_id: 'wednesday@default', end_time: null }] };
+      if (sql.includes('INSERT INTO supervisor_actions')) { order.push('audit'); throw new Error('db down'); }
+      return { rows: [] };
+    });
+    eslBgapi.mockImplementation(() => order.push('originate'));
+    await expect(m.startMonitor(req(), res())).rejects.toThrow('db down');
+    expect(order).toEqual(['audit']);
+    expect(m.__sessions.size).toBe(0);
+    expect(m.__starting.size).toBe(0);
+  });
+
+  it('a second start while the first is still running is refused (no double ring)', async () => {
+    let release;
+    agentList.mockImplementationOnce(() => new Promise((ok) => { release = () => ok([{ name: 'wednesday@default', uuid: AGENT_LEG }]); }));
+    const first = m.startMonitor(req(), res());
+    await new Promise((ok) => setTimeout(ok, 0));
+    const r2 = res();
+    await m.startMonitor(req(), r2);
+    expect(r2.status).toHaveBeenCalledWith(409);
+    release();
+    await first;
+    expect(eslBgapi).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs the end when the phone leg is found gone', async () => {
+    await m.startMonitor(req(), res());
+    const mu = m.__sessions.get('sara').monitorUuid;
+    query.mockClear();
+    esl({ exists: { [mu]: false } });
+    await m.currentMonitor(req(), res());
+    expect(audits().map((a) => [a[0], a[4]])).toEqual([['monitor_stop', 'phone leg ended']]);
+  });
+
+  it('after a backend restart, rebuilds the session from the audit trail so mode and stop still work', async () => {
+    const MU = '99999999-8888-4777-8666-555555555555';
+    query.mockImplementation(async (sql) => {
+      if (sql.includes("action LIKE 'monitor")) {
+        return { rows: [{ action: 'monitor_whisper', call_uuid: CALL, agent_id: 'wednesday@default',
+          channels: [AGENT_LEG, MU], result: 'ok', performed_at: '2026-12-05T10:00:00Z' }] };
+      }
+      if (sql.includes("action = 'monitor_listen'")) return { rows: [{ result: 'ringing extension 2001' }] };
+      return { rows: [] };
+    });
+    let r = res();
+    await m.currentMonitor(req(), r);
+    expect(r.json.mock.calls[0][0].session).toMatchObject({ callUuid: CALL, mode: 'whisper', extension: '2001' });
+    m.__sessions.clear();                                   // restart again
+    r = res();
+    await m.stopMonitor(req(), r);
+    expect(r.json).toHaveBeenCalledWith({ stopped: true });
+    expect(eslApi).toHaveBeenCalledWith(`uuid_kill ${MU} NORMAL_CLEARING`);
+  });
+
+  it('does not rebuild from a stop row or when the phone leg is gone', async () => {
+    const MU = '99999999-8888-4777-8666-555555555555';
+    query.mockImplementation(async (sql) => (sql.includes("action LIKE 'monitor")
+      ? { rows: [{ action: 'monitor_stop', call_uuid: CALL, agent_id: 'w', channels: [AGENT_LEG, MU], performed_at: '2026-12-05T10:00:00Z' }] }
+      : { rows: [] }));
+    const r = res();
+    await m.currentMonitor(req(), r);
+    expect(r.json).toHaveBeenCalledWith({ session: null });
+  });
+});

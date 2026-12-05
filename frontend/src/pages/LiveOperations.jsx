@@ -247,7 +247,7 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
                             <span className="mt-1 mr-3 inline-block text-[0.6875rem] font-medium text-brand">Monitoring…</span>
                           ) : (
                             <button type="button" onClick={() => onListen(r, cc)} disabled={!!monitorCallUuid || monitorBusy}
-                              className="mt-1 mr-3 text-[0.6875rem] font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline"
+                              className="mt-1 mr-3 rounded-sm text-[0.6875rem] font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
                               title={monitorCallUuid ? 'Stop the call you are monitoring first' : 'Ring your phone and listen to this call'}
                               aria-label={`Listen to the call of ${r.full_name || r.agent_id}`}>Listen</button>
                           ))}
@@ -682,31 +682,31 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
   const canMonitor = canHangup;
   const [monitor, setMonitor] = useState(null);       // { callUuid, agentId, extension, mode }
   const [monitorBusy, setMonitorBusy] = useState(false);
-  useEffect(() => {
-    if (!canMonitor) return;
-    Calls.monitorCurrent().then(d => setMonitor(d?.session ?? null)).catch(() => {});
-  }, [canMonitor]);
-  // When the monitored call is no longer on any agent, ask the server (the phone leg may be gone).
+  const refreshMonitor = useCallback(() => Calls.monitorCurrent()
+    .then(d => setMonitor(d?.session ?? null))
+    .catch(err => console.warn('[monitor] could not read the current monitoring session:', err.message)), []);
+  useEffect(() => { if (canMonitor) refreshMonitor(); }, [canMonitor, refreshMonitor]);
+  // While the monitored call is not on any agent (ended, or the floor list has not loaded yet),
+  // re-ask the server on every floor refresh: the supervisor's phone leg may be gone.
   const monitoredCallGone = !!monitor && !agents.some(a => a.current_call?.call_uuid === monitor.callUuid);
   useEffect(() => {
-    if (!monitoredCallGone) return;
-    Calls.monitorCurrent().then(d => setMonitor(d?.session ?? null)).catch(() => {});
-  }, [monitoredCallGone]);
+    if (monitoredCallGone) refreshMonitor();
+  }, [monitoredCallGone, agents, refreshMonitor]);
   const monitorAction = useCallback(async (label, fn) => {
     setMonitorBusy(true);
     try { return await fn(); }
-    catch (err) { setError(`${label} failed: ${err.response?.data?.error || err.message}`); return undefined; }
+    catch (err) { setError(`${label}: ${err.response?.data?.error || err.message}`); return undefined; }
     finally { setMonitorBusy(false); }
   }, []);
-  const startListen = useCallback((agent, cc) => monitorAction('Listen', async () => {
+  const startListen = useCallback((agent, cc) => monitorAction('Could not start listening', async () => {
     const d = await Calls.monitorStart(cc.call_uuid);
     setMonitor(d.session);
   }), [monitorAction]);
-  const changeMonitorMode = useCallback((mode) => monitorAction('Change', async () => {
+  const changeMonitorMode = useCallback((mode) => monitorAction('Could not switch mode', async () => {
     const d = await Calls.monitorMode(monitor.callUuid, mode);
     setMonitor(d.session);
   }), [monitorAction, monitor]);
-  const stopListen = useCallback(() => monitorAction('Stop', async () => {
+  const stopListen = useCallback(() => monitorAction('Could not stop listening', async () => {
     try { await Calls.monitorStop(monitor.callUuid); }
     catch (err) { if (err.response?.status !== 404) throw err; }
     setMonitor(null);

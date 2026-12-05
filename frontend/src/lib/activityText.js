@@ -91,7 +91,8 @@ const SENTENCES = {
   monitor_listen:  (r) => `${r.result?.startsWith('ringing') ? 'Started listening to' : 'Back to listening on'} a call${ofAgent(r)}${failed(r)}`,
   monitor_whisper: (r) => `Whispered to the agent on a call${ofAgent(r)}${failed(r)}`,
   monitor_barge:   (r) => `Joined (barged into) a call${ofAgent(r)}${failed(r)}`,
-  monitor_stop:    (r) => `Stopped listening to a call${ofAgent(r)}`,
+  monitor_stop:    (r) => `${r.result === 'phone leg ended' ? 'Listening ended (phone hung up or call over)' : 'Stopped listening'} — call${ofAgent(r)}${failed(r)}`,
+  monitor_refused: (r) => `Listening refused${ofAgent(r)}: ${r.result || 'no reason given'}`,
   force_hangup:         (r) => `Ended a call${r.new_value?.agent_id ? ` of agent ${r.new_value.agent_id}` : ''} (force hang-up)${r.result && r.result !== 'ok' ? ` — ${r.result}` : ''}`,
 };
 
