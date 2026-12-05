@@ -105,7 +105,9 @@ async function restoreFromAudit(req) {
     ({ rows } = await query(
       `SELECT action, call_uuid, agent_id, channels, result, performed_at
          FROM supervisor_actions
-        WHERE performed_by = $1 AND action LIKE 'monitor\\_%'
+        WHERE performed_by = $1
+          AND action IN ('monitor_listen', 'monitor_whisper', 'monitor_barge', 'monitor_stop')
+          AND result NOT LIKE 'failed%'          -- refused / failed rows never change the live state
           AND performed_at > now() - interval '12 hours'
         ORDER BY performed_at DESC, id DESC
         LIMIT 1`, [actorOf(req)]));

@@ -292,7 +292,7 @@ describe('review round 1 — audit, races, restart', () => {
   it('after a backend restart, rebuilds the session from the audit trail so mode and stop still work', async () => {
     const MU = '99999999-8888-4777-8666-555555555555';
     query.mockImplementation(async (sql) => {
-      if (sql.includes("action LIKE 'monitor")) {
+      if (sql.includes("action IN ('monitor_listen'")) {
         return { rows: [{ action: 'monitor_whisper', call_uuid: CALL, agent_id: 'wednesday@default',
           channels: [AGENT_LEG, MU], result: 'ok', performed_at: '2026-12-05T10:00:00Z' }] };
       }
@@ -311,11 +311,22 @@ describe('review round 1 — audit, races, restart', () => {
 
   it('does not rebuild from a stop row or when the phone leg is gone', async () => {
     const MU = '99999999-8888-4777-8666-555555555555';
-    query.mockImplementation(async (sql) => (sql.includes("action LIKE 'monitor")
+    query.mockImplementation(async (sql) => (sql.includes("action IN ('monitor_listen'")
       ? { rows: [{ action: 'monitor_stop', call_uuid: CALL, agent_id: 'w', channels: [AGENT_LEG, MU], performed_at: '2026-12-05T10:00:00Z' }] }
       : { rows: [] }));
     const r = res();
     await m.currentMonitor(req(), r);
     expect(r.json).toHaveBeenCalledWith({ session: null });
+  });
+});
+
+describe('review round 2 — restore ignores refused and failed rows', () => {
+  it('the restore query only reads successful start / mode / stop rows of this supervisor', async () => {
+    await m.currentMonitor(req(), res());
+    const [sql, params] = query.mock.calls.find((c) => c[0].includes('FROM supervisor_actions') && c[0].includes('ORDER BY performed_at DESC'));
+    expect(sql).toContain("action IN ('monitor_listen', 'monitor_whisper', 'monitor_barge', 'monitor_stop')");
+    expect(sql).toContain("result NOT LIKE 'failed%'");
+    expect(sql).not.toContain('monitor_refused');
+    expect(params).toEqual(['sara']);
   });
 });
