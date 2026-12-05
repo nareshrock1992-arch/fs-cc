@@ -127,8 +127,9 @@ const HOURS_ENTITY = {
   },
   schedule_closure: (r) => {
     const n = r.new_value || r.old_value || {};
-    const sched = n.schedule_name || n.schedule_id;
-    return `Holiday ${q(n.name || r.entity_id)} ${verbOf(r.action)}${sched ? ` on business hours ${q(sched)}` : ''}${dayRange(n)}`;
+    // Older entries carry only the schedule number.
+    const sched = n.schedule_name ? q(n.schedule_name) : n.schedule_id != null ? `#${n.schedule_id}` : '';
+    return `Holiday ${q(n.name || r.entity_id)} ${verbOf(r.action)}${sched ? ` on business hours ${sched}` : ''}${dayRange(n)}`;
   },
   queue_hours: (r) => {
     // The backend logs only the fields that changed (QUEUE_HOURS_UPDATED), or QUEUE_HOURS_REMOVED.

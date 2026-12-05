@@ -207,7 +207,7 @@ describe('Business hours — editor', () => {
     expect(m.check).toHaveBeenCalledWith(1, '2026-12-24', '13:30');
     const t = byLabel('Check result').textContent;
     expect(t).toContain('Closed · Staff event');
-    expect(t).toContain('closed that day');
+    expect(t).toContain('Holiday or closure.');
     expect(t).toContain('Opens 25 Dec 08:00'); // 04:00Z in Dubai
   });
 });

@@ -36,5 +36,6 @@ describe('hoursText', () => {
     const t = describeCheck({ open: false, reason: 'holiday', closure_name: 'Staff event', next_change_at: '2026-12-25T04:00:00Z', timezone: 'Asia/Dubai' }, 'Asia/Dubai');
     expect(t).toContain('Closed · Staff event.');
     expect(t).toContain('Opens 25 Dec 08:00.');
+    expect(t.split('Staff event').length - 1).toBe(1); // the holiday name is said once
   });
 });

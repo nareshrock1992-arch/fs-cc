@@ -83,8 +83,9 @@ export const usedByText = (used) => {
 export function describeCheck(r, timeZone) {
   if (!r) return '';
   const st = hoursState(r);
-  const why = r.reason === 'holiday' ? (r.closure_name ? `${r.closure_name} — closed that day.` : 'Holiday — closed that day.')
-    : r.reason === 'special_hours' ? `${r.closure_name || 'Special day'} — shorter hours that day.` : '';
+  // The label already names the holiday ("Closed · Eid"), so the sentence does not repeat it.
+  const why = r.reason === 'holiday' ? 'Holiday or closure.'
+    : r.reason === 'special_hours' ? 'Shorter hours that day.' : '';
   let next = '';
   if (r.next_change_at) {
     const tz = timeZone || r.timezone || undefined;

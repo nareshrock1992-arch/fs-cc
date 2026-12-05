@@ -174,9 +174,10 @@ export async function deleteSchedule(req, res) {
 
 // ── Holidays and closures ────────────────────────────────────────────────────
 
-async function scheduleExists(id) {
-  const { rows } = await query(`SELECT id FROM schedules WHERE id = $1`, [id]);
-  return Boolean(rows[0]);
+/** The schedule's name, or null when it does not exist (the name goes into the Activity Log). */
+async function scheduleNameOf(id) {
+  const { rows } = await query(`SELECT id, name FROM schedules WHERE id = $1`, [id]);
+  return rows[0] ? rows[0].name : null;
 }
 
 const CLOSURE_COLS = `id, name, to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date,
@@ -187,7 +188,8 @@ const closureRow = (r) => ({ id: Number(r.id), name: r.name, start_date: r.start
 /** POST /api/schedules/:id/closures */
 export async function createClosure(req, res) {
   const id = parseId(req.params.id);
-  if (!id || !(await scheduleExists(id))) return notFound(res);
+  const scheduleName = id ? await scheduleNameOf(id) : null;
+  if (!scheduleName) return notFound(res);
   const { value, errors } = validateClosure(req.body);
   if (errors.length) return bad(res, errors);
   const actor = staffActor(req);
@@ -197,7 +199,7 @@ export async function createClosure(req, res) {
     [id, value.name, value.start_date, value.end_date, value.open, value.close, actor.actor]);
   const c = closureRow(rows[0]);
   await writeAudit({ ...actor, action: 'SCHEDULE_CLOSURE_CREATED', entityType: 'schedule_closure', entityId: c.id,
-    oldValue: null, newValue: { schedule_id: id, ...auditClosure(c) } });
+    oldValue: null, newValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(c) } });
   res.status(201).json(c);
 }
 
@@ -217,8 +219,10 @@ export async function updateClosure(req, res) {
     [cid, id, value.name, value.start_date, value.end_date, value.open, value.close, actor.actor]);
   if (!rows[0]) return res.status(404).json({ error: 'Holiday or closure not found' });
   const c = closureRow(rows[0]);
+  const scheduleName = await scheduleNameOf(id);
   await writeAudit({ ...actor, action: 'SCHEDULE_CLOSURE_UPDATED', entityType: 'schedule_closure', entityId: cid,
-    oldValue: { schedule_id: id, ...auditClosure(closureRow(old.rows[0])) }, newValue: { schedule_id: id, ...auditClosure(c) } });
+    oldValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(closureRow(old.rows[0])) },
+    newValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(c) } });
   res.json(c);
 }
 
@@ -230,8 +234,9 @@ export async function deleteClosure(req, res) {
   const { rows } = await query(
     `DELETE FROM schedule_closures WHERE id = $1 AND schedule_id = $2 RETURNING ${CLOSURE_COLS}`, [cid, id]);
   if (!rows[0]) return res.status(404).json({ error: 'Holiday or closure not found' });
+  const scheduleName = await scheduleNameOf(id);
   await writeAudit({ ...staffActor(req), action: 'SCHEDULE_CLOSURE_DELETED', entityType: 'schedule_closure', entityId: cid,
-    oldValue: { schedule_id: id, ...auditClosure(closureRow(rows[0])) }, newValue: null });
+    oldValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(closureRow(rows[0])) }, newValue: null });
   res.status(204).end();
 }
 

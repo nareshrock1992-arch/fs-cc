@@ -406,7 +406,7 @@ describe('schedules API', () => {
 
   it('closures: create 201, update/delete unknown → 404, every write audited', async () => {
     sqlRouter([
-      ['SELECT id FROM schedules WHERE id = $1', { rows: [{ id: 7 }] }],
+      ['SELECT id, name FROM schedules WHERE id = $1', { rows: [{ id: 7, name: 'Main office hours' }] }],
       ['INSERT INTO schedule_closures', { rows: [{ id: 3, name: 'Christmas', start_date: '2026-12-25', end_date: '2026-12-25', open_time: null, close_time: null }] }],
       ['DELETE FROM schedule_closures', { rows: [{ id: 3, name: 'Christmas', start_date: '2026-12-25', end_date: '2026-12-25', open_time: null, close_time: null }] }],
     ]);
@@ -414,7 +414,8 @@ describe('schedules API', () => {
     await ctl.createClosure({ user: admin, params: { id: '7' }, body: { name: 'Christmas', start_date: '2026-12-25', end_date: '2026-12-25' } }, res);
     expect(res.statusCode).toBe(201);
     expect(res.body).toEqual({ id: 3, name: 'Christmas', start_date: '2026-12-25', end_date: '2026-12-25', open: null, close: null });
-    expect(writeAudit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'SCHEDULE_CLOSURE_CREATED', entityType: 'schedule_closure' }));
+    expect(writeAudit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'SCHEDULE_CLOSURE_CREATED', entityType: 'schedule_closure',
+      newValue: expect.objectContaining({ schedule_id: 7, schedule_name: 'Main office hours', name: 'Christmas' }) }));
 
     res = makeRes();
     await ctl.updateClosure({ user: admin, params: { id: '7', cid: '99' }, body: { name: 'X', start_date: '2026-12-25' } }, res);
@@ -423,7 +424,8 @@ describe('schedules API', () => {
     res = makeRes();
     await ctl.deleteClosure({ user: admin, params: { id: '7', cid: '3' } }, res);
     expect(res.statusCode).toBe(204);
-    expect(writeAudit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'SCHEDULE_CLOSURE_DELETED' }));
+    expect(writeAudit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'SCHEDULE_CLOSURE_DELETED',
+      oldValue: expect.objectContaining({ schedule_name: 'Main office hours' }) }));
 
     res = makeRes();
     await ctl.createClosure({ user: admin, params: { id: '7' }, body: { name: 'X', start_date: '2026-12-25', end_date: '2026-12-20' } }, res);

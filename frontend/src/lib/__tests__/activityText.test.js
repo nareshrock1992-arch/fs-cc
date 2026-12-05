@@ -66,6 +66,9 @@ describe('Activity log sentences (plain words, not field names)', () => {
     expect(describeActivity({ action: 'SCHEDULE_CLOSURE_CREATED', entity_type: 'schedule_closure', entity_id: '9',
       new_value: { name: 'Eid', schedule_name: 'Main', start_date: '2027-03-30', end_date: '2027-04-01' } }))
       .toBe('Holiday "Eid" created on business hours "Main" (2027-03-30 to 2027-04-01, closed all day)');
+    expect(describeActivity({ action: 'SCHEDULE_CLOSURE_CREATED', entity_type: 'schedule_closure', entity_id: '9',
+      new_value: { name: 'Eid', schedule_id: 1, start_date: '2027-03-30', end_date: '2027-03-30' } }))
+      .toBe('Holiday "Eid" created on business hours #1 (2027-03-30, closed all day)');
     expect(describeActivity({ action: 'SCHEDULE_CLOSURE_DELETED', entity_type: 'schedule_closure', entity_id: '9',
       old_value: { name: 'Staff event', start_date: '2026-12-24', end_date: '2026-12-24', open: '08:00', close: '12:00' } }))
       .toBe('Holiday "Staff event" deleted (2026-12-24, open 08:00–12:00 only)');
