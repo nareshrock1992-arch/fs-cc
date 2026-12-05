@@ -12,6 +12,7 @@ router.use(requireSupervisor);
 // Fixed paths before /:id.
 router.get('/',                         asyncHandler(sc.listSchedules));
 router.get('/queue-status',             asyncHandler(sc.queueStatus));
+router.get('/phone-status',             asyncHandler(sc.phoneStatus));
 router.get('/:id',                      asyncHandler(sc.getSchedule));
 router.get('/:id/check',                asyncHandler(sc.checkSchedule));
 

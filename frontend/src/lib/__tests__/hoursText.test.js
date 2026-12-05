@@ -39,3 +39,22 @@ describe('hoursText', () => {
     expect(t.split('Staff event').length - 1).toBe(1); // the holiday name is said once
   });
 });
+
+describe('updatedAgo / phoneStatusLine (M4b)', () => {
+  const NOW = Date.parse('2026-12-05T10:00:00Z');
+  it('says how long ago in plain words, "—" when unknown', async () => {
+    const { updatedAgo } = await import('../hoursText.js');
+    expect(updatedAgo('2026-12-05T09:59:40Z', NOW)).toBe('just now');
+    expect(updatedAgo('2026-12-05T09:55:00Z', NOW)).toBe('5 min ago');
+    expect(updatedAgo('2026-12-05T07:00:00Z', NOW)).toBe('3 h ago');
+    expect(updatedAgo('2026-12-02T10:00:00Z', NOW)).toBe('3 days ago');
+    expect(updatedAgo(null, NOW)).toBe('—');
+  });
+  it('one line per state', async () => {
+    const { phoneStatusLine } = await import('../hoursText.js');
+    expect(phoneStatusLine({ enabled: true, ok: true, last_written_at: null }, NOW).text).toBe('Calls follow these hours · phone system not updated yet');
+    expect(phoneStatusLine({ enabled: true, ok: false, error: 'x' }, NOW)).toMatchObject({ tone: 'warn', detail: 'x' });
+    expect(phoneStatusLine({ enabled: false }, NOW).tone).toBe('off');
+    expect(phoneStatusLine(null, NOW).tone).toBe('off');
+  });
+});

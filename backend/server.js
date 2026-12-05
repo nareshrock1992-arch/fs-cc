@@ -30,6 +30,7 @@ import activityRoutes  from './routes/activity.js';
 import callbacksRoutes from './routes/callbacks.js';
 import schedulesRoutes from './routes/schedules.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
+import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.js';
 
 const app    = express();
 const server = http.createServer(app);
@@ -169,6 +170,8 @@ async function start() {
   server.listen(config.port, () => {
     console.log(`[server] ✓ listening on :${config.port}  env:${config.env}  cors:${config.cors.origin}`);
     connectESL();
+    // M4b: hours files for FreeSWITCH (once now, then hourly; off without CC_HOURS_DIR).
+    startHoursWriter();
     // After a restart nothing is restored from memory: logged-in browser-phone
     // agents must re-register (with a fresh ticket) within the startup grace.
     if (phonePresence) {
@@ -197,6 +200,7 @@ async function shutdown(signal) {
     // Close browser-phone relay sessions first: open WebSockets would otherwise
     // keep server.close() waiting until the watchdog fires.
     phonePresence?.stop();
+    stopHoursWriter();
     if (sipRelay) await sipRelay.close().catch((e) => console.error('[sip-relay] close error:', e.message));
     await new Promise((resolve) => server.close(resolve)); // drain in-flight HTTP
     await pool.end();                                       // close DB pool cleanly

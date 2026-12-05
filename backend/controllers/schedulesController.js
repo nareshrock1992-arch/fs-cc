@@ -4,11 +4,13 @@ import {
   DEFAULT_QUEUE_HOURS, evaluate, evaluateAtLocal, isValidDate, loadAllSchedules, loadSchedule, parseTime,
   scheduleOut, validateClosure, validateQueueHours, validateSchedule, withTransaction,
 } from '../services/scheduleService.js';
+import { getHoursStatus, requestRefresh } from '../services/hoursFileService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Business hours and holidays (M4a) — staff API. Saved and shown only: no call
-// follows these hours until phase 4b.
+// Business hours and holidays (M4a) — staff API. Since 4b every successful write
+// asks the hours-file writer to rewrite the phone system files (requestRefresh).
 //   GET    /api/schedules                       staff (admin | supervisor)
+//   GET    /api/schedules/phone-status          staff — is the phone system following the hours (4b)
 //   GET    /api/schedules/queue-status          staff — Live Operations badge
 //   GET    /api/schedules/:id                   staff
 //   GET    /api/schedules/:id/check             staff — "Check a time"
@@ -114,6 +116,7 @@ export async function createSchedule(req, res) {
   const s = await loadSchedule(id);
   await writeAudit({ ...actor, action: 'SCHEDULE_CREATED', entityType: 'schedule', entityId: id,
     oldValue: null, newValue: auditSchedule(s) });
+  requestRefresh();
   res.status(201).json(scheduleOut(s));
 }
 
@@ -144,6 +147,7 @@ export async function updateSchedule(req, res) {
   const s = await loadSchedule(id);
   await writeAudit({ ...actor, action: 'SCHEDULE_UPDATED', entityType: 'schedule', entityId: id,
     oldValue: auditSchedule(before), newValue: auditSchedule(s) });
+  requestRefresh();
   res.json(scheduleOut(s));
 }
 
@@ -169,6 +173,7 @@ export async function deleteSchedule(req, res) {
   }
   await writeAudit({ ...staffActor(req), action: 'SCHEDULE_DELETED', entityType: 'schedule', entityId: id,
     oldValue: { ...auditSchedule(s), closures: s.closures.map(auditClosure) }, newValue: null });
+  requestRefresh();
   res.status(204).end();
 }
 
@@ -200,6 +205,7 @@ export async function createClosure(req, res) {
   const c = closureRow(rows[0]);
   await writeAudit({ ...actor, action: 'SCHEDULE_CLOSURE_CREATED', entityType: 'schedule_closure', entityId: c.id,
     oldValue: null, newValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(c) } });
+  requestRefresh();
   res.status(201).json(c);
 }
 
@@ -223,6 +229,7 @@ export async function updateClosure(req, res) {
   await writeAudit({ ...actor, action: 'SCHEDULE_CLOSURE_UPDATED', entityType: 'schedule_closure', entityId: cid,
     oldValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(closureRow(old.rows[0])) },
     newValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(c) } });
+  requestRefresh();
   res.json(c);
 }
 
@@ -237,6 +244,7 @@ export async function deleteClosure(req, res) {
   const scheduleName = await scheduleNameOf(id);
   await writeAudit({ ...staffActor(req), action: 'SCHEDULE_CLOSURE_DELETED', entityType: 'schedule_closure', entityId: cid,
     oldValue: { schedule_id: id, schedule_name: scheduleName, ...auditClosure(closureRow(rows[0])) }, newValue: null });
+  requestRefresh();
   res.status(204).end();
 }
 
@@ -279,6 +287,7 @@ export async function putQueueHours(req, res) {
       await writeAudit({ ...actor, action: 'QUEUE_HOURS_REMOVED', entityType: 'queue_hours', entityId: q.name,
         oldValue: before, newValue: { schedule_id: null } });
     }
+    requestRefresh();
     return res.json({ ...DEFAULT_QUEUE_HOURS });
   }
 
@@ -307,6 +316,15 @@ export async function putQueueHours(req, res) {
     await writeAudit({ ...actor, action: 'QUEUE_HOURS_UPDATED', entityType: 'queue_hours', entityId: q.name,
       oldValue: oldV, newValue: newV });
   }
+  requestRefresh();
   res.json({ schedule_id: after.schedule_id, schedule_name: after.schedule_name, closed_action: after.closed_action,
     closed_target: after.closed_target, closed_message: after.closed_message });
+}
+
+// ── Phone system status (M4b) ────────────────────────────────────────────────
+
+/** GET /api/schedules/phone-status → { enabled, ok, last_written_at, files, error } */
+export async function phoneStatus(_req, res) {
+  res.set?.('Cache-Control', 'no-store');
+  res.json(getHoursStatus());
 }

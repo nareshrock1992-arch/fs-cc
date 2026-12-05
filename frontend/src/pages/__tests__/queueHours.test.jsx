@@ -55,15 +55,25 @@ beforeEach(async () => {
 afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
 describe('queue form — Opening hours section', () => {
-  it('shows the notice, the live state, and the later options disabled', async () => {
+  it('shows the live state, the 4b choices, the later options disabled, and no "saved only" notice', async () => {
     await click(byLabel('Edit queue Billing'));
     const section = byLabel('Opening hours');
-    expect(section.textContent).toContain('phase 4b');
-    expect(section.textContent).toContain('Today this is saved only');
+    expect(section.textContent).not.toContain('phase 4b');
+    expect(section.textContent).not.toContain('saved only');
+    expect(section.textContent).toContain('When you are closed, new callers');
+    expect(section.textContent).toContain('Hear the closed message, then the call ends');
+    expect(section.textContent).toContain('Hear the closed message, then go to another queue');
+    expect(section.textContent).toContain('Callers already waiting at closing time stay and are answered.');
+    expect(section.textContent).toContain('If the hours cannot be read, callers go to the queue as normal.');
+    expect(byLabel('Closed message').placeholder).toBe('Standard message');
+    expect(section.textContent).toContain('Leave empty for the standard message, or a sound file name such as closed_main_office.wav.');
+    expect(byLabel('Number to go to when closed')).toBeNull();
     expect(byLabel('Opening hours schedule').value).toBe('');
     expect(section.textContent).toContain('Always open (no schedule)');
-    const disabled = [...section.querySelectorAll('input[type=radio]')].filter((r) => r.disabled && r.parentElement.textContent.includes('Coming later'));
-    expect(disabled).toHaveLength(2);
+    const disabled = [...section.querySelectorAll('input[type=radio]')].filter((r) => r.disabled && r.parentElement.textContent.includes('Comes later'));
+    expect(disabled.map((r) => r.parentElement.textContent)).toEqual([
+      expect.stringContaining('Go to an outside number'), expect.stringContaining('Leave a message or ask for a callback'),
+    ]);
     await setValue(byLabel('Opening hours schedule'), '7');
     expect(section.textContent).toContain('Right now:');
     expect(section.textContent).toContain('Closed');
@@ -73,7 +83,7 @@ describe('queue form — Opening hours section', () => {
     m.hoursGet.mockResolvedValue({ schedule_id: null, closed_action: 'message', closed_target: null, closed_message: null });
     await click(byLabel('Edit queue Billing'));
     await setValue(byLabel('Opening hours schedule'), '7');
-    await click([...document.querySelectorAll('input[type=radio]')].find((r) => r.parentElement.textContent.includes('Go to another queue')));
+    await click([...document.querySelectorAll('input[type=radio]')].find((r) => r.parentElement.textContent.includes('then go to another queue')));
     // the queue itself is not offered as its own overflow
     const opts = [...byLabel('Queue to go to when closed').options].map((o) => o.value);
     expect(opts).toEqual(['', 'overnight@default']);
@@ -93,15 +103,28 @@ describe('queue form — Opening hours section', () => {
     expect(byLabel('Opening hours schedule').value).toBe('7');
     await setValue(byLabel('Opening hours schedule'), '');
     await click(document.querySelector('button[form="queue-form"]'));
-    expect(m.hoursSave).toHaveBeenCalledWith('billing@default', { schedule_id: null, closed_action: 'number', closed_target: '+97150', closed_message: 'x' });
+    expect(m.hoursSave).toHaveBeenCalledWith('billing@default', { schedule_id: null, closed_action: 'message', closed_target: null, closed_message: null });
   });
 
-  it('a bad number is stopped in plain words, nothing is saved', async () => {
-    m.hoursGet.mockResolvedValue({ schedule_id: 7, closed_action: 'number', closed_target: 'abc', closed_message: null });
+  it('an old "outside number" choice is explained and saved as the closed message (the API refuses numbers in 4b)', async () => {
+    m.hoursGet.mockResolvedValue({ schedule_id: 7, closed_action: 'number', closed_target: '+97150', closed_message: null });
     await click(byLabel('Edit queue Billing'));
+    const section = byLabel('Opening hours');
+    expect(section.textContent).toContain('This queue was set to send callers to an outside number');
+    const first = [...section.querySelectorAll('input[type=radio]')].find((r) => r.parentElement.textContent.includes('then the call ends'));
+    expect(first.checked).toBe(true);
+    await click(document.querySelector('button[form="queue-form"]'));
+    expect(m.hoursSave).toHaveBeenCalledWith('billing@default', { schedule_id: 7, closed_action: 'message', closed_target: null, closed_message: null });
+  });
+
+  it('a closed message that is not a sound file name is stopped in plain words, nothing is saved', async () => {
+    m.hoursGet.mockResolvedValue({ schedule_id: 7, closed_action: 'message', closed_target: null, closed_message: null });
+    await click(byLabel('Edit queue Billing'));
+    await setValue(byLabel('Closed message'), 'We are closed, call tomorrow');
     await click(document.querySelector('button[form="queue-form"]'));
     expect(m.update).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('the number must be digits only');
+    expect(m.hoursSave).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('use a sound file name such as closed_main_office.wav');
   });
 
   it('does not overwrite opening hours that could not be loaded', async () => {
@@ -126,11 +149,16 @@ describe('hours payload helpers', () => {
     expect(hoursPayload({ schedule_id: '3', closed_action: 'message', closed_target: 'zzz', closed_message: '  hi ' }))
       .toEqual({ schedule_id: 3, closed_action: 'message', closed_target: null, closed_message: 'hi' });
     expect(hoursPayload(null)).toEqual({ schedule_id: null, closed_action: 'message', closed_target: null, closed_message: null });
+    expect(hoursPayload({ schedule_id: 3, closed_action: 'number', closed_target: '+9715', closed_message: '' }))
+      .toEqual({ schedule_id: 3, closed_action: 'message', closed_target: null, closed_message: null });
   });
   it('only checks the target when a schedule is chosen', () => {
     expect(hoursError({ schedule_id: null, closed_action: 'queue', closed_target: '' })).toBeNull();
     expect(hoursError({ schedule_id: 1, closed_action: 'queue', closed_target: '' })).toMatch(/choose which queue/);
-    expect(hoursError({ schedule_id: 1, closed_action: 'number', closed_target: '+9715012345' })).toBeNull();
-    expect(hoursError({ schedule_id: 1, closed_action: 'number', closed_target: '5' })).toMatch(/digits only/);
+    expect(hoursError({ schedule_id: 1, closed_action: 'message', closed_message: 'closed_main-office.wav' })).toBeNull();
+    expect(hoursError({ schedule_id: 1, closed_action: 'message', closed_message: 'hours.mp3' })).toBeNull();
+    expect(hoursError({ schedule_id: 1, closed_action: 'message', closed_message: '' })).toBeNull();
+    expect(hoursError({ schedule_id: 1, closed_action: 'message', closed_message: '../x.wav' })).toMatch(/sound file name/);
+    expect(hoursError({ schedule_id: 1, closed_action: 'message', closed_message: 'closed.ogg' })).toMatch(/sound file name/);
   });
 });

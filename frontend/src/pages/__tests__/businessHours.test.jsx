@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 
 const m = vi.hoisted(() => ({
   list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(),
-  addClosure: vi.fn(), updateClosure: vi.fn(), removeClosure: vi.fn(), check: vi.fn(),
+  addClosure: vi.fn(), updateClosure: vi.fn(), removeClosure: vi.fn(), check: vi.fn(), phoneStatus: vi.fn(),
 }));
 vi.mock('../../api/client.js', () => ({ Schedules: m }));
 
@@ -47,6 +47,7 @@ beforeEach(() => {
   root = createRoot(host);
   window.confirm = () => true;
   m.list.mockResolvedValue(LIST);
+  m.phoneStatus.mockResolvedValue({ enabled: false, ok: true, last_written_at: null, files: 0, error: null });
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
@@ -224,5 +225,39 @@ describe('weekly hours helpers', () => {
     expect(scheduleError('A', d)).toBeNull();
     expect(scheduleError('  ', d)).toMatch(/name/);
     expect(scheduleError('A', daysFromHours([{ weekday: 2, open: '08:00', close: '08:00' }]))).toMatch(/Tuesday.*same/);
+  });
+});
+
+describe('Business hours — do calls follow these hours (M4b status line)', () => {
+  const line = () => byLabel('Do calls follow these hours');
+
+  it('switched on and written: says calls follow the hours, with when the phone system was updated', async () => {
+    m.phoneStatus.mockResolvedValue({ enabled: true, ok: true, last_written_at: new Date(Date.now() - 2 * 60_000).toISOString(), files: 2, error: null });
+    await render();
+    expect(line().dataset.tone).toBe('ok');
+    expect(line().textContent).toBe('Calls follow these hours · phone system updated 2 min ago');
+  });
+
+  it('switched on but the write failed: amber, callers go to the queue as normal, with the reason for IT', async () => {
+    m.phoneStatus.mockResolvedValue({ enabled: true, ok: false, last_written_at: null, files: 0, error: 'The hours folder cannot be written.' });
+    await render();
+    expect(line().dataset.tone).toBe('warn');
+    expect(line().className).toContain('border-lamp-warn');
+    expect(line().textContent).toContain('The phone system could not be updated — callers go to the queue as normal.');
+    expect(line().textContent).toContain('The hours folder cannot be written.');
+  });
+
+  it('not switched on: grey line that calls do not follow the hours yet', async () => {
+    await render();
+    expect(line().dataset.tone).toBe('off');
+    expect(line().textContent).toBe('Calls do not follow these hours yet (phone system step not switched on).');
+    expect(host.textContent).not.toContain('Calls follow these hours ·');
+  });
+
+  it('status cannot be loaded: says so instead of guessing, the list still shows', async () => {
+    m.phoneStatus.mockRejectedValue(new Error('404'));
+    await render();
+    expect(line().textContent).toBe('Could not check whether calls follow these hours.');
+    expect(host.textContent).toContain('Main office hours');
   });
 });

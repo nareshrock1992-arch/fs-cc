@@ -100,3 +100,29 @@ export function describeCheck(r, timeZone) {
   }
   return [st.label + '.', why, next].filter(Boolean).join(' ');
 }
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago" — for "phone system updated …". "—" when unknown. */
+export function updatedAgo(iso, nowMs = Date.now()) {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return '—';
+  const min = Math.floor(Math.max(0, nowMs - t) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.floor(h / 24)} days ago`;
+}
+
+/**
+ * The one status line on the Business hours page, from GET /schedules/phone-status.
+ * tone: ok | warn | off. `status` null = could not be checked.
+ */
+export function phoneStatusLine(status, nowMs = Date.now()) {
+  if (!status) return { tone: 'off', text: 'Could not check whether calls follow these hours.', detail: null };
+  if (!status.enabled) return { tone: 'off', text: 'Calls do not follow these hours yet (phone system step not switched on).', detail: null };
+  if (!status.ok) {
+    return { tone: 'warn', text: 'The phone system could not be updated — callers go to the queue as normal.', detail: status.error || null };
+  }
+  const when = status.last_written_at ? `phone system updated ${updatedAgo(status.last_written_at, nowMs)}` : 'phone system not updated yet';
+  return { tone: 'ok', text: `Calls follow these hours · ${when}`, detail: null };
+}
