@@ -13,7 +13,8 @@ epoch seconds.
   Closed / holiday                 -> answer, play the closed message, then hang up
                                       or move the caller into the other queue.
   No file / stale / bad / error    -> FAIL OPEN: return, the call goes to the queue as today
-                                      (one WARNING line; queues without a schedule have no file).
+                                      (one WARNING line; a missing file is INFO, because
+                                      queues without a schedule have no file).
 
 Globals (all optional):
   CC_HOURS_ENFORCE=false   kill switch: every call goes to the queue (next call, no reload)
@@ -135,7 +136,10 @@ local function main()
   if f then text = f:read(MAX_FILE_BYTES); f:close() end
 
   local r = cc_hours_decide(text, os.time())
-  if r.decision == "failopen" then log("WARNING", queue, r.decision, r.reason); return end
+  if r.decision == "failopen" then
+    -- No file is normal for a queue without a schedule: quiet INFO. Anything else is a WARNING.
+    log(r.reason == "no_file" and "INFO" or "WARNING", queue, r.decision, r.reason); return
+  end
   if r.decision == "open" then log("INFO", queue, r.decision, r.reason); return end
 
   local how = (r.action == "queue") and ("then_queue:" .. r.target) or "then_end"
