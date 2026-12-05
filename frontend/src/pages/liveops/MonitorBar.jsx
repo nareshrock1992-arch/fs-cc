@@ -10,13 +10,14 @@ export const MONITOR_MODES = [
 ];
 
 /**
- * @param {{ session: { callUuid: string, agentId: string, extension: string, mode: string },
+ * @param {{ session: { callUuid: string, agentId: string, extension: string, gateway?: string|null, mode: string },
  *           agentName?: string, busy?: boolean,
  *           onMode: (mode: string) => void, onStop: () => void }} props
  */
 export default function MonitorBar({ session, agentName, busy = false, onMode, onStop }) {
   if (!session) return null;
   const who = agentName || session.agentId;
+  const phone = `ext ${session.extension}${session.gateway ? ` via ${session.gateway}` : ''}`;
   const current = MONITOR_MODES.find(m => m.mode === session.mode) || MONITOR_MODES[0];
   return (
     <section aria-label="Call monitoring"
@@ -27,8 +28,8 @@ export default function MonitorBar({ session, agentName, busy = false, onMode, o
           <p className="text-sm font-medium text-ink">Monitoring {who}</p>
           <p className="text-xs text-ink-dim" role="status">
             {session.mode === 'listen'
-              ? `Your phone (ext ${session.extension}) rings — answer it to hear the call. ${current.help}`
-              : `On your phone (ext ${session.extension}). ${current.help}`}
+              ? `Your phone (${phone}) rings — answer it to hear the call. ${current.help}`
+              : `On your phone (${phone}). ${current.help}`}
           </p>
         </div>
       </div>

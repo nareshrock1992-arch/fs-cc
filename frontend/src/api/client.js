@@ -46,8 +46,10 @@ export const Users = {
   remove:            (id)                 => api.delete(`/users/${id}`),
   resetPassword:     (id, password)       => api.post(`/users/${id}/reset-password`, { password }).then(r => r.data),
   updatePermissions: (id, permissions)    => api.patch(`/users/${id}/permissions`, { permissions }).then(r => r.data),
-  // M3: the extension FreeSWITCH rings when this user presses Listen (null clears it).
-  setMonitorExtension: (id, extension)    => api.put(`/users/${id}/monitor-extension`, { extension }).then(r => r.data),
+  // M3: the phone FreeSWITCH rings when this user presses Listen (null clears it).
+  // gateway: null = on this system; a gateway name = on another phone system (Avaya, Cisco, …).
+  setMonitorExtension: (id, extension, gateway = null) =>
+    api.put(`/users/${id}/monitor-extension`, { extension, gateway }).then(r => r.data),
 };
 
 // ---- Agents ----

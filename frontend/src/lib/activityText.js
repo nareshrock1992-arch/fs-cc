@@ -67,7 +67,7 @@ const SENTENCES = {
   USER_PERMISSIONS_SET: (r) => `User ${r.entity_id} may now: ${perms(r.new_value?.permissions)}`,
   USER_PASSWORD_RESET:  (r) => `User ${r.entity_id}: password reset`,
   USER_MONITOR_EXTENSION_SET: (r) => r.new_value?.monitor_extension
-    ? `User ${r.entity_id}: phone for listening set to ${r.new_value.monitor_extension}${r.old_value?.monitor_extension ? ` (was ${r.old_value.monitor_extension})` : ''}`
+    ? `User ${r.entity_id}: phone for listening set to ${listenPhone(r.new_value)}${r.old_value?.monitor_extension ? ` (was ${listenPhone(r.old_value)})` : ''}`
     : `User ${r.entity_id}: phone for listening removed`,
   BREAK_CODE_CREATED:   (r) => `Break code ${q(r.new_value?.name || r.entity_id)} added`,
   BREAK_CODE_UPDATED:   (r) => `Break code ${q(r.new_value?.name || r.old_value?.name || r.entity_id)} changed${diffFields(r.old_value, r.new_value)}`,
@@ -97,6 +97,8 @@ const SENTENCES = {
 };
 
 function ofAgent(r) { return r.new_value?.agent_id ? ` of agent ${r.new_value.agent_id}` : ''; }
+// M3: "2001" on this system, or "5001 via avaya_gw" on another phone system.
+function listenPhone(v) { return `${v.monitor_extension}${v.monitor_gateway ? ` via ${v.monitor_gateway}` : ''}`; }
 function failed(r) { return r.result?.startsWith('failed') ? ` — ${r.result}` : ''; }
 
 /** Plain-language description of one activity row. */

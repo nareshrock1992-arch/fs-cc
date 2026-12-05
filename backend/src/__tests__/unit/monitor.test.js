@@ -30,9 +30,9 @@ function esl({ exists = {}, answer = '1733390000', dtmf = '+OK', kill = '+OK' } 
 }
 
 /** DB: users lookup, then calls lookup, then any INSERTs. */
-function db({ ext = '2001', call = { call_uuid: CALL, agent_id: 'wednesday@default', end_time: null } } = {}) {
+function db({ ext = '2001', gw = null, call = { call_uuid: CALL, agent_id: 'wednesday@default', end_time: null } } = {}) {
   query.mockImplementation(async (sql) => {
-    if (sql.startsWith('SELECT monitor_extension')) return { rows: ext === undefined ? [] : [{ monitor_extension: ext }] };
+    if (sql.startsWith('SELECT monitor_extension')) return { rows: ext === undefined ? [] : [{ monitor_extension: ext, monitor_gateway: gw }] };
     if (sql.startsWith('SELECT call_uuid')) return { rows: call ? [call] : [] };
     return { rows: [] };
   });
@@ -62,6 +62,22 @@ describe('buildOriginate', () => {
     expect(cmd).toContain('origination_caller_id_number=Listen-1003,');
     expect(m.buildOriginate({ monitorUuid: 'MU', extension: '2001', sipDomain: 'p', agentLeg: AGENT_LEG,
       agentId: 'a', agentExt: '1003,x=y' })).toContain('origination_caller_id_number=Listen,');
+  });
+  it('through a gateway: dials sofia/gateway/<gw>/<number>, name only (no letters in the caller number)', () => {
+    const cmd = m.buildOriginate({ monitorUuid: 'MU', extension: '5001', gateway: 'avaya_gw', sipDomain: '',
+      agentLeg: AGENT_LEG, agentId: 'wednesday@default', agentExt: '1003' });
+    expect(cmd).toBe(`originate {origination_uuid=MU,origination_caller_id_name='Listen wednesday@default',`
+      + `originate_timeout=30,eavesdrop_enable_dtmf=true,ignore_early_media=true}`
+      + `sofia/gateway/avaya_gw/5001 &eavesdrop(${AGENT_LEG})`);
+    expect(cmd).not.toContain('origination_caller_id_number');
+  });
+  it('validMonitorPhone: digits on this system; gateway name + digits or +E.164 through a gateway', () => {
+    expect(m.validMonitorPhone('2001', null)).toBe(true);
+    expect(m.validMonitorPhone('+2001', null)).toBe(false);
+    expect(m.validMonitorPhone('+4915112345678', 'mobile_gw')).toBe(true);
+    expect(m.validMonitorPhone('5001', 'gw/../x')).toBe(false);
+    expect(m.validMonitorPhone('5001', 'gw,x=y')).toBe(false);
+    expect(m.validMonitorPhone('50 01', 'gw')).toBe(false);
   });
   it('reads the agent extension from the mod_callcenter contact', () => {
     expect(m.agentExtOf('{sip_cid_type=pid}user/1003@10.0.0.1')).toBe('1003');
@@ -299,6 +315,25 @@ describe('review round 1 — audit, races, restart', () => {
     expect(eslBgapi).toHaveBeenCalledTimes(1);
   });
 
+  it('phone on another phone system: rings through the gateway, logs it, works without FS_SIP_DOMAIN', async () => {
+    db({ ext: '5001', gw: 'avaya_gw' });
+    config.fs.sipDomain = '';
+    const r = res();
+    await m.startMonitor(req(), r);
+    expect(r.status).toHaveBeenCalledWith(202);
+    expect(eslBgapi.mock.calls[0][0]).toContain(`}sofia/gateway/avaya_gw/5001 &eavesdrop(${AGENT_LEG})`);
+    expect(audits()[0][4]).toBe('ringing extension 5001 via gateway avaya_gw');
+    expect(r.json.mock.calls[0][0].session).toMatchObject({ extension: '5001', gateway: 'avaya_gw' });
+  });
+
+  it('a stored gateway phone that is not valid is refused like a missing one', async () => {
+    db({ ext: '5001', gw: 'bad gw' });
+    const r = res();
+    await m.startMonitor(req(), r);
+    expect(r.status).toHaveBeenCalledWith(409);
+    expect(eslBgapi).not.toHaveBeenCalled();
+  });
+
   it('logs the end when the phone leg is found gone', async () => {
     await m.startMonitor(req(), res());
     const mu = m.__sessions.get('sara').monitorUuid;
@@ -326,6 +361,21 @@ describe('review round 1 — audit, races, restart', () => {
     await m.stopMonitor(req(), r);
     expect(r.json).toHaveBeenCalledWith({ stopped: true });
     expect(eslApi).toHaveBeenCalledWith(`uuid_kill ${MU} NORMAL_CLEARING`);
+  });
+
+  it('after a restart, a gateway session is rebuilt with its gateway', async () => {
+    const MU = '99999999-8888-4777-8666-555555555556';
+    query.mockImplementation(async (sql) => {
+      if (sql.includes("action IN ('monitor_listen'")) {
+        return { rows: [{ action: 'monitor_listen', call_uuid: CALL, agent_id: 'wednesday@default',
+          channels: [AGENT_LEG, MU], result: 'ringing extension +4915112345678 via gateway mobile_gw', performed_at: '2026-12-05T10:00:00Z' }] };
+      }
+      if (sql.includes("action = 'monitor_listen'")) return { rows: [{ result: 'ringing extension +4915112345678 via gateway mobile_gw' }] };
+      return { rows: [] };
+    });
+    const r = res();
+    await m.currentMonitor(req(), r);
+    expect(r.json.mock.calls[0][0].session).toMatchObject({ extension: '+4915112345678', gateway: 'mobile_gw', mode: 'listen' });
   });
 
   it('does not rebuild from a stop row or when the phone leg is gone', async () => {

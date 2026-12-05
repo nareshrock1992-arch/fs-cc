@@ -80,6 +80,18 @@ describe('Activity Log sentences', () => {
       old_value: { monitor_extension: '2001' }, new_value: { monitor_extension: null } }))
       .toBe('User sara: phone for listening removed');
   });
+  it('phone on another phone system names the gateway', () => {
+    expect(describeActivity({ action: 'USER_MONITOR_EXTENSION_SET', entity_id: 'sara',
+      old_value: { monitor_extension: '2001', monitor_gateway: null }, new_value: { monitor_extension: '5001', monitor_gateway: 'avaya_gw' } }))
+      .toBe('User sara: phone for listening set to 5001 via avaya_gw (was 2001)');
+  });
+});
+
+describe('MonitorBar — phone on another phone system', () => {
+  it('shows the gateway with the extension', async () => {
+    await render(createElement(MonitorBar, { session: { ...SESSION, extension: '5001', gateway: 'avaya_gw' }, onMode: vi.fn(), onStop: vi.fn() }));
+    expect(host.textContent).toContain('Your phone (ext 5001 via avaya_gw) rings');
+  });
 });
 
 describe('User Management — phone for listening', () => {
@@ -101,7 +113,7 @@ describe('User Management — phone for listening', () => {
     await typeInto(input, ' 2001 ');
     await save();
     expect(m.update).not.toHaveBeenCalled();
-    expect(m.setExt).toHaveBeenCalledWith(2, '2001');
+    expect(m.setExt).toHaveBeenCalledWith(2, '2001', null);
   });
 
   it('sends name + role to the update when the role changed, and nothing else', async () => {
@@ -114,6 +126,38 @@ describe('User Management — phone for listening', () => {
     await save();
     expect(m.update).toHaveBeenCalledWith(2, { username: 'sara', role: 'admin' });
     expect(m.setExt).not.toHaveBeenCalled();
+  });
+
+  const pick = async (label, value) => {
+    const sel = [...document.querySelectorAll('select')].find(s => s.getAttribute('aria-label') === label);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, value);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
+  const inputBy = (ph) => [...document.querySelectorAll('input')].find(i => i.placeholder === ph);
+
+  it('phone on another phone system: asks for the gateway and saves number + gateway', async () => {
+    const input = await openEdit();
+    expect(document.body.textContent).not.toContain('Where is this phone?');   // only after a number is typed
+    await typeInto(input, '5001');
+    await pick('Where is this phone?', 'gateway');
+    await save();
+    expect(document.body.textContent).toContain('Enter the gateway name');
+    expect(m.setExt).not.toHaveBeenCalled();
+    await typeInto(inputBy('e.g. avaya_gw'), 'avaya_gw');
+    await save();
+    expect(m.setExt).toHaveBeenCalledWith(2, '5001', 'avaya_gw');
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it('switching a gateway phone back to this system saves without the gateway', async () => {
+    m.list.mockResolvedValue([{ ...SARA, monitor_extension: '5001', monitor_gateway: 'avaya_gw' }]);
+    await openEdit();
+    expect(inputBy('e.g. avaya_gw').value).toBe('avaya_gw');
+    await pick('Where is this phone?', 'local');
+    await save();
+    expect(m.setExt).toHaveBeenCalledWith(2, '5001', null);
   });
 
   it('calls nothing when nothing changed', async () => {

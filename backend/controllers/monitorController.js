@@ -33,7 +33,7 @@ import { isUuid } from './callControlController.js';
 export const MODE_DIGIT = Object.freeze({ listen: '0', whisper: '2', barge: '3' });
 const MODE_OF_ACTION = Object.freeze({ monitor_listen: 'listen', monitor_whisper: 'whisper', monitor_barge: 'barge' });
 
-// supervisor username → { monitorUuid, callUuid, agentId, agentLeg, extension, mode, startedAt }
+// supervisor username → { monitorUuid, callUuid, agentId, agentLeg, extension, gateway, mode, startedAt }
 const sessions = new Map();
 const starting = new Set();            // usernames with a start in progress (no double ring)
 export const __sessions = sessions;    // tests only
@@ -52,21 +52,41 @@ export function agentExtOf(contact) {
   return m ? m[1] : null;
 }
 
+export const GATEWAY_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const LOCAL_EXT_RE = /^[0-9]{2,15}$/;
+const GATEWAY_NUMBER_RE = /^\+?[0-9]{2,15}$/;
+
+/** Is this "phone for listening" usable? On this system: digits; through a gateway: digits or +E.164. */
+export function validMonitorPhone(extension, gateway) {
+  if (gateway) return GATEWAY_NAME_RE.test(gateway) && GATEWAY_NUMBER_RE.test(String(extension ?? ''));
+  return LOCAL_EXT_RE.test(String(extension ?? ''));
+}
+
 /** The originate command for a monitor leg. All inputs are validated by the caller.
- *  Caller ID: name "Listen <agent>", number "Listen-<agent ext>". Readable on phones that show only
- *  the number, and a call back by mistake goes nowhere (it can never ring the agent mid-call). */
-export function buildOriginate({ monitorUuid, extension, sipDomain, agentLeg, agentId, agentExt }) {
-  const cidNumber = /^[0-9]{2,15}$/.test(String(agentExt ?? '')) ? `Listen-${agentExt}` : 'Listen';
+ *  On this system: rings user/<ext>@<domain>; caller ID name "Listen <agent>", number
+ *  "Listen-<agent ext>" (readable on number-only phones; a call back goes nowhere, so it can
+ *  never ring the agent mid-call).
+ *  Through a gateway (Avaya, Cisco, … extension): rings sofia/gateway/<gw>/<number>; caller ID
+ *  name "Listen <agent>" only — the number is left to the gateway's normal rules, because many
+ *  PBX trunks refuse a caller number with letters. */
+export function buildOriginate({ monitorUuid, extension, sipDomain, gateway, agentLeg, agentId, agentExt }) {
+  const viaGateway = Boolean(gateway);
   const vars = [
     `origination_uuid=${monitorUuid}`,
     `origination_caller_id_name='Listen ${safeLabel(agentId)}'`,
-    `origination_caller_id_number=${cidNumber}`,
-    'originate_timeout=30',
-    'eavesdrop_enable_dtmf=true',
-    'ignore_early_media=true',
-  ].join(',');
-  return `originate {${vars}}user/${extension}@${sipDomain} &eavesdrop(${agentLeg})`;
+  ];
+  if (!viaGateway) {
+    const cidNumber = LOCAL_EXT_RE.test(String(agentExt ?? '')) ? `Listen-${agentExt}` : 'Listen';
+    vars.push(`origination_caller_id_number=${cidNumber}`);
+  }
+  vars.push('originate_timeout=30', 'eavesdrop_enable_dtmf=true', 'ignore_early_media=true');
+  const dial = viaGateway ? `sofia/gateway/${gateway}/${extension}` : `user/${extension}@${sipDomain}`;
+  return `originate {${vars.join(',')}}${dial} &eavesdrop(${agentLeg})`;
 }
+
+/** Text of the start row: "ringing extension 2001" or "ringing extension 5001 via gateway avaya_gw". */
+const ringingText = (extension, gateway) => `ringing extension ${extension}${gateway ? ` via gateway ${gateway}` : ''}`;
+const RINGING_RE = /^ringing extension (\+?[0-9]{2,15})(?: via gateway ([A-Za-z0-9_.-]{1,64}))?$/;
 
 async function legAlive(uuid) {
   if (!isUuid(uuid)) return false;
@@ -101,7 +121,8 @@ async function refuse(req, res, status, error, s = {}) {
 }
 
 const publicView = (s) => s && ({
-  callUuid: s.callUuid, agentId: s.agentId, extension: s.extension, mode: s.mode, startedAt: s.startedAt,
+  callUuid: s.callUuid, agentId: s.agentId, extension: s.extension, gateway: s.gateway ?? null,
+  mode: s.mode, startedAt: s.startedAt,
 });
 
 /**
@@ -130,8 +151,10 @@ async function restoreFromAudit(req) {
     `SELECT result FROM supervisor_actions
       WHERE performed_by = $1 AND action = 'monitor_listen' AND $2 = ANY(channels) AND result LIKE 'ringing extension %'
       ORDER BY performed_at ASC LIMIT 1`, [actorOf(req), monitorUuid]).catch(() => ({ rows: [] }));
-  const extension = srows[0]?.result?.slice('ringing extension '.length) || '';
-  const s = { monitorUuid, callUuid: last.call_uuid, agentId: last.agent_id, agentLeg, extension, mode,
+  const rung = RINGING_RE.exec(srows[0]?.result ?? '');
+  const extension = rung?.[1] ?? '';
+  const gateway = rung?.[2] ?? null;
+  const s = { monitorUuid, callUuid: last.call_uuid, agentId: last.agent_id, agentLeg, extension, gateway, mode,
     startedAt: new Date(last.performed_at).toISOString() };
   sessions.set(actorOf(req), s);
   return s;
@@ -162,14 +185,15 @@ export async function startMonitor(req, res) {
   try {
     const userId = Number(req.user?.id);
     const { rows: urows } = Number.isInteger(userId)
-      ? await query('SELECT monitor_extension FROM users WHERE id = $1', [userId])
+      ? await query('SELECT monitor_extension, monitor_gateway FROM users WHERE id = $1', [userId])
       : { rows: [] };
     const extension = urows[0]?.monitor_extension;
-    if (!extension || !/^[0-9]{2,15}$/.test(extension)) {
+    const gateway = urows[0]?.monitor_gateway || null;
+    if (!extension || !validMonitorPhone(extension, gateway)) {
       return await refuse(req, res, 409, 'No phone for listening is set for your account. Ask an admin to set it in User Management.');
     }
     const sipDomain = config.fs.sipDomain;
-    if (!sipDomain || !/^[A-Za-z0-9.-]+$/.test(sipDomain)) {
+    if (!gateway && (!sipDomain || !/^[A-Za-z0-9.-]+$/.test(sipDomain))) {
       return res.status(500).json({ error: 'FS_SIP_DOMAIN is not configured — cannot ring the listening phone' });
     }
 
@@ -198,17 +222,17 @@ export async function startMonitor(req, res) {
     }
 
     const s = {
-      monitorUuid: randomUUID(), callUuid, agentId: call.agent_id, agentLeg, extension,
+      monitorUuid: randomUUID(), callUuid, agentId: call.agent_id, agentLeg, extension, gateway,
       agentExt: agentExtOf(agentRow?.contact), mode: 'listen', startedAt: new Date().toISOString(),
     };
-    await audit('monitor_listen', s, `ringing extension ${extension}`, req);   // logged before the phone rings
+    await audit('monitor_listen', s, ringingText(extension, gateway), req);   // logged before the phone rings
     try { eslBgapi(buildOriginate({ ...s, sipDomain })); }
     catch (err) {
       await audit('monitor_stop', s, `failed: ${err.message}`, req).catch(() => {});
       return res.status(503).json({ error: 'FreeSWITCH is not reachable' });
     }
     sessions.set(who, s);
-    console.warn(`[supervisor] ${who} started listening to ${callUuid} (agent ${s.agentId}) on ext ${extension}`);
+    console.warn(`[supervisor] ${who} started listening to ${callUuid} (agent ${s.agentId}) on ext ${extension}${gateway ? ` via gateway ${gateway}` : ''}`);
     return res.status(202).json({ session: publicView(s) });
   } finally {
     starting.delete(who);
