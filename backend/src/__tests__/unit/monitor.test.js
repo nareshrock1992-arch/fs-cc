@@ -19,10 +19,12 @@ const res = () => { const r = {}; r.status = vi.fn(() => r); r.json = vi.fn(() =
 const req = (extra = {}) => ({ params: { callUuid: CALL }, body: {}, user: SUP, ...extra });
 
 // ESL answers by command prefix.
-function esl({ exists = {}, answer = '1733390000', dtmf = '+OK', kill = '+OK' } = {}) {
+// uuid_dump mimics FreeSWITCH's plain dump: "Key: value" lines; a live leg has no answer_epoch yet.
+function esl({ exists = {}, answerState = 'answered', dtmf = '+OK', kill = '+OK' } = {}) {
   eslApi.mockImplementation(async (cmd) => {
     if (cmd.startsWith('uuid_exists ')) return exists[cmd.slice(12)] === false ? 'false' : 'true';
-    if (cmd.startsWith('uuid_getvar ')) return answer;
+    if (cmd.startsWith('uuid_dump ')) return `Event-Name: CHANNEL_DATA\nChannel-State: CS_EXECUTE\nAnswer-State: ${answerState}\nvariable_answer_epoch: \n`;
+    if (cmd.startsWith('uuid_getvar ')) return '_undef_';
     if (cmd.startsWith('uuid_recv_dtmf ')) return dtmf;
     if (cmd.startsWith('uuid_kill ')) return kill;
     return '-ERR unexpected';
@@ -198,12 +200,21 @@ describe('setMonitorMode', () => {
     expect(r.status).toHaveBeenCalledWith(404);
   });
 
-  it('409 "Answer your phone first" before the supervisor answers', async () => {
-    esl({ answer: '0' });
+  it('409 "Answer your phone first" while the supervisor phone is still ringing', async () => {
+    esl({ answerState: 'ringing' });
     const r = res();
     await m.setMonitorMode(req({ body: { mode: 'whisper' } }), r);
     expect(r.status).toHaveBeenCalledWith(409);
     expect(eslApi.mock.calls.some((c) => c[0].startsWith('uuid_recv_dtmf'))).toBe(false);
+  });
+
+  it('answered = live Answer-State from uuid_dump (never answer_epoch, which is empty until hang-up)', async () => {
+    expect(await m.legAnswered(AGENT_LEG)).toBe(true);
+    expect(eslApi).toHaveBeenCalledWith(`uuid_dump ${AGENT_LEG}`);
+    expect(eslApi.mock.calls.some((c) => c[0].includes('answer_epoch'))).toBe(false);
+    esl({ answerState: 'early' });
+    expect(await m.legAnswered(AGENT_LEG)).toBe(false);
+    expect(await m.legAnswered('not-a-uuid')).toBe(false);
   });
 
   it('whisper → key 2, barge → key 3, listen → key 0, each audited', async () => {

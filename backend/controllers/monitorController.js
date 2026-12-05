@@ -93,8 +93,12 @@ async function legAlive(uuid) {
   try { return (await eslApi(`uuid_exists ${uuid}`)).trim() === 'true'; } catch { return false; }
 }
 
-async function legAnswered(uuid) {
-  try { return Number((await eslApi(`uuid_getvar ${uuid} answer_epoch`)).trim()) > 0; } catch { return false; }
+/** Has the supervisor answered? Uses the LIVE channel state (Answer-State in uuid_dump).
+ *  Not answer_epoch: FreeSWITCH fills the *_epoch timestamps only when the call ends, so on a
+ *  live leg it is empty (lab 2026-12-05: Whisper/Barge always said "Answer your phone first"). */
+export async function legAnswered(uuid) {
+  if (!isUuid(uuid)) return false;
+  try { return /^Answer-State:\s*answered\s*$/mi.test(await eslApi(`uuid_dump ${uuid}`)); } catch { return false; }
 }
 
 /** The member (call) UUID mod_callcenter put on the agent leg, or null when not reported. */
