@@ -10,8 +10,8 @@ import { zonedWallTimeUTC, zonedDateAndMinutes, shiftDate } from '../utils/timez
 // work goes through utils/timezone.js (zonedDateAndMinutes / zonedWallTimeUTC) — no
 // fixed offsets, no second time-zone implementation.
 //
-// In 4a nothing reads this during a call: hours are saved and shown only. Phase 4b
-// will let the phone system follow them.
+// Since 4b the phone system follows them: services/hoursFileService.js turns
+// evaluate() into hours files that freeswitch/scripts/cc_hours.lua reads.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const MAX_WINDOWS_PER_DAY = 6;
@@ -20,6 +20,7 @@ export const SEARCH_DAYS = 14;
 export const NAME_MAX = 64;
 export const CLOSED_MESSAGE_MAX = 255;
 export const CLOSED_ACTIONS = ['message', 'queue', 'number'];
+export const CLOSED_MESSAGE_RE = /^[A-Za-z0-9_-]+\.(wav|mp3)$/;
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const DAY = 1440;
@@ -302,7 +303,10 @@ export function validateQueueHours(body, queueName) {
     if (!Number.isSafeInteger(schedule_id) || schedule_id <= 0) errors.push('Pick a schedule from the list');
   }
   const closed_action = b.closed_action === undefined || b.closed_action === null || b.closed_action === '' ? 'message' : b.closed_action;
-  if (!CLOSED_ACTIONS.includes(closed_action)) errors.push('When closed, callers can hear a message, go to another queue or go to a number');
+  if (!CLOSED_ACTIONS.includes(closed_action)) errors.push('When closed, callers can hear a message or go to another queue');
+  // M4b: the phone system plays a message or moves the caller to another queue.
+  // 'number' stays valid in the database (CHECK unchanged) but is not offered yet.
+  else if (closed_action === 'number') errors.push('Sending callers to an outside number comes later.');
   let closed_target = null;
   const rawTarget = typeof b.closed_target === 'string' ? b.closed_target.trim() : (b.closed_target == null ? '' : String(b.closed_target));
   if (closed_action === 'queue') {
@@ -310,15 +314,13 @@ export function validateQueueHours(body, queueName) {
     else if (rawTarget === queueName) errors.push('Callers cannot be sent to the same queue when it is closed');
     else if (rawTarget.length > 64) errors.push('Pick the queue callers go to when closed');
     else closed_target = rawTarget;
-  } else if (closed_action === 'number') {
-    const n = rawTarget.replace(/[\s\-().]/g, '');
-    if (!/^\+?\d+$/.test(n) || n.length < 2 || n.length > 32) errors.push('The number must be digits (an optional + at the start), 2 to 32 characters');
-    else closed_target = n;
   }
   let closed_message = null;
   if (b.closed_message !== undefined && b.closed_message !== null && String(b.closed_message).trim() !== '') {
     closed_message = String(b.closed_message).trim();
     if (closed_message.length > CLOSED_MESSAGE_MAX) errors.push(`The closed message can be at most ${CLOSED_MESSAGE_MAX} characters`);
+    // A sound file name in the phone system's `cc` sounds folder (no paths).
+    else if (!CLOSED_MESSAGE_RE.test(closed_message)) errors.push('Use a sound file name such as closed_main_office.wav.');
   }
   return errors.length ? { errors } : { value: { schedule_id, closed_action, closed_target, closed_message }, errors };
 }

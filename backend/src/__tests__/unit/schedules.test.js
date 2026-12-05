@@ -283,18 +283,28 @@ describe('validation', () => {
     expect(validateClosure({ start_date: '2026-12-25' }).errors[0]).toMatch(/name/);
   });
 
-  it('queue closed action: queue ≠ itself, number digits with optional +, message ignores target', () => {
+  it('queue closed action: queue ≠ itself, outside number comes later (4b), message ignores target', () => {
     expect(validateQueueHours({ schedule_id: 1, closed_action: 'queue', closed_target: 'sales' }, 'sales').errors[0]).toMatch(/same queue/);
     expect(validateQueueHours({ schedule_id: 1, closed_action: 'queue' }, 'sales').errors[0]).toMatch(/Pick the queue/);
-    expect(validateQueueHours({ schedule_id: 1, closed_action: 'number', closed_target: 'abc' }, 'q').errors[0]).toMatch(/digits/);
-    expect(validateQueueHours({ schedule_id: 1, closed_action: 'number', closed_target: '1' }, 'q').errors[0]).toMatch(/digits/);
-    expect(validateQueueHours({ schedule_id: 1, closed_action: 'number', closed_target: '+44 20 7946 0000' }, 'q').value.closed_target).toBe('+442079460000');
+    expect(validateQueueHours({ schedule_id: 1, closed_action: 'number', closed_target: '+44 20 7946 0000' }, 'q').errors)
+      .toEqual(['Sending callers to an outside number comes later.']);
     expect(validateQueueHours({ schedule_id: 1, closed_action: 'voicemail' }, 'q').errors.length).toBe(1);
     expect(validateQueueHours({ schedule_id: 1, closed_target: 'x', closed_message: 'closed.wav' }, 'q').value)
       .toEqual({ schedule_id: 1, closed_action: 'message', closed_target: null, closed_message: 'closed.wav' });
     expect(validateQueueHours({ schedule_id: null }, 'q').value.schedule_id).toBeNull();
     expect(validateQueueHours({ schedule_id: 'x' }, 'q').errors.length).toBe(1);
     expect(validateQueueHours({ schedule_id: 1, closed_message: 'x'.repeat(256) }, 'q').errors[0]).toMatch(/255/);
+  });
+
+  it('closed message (4b): empty = standard message; otherwise a sound file name in the cc folder', () => {
+    const msg = (closed_message) => validateQueueHours({ schedule_id: 1, closed_message }, 'q');
+    expect(msg('').value.closed_message).toBeNull();
+    expect(msg('  ').value.closed_message).toBeNull();
+    expect(msg(' closed_main_office.wav ').value.closed_message).toBe('closed_main_office.wav');
+    expect(msg('Closed-2.mp3').value.closed_message).toBe('Closed-2.mp3');
+    for (const bad of ['We are closed', '../x.wav', 'a/b.wav', 'a b.wav', 'x.ogg', '.wav', 'x.wav.txt']) {
+      expect(msg(bad).errors).toEqual(['Use a sound file name such as closed_main_office.wav.']);
+    }
   });
 });
 
@@ -536,6 +546,16 @@ describe('route permissions', () => {
   it('agent token → 403 on reads and writes', async () => {
     expect((await call('GET', '/schedules', agent)).status).toBe(403);
     expect((await call('POST', '/schedules', agent, { name: 'X' })).status).toBe(403);
+  });
+
+  it('phone-status (4b): staff only, matched before /:id; without CC_HOURS_DIR → enabled:false', async () => {
+    expect((await fetch(`${base}/schedules/phone-status`)).status).toBe(401);
+    expect((await call('GET', '/schedules/phone-status', agent)).status).toBe(403);
+    const r = await call('GET', '/schedules/phone-status', supervisor);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(await r.json()).toEqual({ enabled: false, ok: false, last_written_at: null, files: 0, error: null });
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('supervisor without the right can read but not write', async () => {
