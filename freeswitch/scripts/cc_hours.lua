@@ -18,7 +18,8 @@ epoch seconds.
 
 Globals (all optional):
   CC_HOURS_ENFORCE=false   kill switch: every call goes to the queue (next call, no reload)
-  cc_hours_dir             hours folder (default /opt/freeswitch/var/lib/freeswitch/cc-hours)
+  cc_hours_dir             hours folder; if unset: <storage_dir>/cc-hours, then
+                           /opt/freeswitch/var/lib/freeswitch/cc-hours
   sounds_dir               FreeSWITCH sounds folder; messages are read from <sounds_dir>/cc/
 
 Channel variables:
@@ -36,6 +37,15 @@ local MAX_FILE_BYTES = 262144
 -- Must match queueFileName() in backend/services/hoursFileService.js.
 function cc_hours_file_name(queue)
   return (string.gsub(tostring(queue or ""), "[^A-Za-z0-9_%.@%-]", "_")) .. ".hrs"
+end
+
+-- Folders to look in, in order (pure). A set cc_hours_dir is the only one used.
+function cc_hours_dirs(configured, storage)
+  if configured ~= nil and configured ~= "" then return { configured } end
+  local list = {}
+  if storage ~= nil and storage ~= "" then list[#list + 1] = storage .. "/cc-hours" end
+  list[#list + 1] = DEFAULT_DIR
+  return list
 end
 
 local function valid_message(m)
@@ -128,12 +138,16 @@ local function main()
   session:setVariable("cc_hours_checked", "true")
   if queue == "" then log("WARNING", queue, "failopen", "no_queue_name"); return end
 
-  local dir = freeswitch.getGlobalVariable("cc_hours_dir")
-  if dir == nil or dir == "" then dir = DEFAULT_DIR end
-
+  -- Hours folder, first match wins: the cc_hours_dir global (if set), then
+  -- <storage_dir>/cc-hours (Docker installs: works on every FreeSWITCH layout),
+  -- then the old fixed folder (lab installs from before).
   local text = nil
-  local f = io.open(dir .. "/" .. cc_hours_file_name(queue), "rb")
-  if f then text = f:read(MAX_FILE_BYTES); f:close() end
+  local name = cc_hours_file_name(queue)
+  for _, dir in ipairs(cc_hours_dirs(freeswitch.getGlobalVariable("cc_hours_dir"),
+                                      freeswitch.getGlobalVariable("storage_dir"))) do
+    local f = io.open(dir .. "/" .. name, "rb")
+    if f then text = f:read(MAX_FILE_BYTES); f:close(); break end
+  end
 
   local r = cc_hours_decide(text, os.time())
   if r.decision == "failopen" then
