@@ -85,6 +85,27 @@ d('fs-cc migrations on a real database', () => {
     expect(await q(`SELECT 1 FROM schedule_hours WHERE schedule_id = $1 UNION ALL SELECT 1 FROM schedule_closures WHERE schedule_id = $1`, [sid])).toEqual([]);
   });
 
+  it('M4c 021 schedule_usage: re-run harmless; key, kind check and cascade hold', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sql = fs.readFileSync(path.resolve(import.meta.dirname, '../../../db/migrations/021_schedule_usage.sql'), 'utf8');
+    await pool.query(sql);
+    await pool.query(sql);
+    const [{ id: sid }] = await q(`INSERT INTO schedules (name) VALUES ('M4C Usage') RETURNING id`);
+    const [{ id: sid2 }] = await q(`INSERT INTO schedules (name) VALUES ('M4C Usage 2') RETURNING id`);
+    await q(`INSERT INTO schedule_usage (app, kind, ref_id, ref_name, schedule_id) VALUES
+      ('enrs', 'ivr', '12', 'Main menu', $1), ('enrs', 'ivr', '12', 'Main menu', $2), ('enrs', 'ens', '12', 'Outage', $1)`, [sid, sid2]);
+    await expect(pool.query(`INSERT INTO schedule_usage (app, kind, ref_id, ref_name, schedule_id) VALUES ('enrs', 'ivr', '12', 'Dup', $1)`, [sid]))
+      .rejects.toMatchObject({ code: '23505' });
+    await expect(pool.query(`INSERT INTO schedule_usage (app, kind, ref_id, ref_name, schedule_id) VALUES ('enrs', 'queue', '1', 'X', $1)`, [sid]))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query(`INSERT INTO schedule_usage (app, kind, ref_id, ref_name, schedule_id) VALUES ('enrs', 'ivr', '1', 'X', -5)`))
+      .rejects.toMatchObject({ code: '23503' });
+    await q(`DELETE FROM schedules WHERE id = $1`, [sid]);                                     // cascade, never blocks
+    expect((await q(`SELECT schedule_id FROM schedule_usage WHERE ref_id = '12'`)).map((r) => r.schedule_id)).toEqual([sid2]);
+    await q(`DELETE FROM schedules WHERE id = $1`, [sid2]);
+  });
+
   it('queue_history reports the service level target, not max wait time', async () => {
     await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size, sla_seconds)
              VALUES ('ops4_q@test', 'OPS4', 'longest-idle-agent', 0, 10, 25) ON CONFLICT (name) DO NOTHING`);
