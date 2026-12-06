@@ -69,6 +69,12 @@ export const config = {
     dir: process.env.CC_HOURS_DIR || null,
   },
 
+  // M4c — read-only internal API for fs-enrs (/internal/v1, header X-Internal-Key).
+  // Unset/empty → the internal API answers 503 INTERNAL_API_DISABLED. Never logged.
+  internalApi: {
+    key: (process.env.FSCC_INTERNAL_API_KEY || '').trim() || null,
+  },
+
   // Business/reporting timezone — the ONLY thing that defines business-day
   // (calendar) boundaries for reports, dashboards and history. It is deliberately
   // decoupled from the container tz, the Node process tz, the PostgreSQL session
