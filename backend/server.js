@@ -29,6 +29,7 @@ import dispositionCodesRoutes from './routes/dispositionCodes.js';
 import activityRoutes  from './routes/activity.js';
 import callbacksRoutes from './routes/callbacks.js';
 import schedulesRoutes from './routes/schedules.js';
+import internalRoutes  from './routes/internal.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
 import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.js';
 
@@ -62,6 +63,11 @@ app.get('/api/health/ready', async (_req, res) => {
 
 // ── Agent Desktop (public login + agent-authenticated endpoints) ──────────────
 app.use('/api/agent-desk', agentDeskRoutes);
+
+// ── Internal API for fs-enrs (M4c) — X-Internal-Key, never the staff login ─────
+// Business-hours schedules for IVR steps / ENS campaigns. Off (503) without
+// FSCC_INTERNAL_API_KEY. Outside /api on purpose: requireAuth must not run here.
+app.use('/internal/v1', internalRoutes);
 
 // ── Admin API (requires admin JWT) ───────────────────────────────────────────
 app.use('/api/auth', authRoutes);
