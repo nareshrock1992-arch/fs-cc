@@ -99,6 +99,23 @@ describe('Call reasons tab', () => {
     expect(host.querySelector('[data-testid="kpi-table"] thead').textContent).not.toContain('Service');
   });
 
+  it('with one category, fetches KPIs again by that category so its rows show (lab 2026-12-09)', async () => {
+    const ONE = {
+      categories: [{ key: 'service', name: 'Service', values: [{ value: 'Network', calls: 1 }, { value: 'Other', calls: 1 }], unclassified: 42 }],
+      matrix: { rows: 'service', cols: null, cells: [] },
+    };
+    m.callReasons
+      .mockResolvedValueOnce({ ...ONE, kpis: { by: 'pair', groups: [], total: G(null, null, 44) } })
+      .mockResolvedValueOnce({ ...ONE, kpis: { by: 'rows', groups: [G(null, null, 42), G('Network', null, 1), G('Other', null, 1)], total: G(null, null, 44) } });
+    await render(createElement(CallReasonsTab, { from: 'a', to: 'b' })); await flush();
+    expect(m.callReasons).toHaveBeenCalledTimes(2);
+    expect(m.callReasons.mock.calls[1][0]).toMatchObject({ rows: 'service', kpi_by: 'rows' });
+    const t = host.querySelector('[data-testid="kpi-table"] tbody').textContent;
+    expect(t).toContain('Network');
+    expect(t).toContain('Other');
+    expect(t).toContain('Not classified');
+  });
+
   it('shows the empty state when no labels exist yet', async () => {
     m.callReasons.mockResolvedValue({ categories: [], matrix: null, kpis: null });
     await render(createElement(CallReasonsTab, { from: 'a', to: 'b' }));
