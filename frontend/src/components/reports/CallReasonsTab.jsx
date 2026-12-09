@@ -221,11 +221,14 @@ export default function CallReasonsTab({ from, to, technical }) {
       .then((d) => {
         if (cancelled) return;
         setData(d); setError(null); setSel(null);
-        // First answer picks the default pair; remember it so we do not fetch twice.
+        // First answer picks the default pair. Skip the second fetch only when it would ask the
+        // same thing again; with a single category the KPIs must be fetched again "by rows"
+        // (the first "pair" answer has no groups), otherwise only Total would show.
         if (!rowsKey && d?.matrix?.rows) {
           const nr = d.matrix.rows; const nc = d.matrix.cols || '';
           setRowsKey(nr); setColsKey(nc);
-          lastKey.current = JSON.stringify(build(nr, nc));
+          const next = build(nr, nc);
+          if (nc && d?.kpis?.by === next.kpi_by) lastKey.current = JSON.stringify(next);
         }
       })
       .catch((e) => { if (!cancelled) setError(e.message || 'Could not load the report.'); })
