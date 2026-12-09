@@ -132,6 +132,7 @@ export const Reports = {
   agentPerformance: (params) => api.get('/reports/agent-performance', { params }).then(r => r.data),
   agentDaily:       (params) => api.get('/reports/agent-daily',        { params }).then(r => r.data),
   ivrPaths:         (params) => api.get('/reports/ivr-paths',         { params }).then(r => r.data),
+  callReasons:      (params) => api.get('/reports/call-reasons',      { params }).then(r => r.data),
   callVolume:       (params) => api.get('/reports/call-volume',        { params }).then(r => r.data),
   cdr:              (params) => api.get('/reports/cdr',                { params }).then(r => r.data),
   exportUrl: (type, format, from, to) => {

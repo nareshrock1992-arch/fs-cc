@@ -5,6 +5,7 @@ import { query } from '../db/pool.js';
 import * as agentSession from './agentSessionService.js';
 import * as preQueue from './preQueueStore.js';
 import { cleanCallerName } from '../utils/callerName.js';
+import { captureCallTags } from './callTags.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -919,6 +920,9 @@ async function handleCallcenterEvent(evt) {
           [callUuid, ani, cidName, dnis, (chanUuid || '').slice(0, 64), queueName]
         );
         if (chanUuid) await flushIvrBuffer(callUuid, chanUuid, queueName);
+        // Call reasons: save tags now if this event carries them (the hangup event
+        // is the main capture point; captureCallTags never throws).
+        await captureCallTags(evt, chanUuid, callUuid);
       } catch (err) { console.error('[esl] member-queue-start:', err.message); }
       // Verified handoff: the caller is now a real queue member (calls row,
       // correlated via CC-Member-UUID). Remove from the pre-queue view so it is
@@ -1310,5 +1314,7 @@ async function handleChannelHangup(evt) {
       await finaliseAgentHistoryMissed(r.call_uuid);
     }
   } catch (err) { console.error('[esl] handleChannelHangup:', err.message); }
+  // Call reasons (cx_tag_* channel variables): own try/catch, never blocks the hangup.
+  await captureCallTags(evt, chanUuid);
   ccEvents.emit('channel:hangup', { uuid: chanUuid, cause });
 }
