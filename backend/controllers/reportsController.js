@@ -448,9 +448,11 @@ export async function exportReport(req, res) {
   const header = columns.join(',');
   const body   = rows.map(r =>
     columns.map(c => {
-      const v = r[c] ?? '';
-      return typeof v === 'string' && (v.includes(',') || v.includes('"'))
-        ? `"${v.replace(/"/g, '""')}"` : v;
+      let v = r[c] ?? '';
+      if (typeof v !== 'string') return v;
+      // Spreadsheet formula guard: IVR labels are free text set by flow authors.
+      if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+      return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     }).join(',')
   ).join('\n');
 
