@@ -1,4 +1,5 @@
 import fs   from 'fs/promises';
+import crypto from 'crypto';
 import path  from 'path';
 import { query }  from '../db/pool.js';
 import { eslApi } from '../services/eslService.js';
@@ -109,7 +110,13 @@ export async function writeAndReloadXml({ esl = eslApi, confPath = config.fs?.co
   }
   if (reloadError) console.warn('[queueXml] reloadxml:', reloadError);
 
-  return { written: true, filePath, backupPath, kept, reloaded, reloadError, xml };
+  // No file content or full paths in the API answer: kept <settings> may hold credentials.
+  return {
+    written: true,
+    file: path.basename(filePath),
+    backupFile: backupPath ? path.basename(backupPath) : null,
+    kept, reloaded, reloadError,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -126,8 +133,9 @@ const BACKUPS_KEPT = 5;
 
 const stripComments = (s) => s.replace(/<!--[\s\S]*?-->/g, '');
 const nameOf = (tag) => (tag.match(/\bname\s*=\s*"([^"]*)"/) || [])[1];
-const list = (s) => (s || '').split(',').map((x) => decodeURIComponent(x.trim())).filter(Boolean);
-const enc = (arr) => arr.map((x) => encodeURIComponent(x)).join(',');
+const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+const list = (s) => (s || '').split(',').map((x) => dec(x.trim())).filter(Boolean);
+const enc = (arr) => arr.map((x) => encodeURIComponent(x).replace(/-/g, '%2D')).join(',');
 
 function blocks(xml, tag) {
   // <queue name="x">…</queue> or <agent …/> / <agent …>…</agent> (not nested in themselves)
@@ -170,15 +178,18 @@ export function mergeCallcenterXml(existingXml, generatedXml) {
   kept.queues = customerQueues.map(nameOf);
   kept.agents = customerAgents.map(nameOf);
 
-  let xml = generatedXml.replace('<settings/>', settings);
+  // Function replacers only: kept text may contain FreeSWITCH "$${var}" or "$&"
+  // which a string replacement would silently rewrite.
+  let xml = generatedXml.replace('<settings/>', () => settings);
+  const note = '\n      <!-- kept from the existing file (not managed by the portal) -->\n    ';
   if (customerQueues.length) {
-    xml = xml.replace(/(\n\s*)<\/queues>/, `\n      <!-- kept from the existing file (not managed by the portal) -->\n    ${customerQueues.join('\n    ')}$1</queues>`);
+    xml = xml.replace(/(\n\s*)<\/queues>/, (_, nl) => `${note}${customerQueues.join('\n    ')}${nl}</queues>`);
   }
   if (customerAgents.length) {
-    xml = xml.replace(/(\n\s*)<\/agents>/, `\n      <!-- kept from the existing file (not managed by the portal) -->\n    ${customerAgents.join('\n    ')}$1</agents>`);
+    xml = xml.replace(/(\n\s*)<\/agents>/, (_, nl) => `${note}${customerAgents.join('\n    ')}${nl}</agents>`);
   }
-  if (tiersMatch) xml = xml.replace(/(\n\s*)<\/configuration>/, `\n      ${tiersMatch[0]}$1</configuration>`);
-  xml = xml.replace('<document', `${marker(genQueues, genAgents)}\n<document`);
+  if (tiersMatch) xml = xml.replace(/(\n\s*)<\/configuration>/, (_, nl) => `\n      ${tiersMatch[0]}${nl}</configuration>`);
+  xml = xml.replace('<document', () => `${marker(genQueues, genAgents)}\n<document`);
   return { xml, kept };
 }
 
@@ -188,20 +199,26 @@ export async function safeWriteCallcenterXml(filePath, generatedXml, { fsImpl = 
   try { existing = await fsImpl.readFile(filePath, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
 
   const { xml, kept } = mergeCallcenterXml(existing, generatedXml);
+  // The file can hold credentials (odbc-dsn): never widen its permissions.
+  let mode = 0o640;
+  if (existing !== null) { try { mode = (await fsImpl.stat(filePath)).mode & 0o777; } catch { /* keep default */ } }
 
   let backupPath = null;
   if (existing !== null) {
-    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+    const stamp = now.toISOString().replace(/[-:.Z]/g, '').replace('T', '-');   // YYYYMMDD-HHMMSSmmm
     backupPath = `${filePath}.bak-${stamp}`;
-    await fsImpl.writeFile(backupPath, existing, 'utf8');
+    await fsImpl.writeFile(backupPath, existing, { encoding: 'utf8', mode: 0o600 });
+    await fsImpl.chmod(backupPath, 0o600);
     const dir = path.dirname(filePath); const base = `${path.basename(filePath)}.bak-`;
     const olds = (await fsImpl.readdir(dir)).filter((f) => f.startsWith(base)).sort();
     for (const f of olds.slice(0, Math.max(0, olds.length - BACKUPS_KEPT))) await fsImpl.unlink(path.join(dir, f));
   }
 
-  const tmp = `${filePath}.tmp-${process.pid}`;
-  await fsImpl.writeFile(tmp, xml, 'utf8');
-  try { await fsImpl.rename(tmp, filePath); }
-  catch (err) { await fsImpl.unlink(tmp).catch(() => {}); throw err; }
+  const tmp = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    await fsImpl.writeFile(tmp, xml, { encoding: 'utf8', mode });
+    await fsImpl.chmod(tmp, mode);
+    await fsImpl.rename(tmp, filePath);
+  } catch (err) { await fsImpl.unlink(tmp).catch(() => {}); throw err; }
   return { xml, backupPath, kept };
 }

@@ -96,6 +96,9 @@ function memFs(files = {}) {
     writeFile: async (p, d) => { f[p] = d; },
     rename: async (a, b) => { f[b] = f[a]; delete f[a]; },
     unlink: async (p) => { delete f[p]; },
+    modes: {},
+    stat: async (p) => ({ mode: 0o100640 }),
+    chmod: async function (p, m) { this.modes[p] = m; },
     readdir: async (dir) => Object.keys(f).filter((p) => p.startsWith(dir + '/')).map((p) => p.slice(dir.length + 1)),
   };
 }
@@ -106,7 +109,7 @@ describe('safeWriteCallcenterXml (OPS-1)', () => {
   it('backs up the old file, writes atomically and leaves no temp file', async () => {
     const m = memFs({ [P]: CUSTOMER });
     const r = await safeWriteCallcenterXml(P, GEN(), { fsImpl: m, now: new Date('2026-12-11T10:20:30Z') });
-    expect(r.backupPath).toBe(`${P}.bak-20261211-102030`);
+    expect(r.backupPath).toBe(`${P}.bak-20261211-102030000`);
     expect(m.files[r.backupPath]).toBe(CUSTOMER);
     expect(m.files[P]).toContain('sales@x');
     expect(Object.keys(m.files).some((k) => k.includes('.tmp-'))).toBe(false);
@@ -119,7 +122,7 @@ describe('safeWriteCallcenterXml (OPS-1)', () => {
     await safeWriteCallcenterXml(P, GEN(), { fsImpl: m, now: new Date('2026-12-11T00:00:00Z') });
     const baks = Object.keys(m.files).filter((k) => k.includes('.bak-')).sort();
     expect(baks).toHaveLength(5);
-    expect(baks[baks.length - 1]).toBe(`${P}.bak-20261211-000000`);
+    expect(baks[baks.length - 1]).toBe(`${P}.bak-20261211-000000000`);
   });
 
   it('writes without a backup when there is no file yet', async () => {
@@ -137,3 +140,61 @@ describe('safeWriteCallcenterXml (OPS-1)', () => {
     expect(Object.keys(m.files).some((k) => k.includes('.tmp-'))).toBe(false);
   });
 });
+
+describe('OPS-1 review fixes', () => {
+  it('keeps FreeSWITCH $${var} and $& text exactly (no replacement-pattern damage)', () => {
+    const cust = CUSTOMER
+      .replace('pgsql://custom', () => 'pgsql://u:p$&w@$${dsn_host}')
+      .replace('<queue name="sales@x">\n      <param name="strategy" value="ring-all"/>',
+        () => '<queue name="sales@x">\n      <param name="moh-sound" value="$${hold_music}"/>');
+    const { xml } = mergeCallcenterXml(cust, GEN());
+    expect(xml).toContain('value="pgsql://u:p$&w@$${dsn_host}"');
+    expect(xml).toContain('value="$${hold_music}"');
+    expect(xml).toContain('<tier agent="2000@x"');
+  });
+
+  it('a damaged marker does not break the write', () => {
+    const bad = '<!-- fs-cc-managed queues=[%E0%A4%A] agents=[] -->\n' + CUSTOMER;
+    expect(() => mergeCallcenterXml(bad, GEN())).not.toThrow();
+  });
+
+  it('names with "--" keep the marker a valid XML comment', () => {
+    const { xml } = mergeCallcenterXml(null, GEN(['a--b@x']));
+    const marker = xml.match(/<!-- fs-cc-managed[^\n]*-->/)[0];
+    expect(marker.slice(4, -3)).not.toContain('--');
+  });
+
+  it('backup is private (0600) and the new file keeps the old mode', async () => {
+    const m = memFs({ [P2]: CUSTOMER });
+    const r = await safeWriteCallcenterXml(P2, GEN(), { fsImpl: m });
+    expect(m.modes[r.backupPath]).toBe(0o600);
+    const tmpMode = Object.entries(m.modes).find(([k]) => k.includes('.tmp-'));
+    expect(tmpMode[1]).toBe(0o640);
+  });
+
+  it('removes the temp file when writing it fails', async () => {
+    const m = memFs({ [P2]: CUSTOMER });
+    const orig = m.writeFile;
+    m.writeFile = async (p, d, o) => { if (p.includes('.tmp-')) { m.files[p] = 'partial'; throw new Error('ENOSPC'); } return orig(p, d, o); };
+    await expect(safeWriteCallcenterXml(P2, GEN(), { fsImpl: m })).rejects.toThrow('ENOSPC');
+    expect(Object.keys(m.files).some((k) => k.includes('.tmp-'))).toBe(false);
+    expect(m.files[P2]).toBe(CUSTOMER);
+  });
+
+  it('the API answer carries no file content or full paths (settings may hold credentials)', async () => {
+    const os = await import('os'); const fsp = await import('fs/promises'); const pathMod = await import('path');
+    const { query } = await import('../../../db/pool.js');
+    query.mockResolvedValue({ rows: [] });
+    const dir = await fsp.mkdtemp(pathMod.join(os.tmpdir(), 'ops1-'));
+    await fsp.mkdir(pathMod.join(dir, 'autoload_configs'));
+    await fsp.writeFile(pathMod.join(dir, 'autoload_configs', 'callcenter.conf.xml'), CUSTOMER);
+    const { writeAndReloadXml } = await import('../../../utils/queueXml.js');
+    const r = await writeAndReloadXml({ confPath: dir, esl: async () => '+OK' });
+    expect(r).not.toHaveProperty('xml');
+    expect(JSON.stringify(r)).not.toContain('pgsql://');
+    expect(JSON.stringify(r)).not.toContain(dir);
+    expect(r).toMatchObject({ written: true, file: 'callcenter.conf.xml', reloaded: true, kept: { queues: ['sales@x', 'support@x'] } });
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+});
+const P2 = '/fs2/autoload_configs/callcenter.conf.xml';
