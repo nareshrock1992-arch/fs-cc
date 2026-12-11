@@ -263,7 +263,8 @@ export const cc = {
   // the XML; queueSetParam is kept for callers but sends nothing (BUG-004).
   queueAdd:    (name) => eslApi(`callcenter_config queue load ${name}`),
   queueReload: (name) => eslApi(`callcenter_config queue reload ${name}`),
-  queueDel:      (name)       => eslApi(`callcenter_config queue del ${name}`),
+  // OPS-1b: mod_callcenter has no "queue del"; unload takes the queue out of service.
+  queueDel:      (name)       => eslApi(`callcenter_config queue unload ${name}`),
   queueSetParam: async (name, p, v) => {
     console.warn(`[esl] queue ${name}: ${p}=${v} saved in the database only; FreeSWITCH applies it after a queue XML export`);
     return '-ERR not supported by mod_callcenter (use queue XML export)';
