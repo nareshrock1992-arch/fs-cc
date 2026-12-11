@@ -82,7 +82,7 @@ ${agentXml}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Write XML to disk + trigger FreeSWITCH reloadxml.
-// Returns { written, filePath, xml } — written=false if FS_CONF_PATH not set.
+// Returns { written, reason?, file, backupFile, kept, reloaded, reloadError, live } — no xml, no full paths.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // OPS-1b: every server keeps FreeSWITCH's config somewhere else. Use the
@@ -104,13 +104,24 @@ export async function resolveConfDir({ esl = eslApi, confPath = config.fs?.confP
   return { dir, source, reason: null };
 }
 
+// Plain words for the admin when the queue file cannot be written. No full paths:
+// the Queues page shows this text as is.
+export function describeWriteError(err, file = 'callcenter.conf.xml') {
+  const code = err?.code;
+  if (code === 'EACCES' || code === 'EPERM') return `Permission denied writing ${file}. The portal needs write access to the FreeSWITCH config folder.`;
+  if (code === 'EROFS') return `${file} is on a read-only disk. Mount the FreeSWITCH config folder writable for the portal.`;
+  if (code === 'ENOSPC') return `No disk space left to write ${file}.`;
+  return `Could not write ${file} (${code || 'unknown error'}).`;
+}
+
 export async function writeAndReloadXml({ esl = eslApi, confPath = config.fs?.confPath, fsImpl = fs } = {}) {
   const generated = await generateCallcenterXml();
 
   const conf = await resolveConfDir({ esl, confPath, fsImpl });
   if (conf.reason) {
     console.warn('[queueXml] not written:', conf.reason);
-    return { written: false, reason: conf.reason, xml: generated };
+    // No file content in the API answer: the Queues page shows the reason only.
+    return { written: false, reason: conf.reason };
   }
 
   const filePath = path.join(conf.dir, 'autoload_configs', 'callcenter.conf.xml');
@@ -121,7 +132,13 @@ export async function writeAndReloadXml({ esl = eslApi, confPath = config.fs?.co
     const out = String(await esl('callcenter_config queue list'));
     if (!out.startsWith('-ERR')) stillLoaded = new Set(loadedQueueNames(out));
   } catch { /* not connected: keep every removed name for the next export */ }
-  const { xml, backupPath, kept, portal } = await safeWriteCallcenterXml(filePath, generated, { fsImpl, stillLoaded });
+  let written;
+  try { written = await safeWriteCallcenterXml(filePath, generated, { fsImpl, stillLoaded }); }
+  catch (err) {
+    console.error(`[queueXml] could not write ${filePath}:`, err.message);
+    return { written: false, reason: describeWriteError(err, path.basename(filePath)) };
+  }
+  const { backupPath, kept, portal } = written;
   console.log(`[queueXml] ✓ wrote ${filePath}` + (backupPath ? ` (backup ${path.basename(backupPath)})` : '') +
     (kept.queues.length || kept.agents.length ? ` — kept customer queues [${kept.queues}] agents [${kept.agents}]` : ''));
 

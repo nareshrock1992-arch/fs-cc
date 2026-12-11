@@ -10,6 +10,7 @@ import { FormField, inputClass, buttonPrimary, buttonSecondary } from '../compon
 import CallbackSettingsFields, {
   CALLBACK_DEFAULTS, callbackPayload, callbackSettingsError,
 } from '../components/queues/CallbackSettingsFields.jsx';
+import { ApplyQueuesButton, ApplyQueuesResult } from '../components/queues/ApplyQueuesToFreeswitch.jsx';
 import QueueHoursFields, { HOURS_DEFAULTS, hoursPayload, hoursError } from '../components/queues/QueueHoursFields.jsx';
 
 const STRATEGIES = [
@@ -33,6 +34,7 @@ export default function Queues() {
 
   const [queues, setQueues]       = useState([]);
   const [drift, setDrift]         = useState(null);
+  const [applyResult, setApplyResult] = useState(null);
   const [allAgents, setAllAgents] = useState([]);
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState(null);
@@ -194,12 +196,14 @@ export default function Queues() {
   return (
     <div className="space-y-4">
       {isAdmin && (
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          <ApplyQueuesButton onResult={setApplyResult} onApplied={load} />
           <button onClick={openCreate} className={buttonPrimary}>
             <Plus size={15} /> Add Queue
           </button>
         </div>
       )}
+      {isAdmin && <ApplyQueuesResult result={applyResult} onClose={() => setApplyResult(null)} />}
 
       {drift?.drift?.length > 0 && (
         <div role="alert" aria-label="Queue settings not applied"
@@ -208,7 +212,8 @@ export default function Queues() {
             Some saved queue settings are not active in FreeSWITCH yet
           </p>
           <p className="mt-1 text-amber-800/90 dark:text-amber-200/80">
-            Calls follow the FreeSWITCH value until the queue configuration file is exported and reloaded.
+            Calls follow the FreeSWITCH value until the queues are applied
+            {isAdmin ? ' (Apply to FreeSWITCH, above)' : ' by an administrator'}.
           </p>
           <ul className="mt-2 space-y-0.5 text-amber-900 dark:text-amber-100">
             {drift.drift.map((d) => (
