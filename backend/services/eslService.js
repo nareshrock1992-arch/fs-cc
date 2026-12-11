@@ -264,7 +264,15 @@ export const cc = {
   queueAdd:    (name) => eslApi(`callcenter_config queue load ${name}`),
   queueReload: (name) => eslApi(`callcenter_config queue reload ${name}`),
   // OPS-1b: mod_callcenter has no "queue del"; unload takes the queue out of service.
-  queueDel:      (name)       => eslApi(`callcenter_config queue unload ${name}`),
+  // Never unload while callers wait (they would be stranded); the next export unloads it.
+  queueDel: async (name) => {
+    const waiting = parseInt(String(await eslApi(`callcenter_config queue count members ${name}`)).trim(), 10);
+    if (Number.isNaN(waiting) || waiting > 0) {
+      console.warn(`[esl] queue ${name} not unloaded: ${Number.isNaN(waiting) ? 'waiting callers unknown' : `${waiting} caller(s) waiting`}`);
+      return '-ERR callers waiting';
+    }
+    return eslApi(`callcenter_config queue unload ${name}`);
+  },
   queueSetParam: async (name, p, v) => {
     console.warn(`[esl] queue ${name}: ${p}=${v} saved in the database only; FreeSWITCH applies it after a queue XML export`);
     return '-ERR not supported by mod_callcenter (use queue XML export)';
