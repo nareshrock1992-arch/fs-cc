@@ -4,6 +4,7 @@ import path  from 'path';
 import { query }  from '../db/pool.js';
 import { eslApi } from '../services/eslService.js';
 import { config } from '../config/index.js';
+import { QUEUE_XML_COLUMNS, queueParamLines, xmlAttr } from '../services/queueOptions.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Generates a complete callcenter.conf.xml from the current DB state.
@@ -17,8 +18,7 @@ export async function generateCallcenterXml() {
     { rows: agents },
     { rows: tiers  },
   ] = await Promise.all([
-    query(`SELECT name, strategy, moh_sound, max_wait_time, max_wait_time_w_no_agent, max_queue_size,
-                  agent_no_answer_status
+    query(`SELECT ${QUEUE_XML_COLUMNS.join(', ')}
            FROM queues WHERE active = true ORDER BY name`),
     query(`SELECT agent_id, fs_agent_type, contact, wrap_up_time, max_no_answer,
                   reject_delay_time, busy_delay_time, no_answer_delay_time
@@ -41,18 +41,8 @@ export async function generateCallcenterXml() {
       .map(t => `      <tier agent="${t.agent_id}" queue="${q.name}" level="${t.level}" position="${t.position}"/>`)
       .join('\n');
 
-    return `    <queue name="${q.name}">
-      <param name="strategy"                          value="${q.strategy}"/>
-      <param name="moh-sound"                         value="${q.moh_sound || 'local_stream://moh'}"/>
-      <param name="max-wait-time"                     value="${q.max_wait_time}"/>
-      <param name="max-wait-time-with-no-agent"       value="${q.max_wait_time_w_no_agent || 0}"/>
-      <param name="max-wait-time-with-no-agent-time-reached" value="5"/>
-      <param name="max-queue-size"                    value="${q.max_queue_size || 50}"/>
-      <param name="tier-rules-apply"                  value="false"/>
-      <param name="tier-rule-wait-second"             value="300"/>
-      <param name="tier-rule-no-agent-no-wait"        value="true"/>
-      <param name="agent-no-answer-status"            value="${q.agent_no_answer_status || 'On Break'}"/>
-      <param name="time-base-score"                   value="queue"/>
+    return `    <queue name="${xmlAttr(q.name)}">
+${queueParamLines(q).join('\n')}
 ${tierLines}
     </queue>`;
   }).join('\n');

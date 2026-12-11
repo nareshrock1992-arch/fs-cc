@@ -6,6 +6,8 @@ import * as agentSession from './agentSessionService.js';
 import * as preQueue from './preQueueStore.js';
 import { cleanCallerName } from '../utils/callerName.js';
 import { captureCallTags } from './callTags.js';
+import { handleOverflowEvent } from './overflowFileService.js';
+import { QUEUE_XML_COLUMNS } from './queueOptions.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -106,7 +108,7 @@ export function connectESL() {
 
     // CRITICAL: CUSTOM must come AFTER plain event names.
     conn.events('plain',
-      'CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_EXECUTE DTMF CHANNEL_HANGUP_COMPLETE CUSTOM callcenter::info'
+      'CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_EXECUTE DTMF CHANNEL_HANGUP_COMPLETE CUSTOM callcenter::info fscc::overflow'
     );
 
     // Short pause to let the ESL handshake settle, then wait for
@@ -140,6 +142,8 @@ export function connectESL() {
   });
 
   conn.on('esl::event::CUSTOM::*',                 evt => handleCallcenterEvent(evt));
+  // Callback requests from freeswitch/scripts/cc_overflow.lua (queue overflow).
+  conn.on('esl::event::CUSTOM::*',                 evt => handleOverflowEvent(evt));
   conn.on('esl::event::CHANNEL_CREATE::*',          evt => handleChannelCreate(evt));
   conn.on('esl::event::CHANNEL_ANSWER::*',          evt => handleChannelAnswer(evt));
   conn.on('esl::event::CHANNEL_EXECUTE::*',         evt => handleChannelExecute(evt));
@@ -425,13 +429,26 @@ async function flushIvrBuffer(callUuid, chanUuid, queueName) {
  */
 export function queueDrift(dbQueue, fsRow) {
   if (!fsRow) return [{ field: 'loaded', db: 'yes', fs: 'not loaded' }];
-  const norm = (v) => (v === null || v === undefined ? '' : String(v).trim());
+  // FreeSWITCH prints an unset text setting as "(null)".
+  const norm = (v) => (v === null || v === undefined || v === '(null)' ? '' : String(v).trim());
+  // Settings added later are compared only when the database row has them (older callers pass fewer columns).
+  const opt = (field, col, def, fsv) => (col in dbQueue ? [[field, dbQueue[col] ?? def, fsv]] : []);
   const pairs = [
     ['strategy', dbQueue.strategy, fsRow.strategy],
     ['moh_sound', dbQueue.moh_sound || 'local_stream://moh', fsRow.moh_sound],
     ['max_wait_time', dbQueue.max_wait_time ?? 0, fsRow.max_wait_time],
     ['max_wait_time_with_no_agent', dbQueue.max_wait_time_w_no_agent ?? 0, fsRow.max_wait_time_with_no_agent],
     ['agent_no_answer_status', dbQueue.agent_no_answer_status || 'On Break', fsRow.agent_no_answer_status],
+    ...opt('max_wait_time_with_no_agent_time_reached', 'max_wait_time_no_agent_reached', 5, fsRow.max_wait_time_with_no_agent_time_reached),
+    ...opt('time_base_score', 'time_base_score', 'queue', fsRow.time_base_score),
+    ...opt('tier_rules_apply', 'tier_rules_apply', false, fsRow.tier_rules_apply),
+    ...opt('tier_rule_wait_second', 'tier_rule_wait_second', 300, fsRow.tier_rule_wait_second),
+    ...opt('tier_rule_wait_multiply_level', 'tier_rule_wait_multiply_level', false, fsRow.tier_rule_wait_multiply_level),
+    ...opt('tier_rule_no_agent_no_wait', 'tier_rule_no_agent_no_wait', true, fsRow.tier_rule_no_agent_no_wait),
+    ...opt('discard_abandoned_after', 'discard_abandoned_after', 60, fsRow.discard_abandoned_after),
+    ...opt('abandoned_resume_allowed', 'abandoned_resume_allowed', false, fsRow.abandoned_resume_allowed),
+    ...opt('record_template', 'record_template', '', fsRow.record_template),
+    ...opt('skip_agents_with_external_calls', 'skip_agents_with_external_calls', true, fsRow.skip_agents_with_external_calls),
   ];
   return pairs
     .filter(([, db, fsv]) => fsv !== undefined && norm(db) !== norm(fsv))
@@ -450,7 +467,7 @@ export function getQueueDrift() { return lastQueueDrift; }
  */
 export async function checkQueueDrift({
   fetchDbQueues = async () => (await query(
-    `SELECT name, strategy, moh_sound, max_wait_time, max_wait_time_w_no_agent, agent_no_answer_status
+    `SELECT ${QUEUE_XML_COLUMNS.join(', ')}
      FROM queues WHERE active = true ORDER BY name`)).rows,
   listFsQueues = async () => parseFsTable(await eslApi('callcenter_config queue list')),
 } = {}) {
