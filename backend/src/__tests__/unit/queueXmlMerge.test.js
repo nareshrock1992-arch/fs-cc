@@ -262,11 +262,21 @@ describe('OPS-1b applyPortalQueuesLive', () => {
     expect(calls).toContain('callcenter_config queue unload old@x');
     expect(r.every((x) => x.ok)).toBe(true);
   });
-  it('unchanged loaded queue gets no command; customer queue never touched', async () => {
+  it('idle loaded portal queue is always reloaded (heals failed reloads); customer queue never touched', async () => {
     const { esl, calls } = fake();
     const r = await applyPortalQueuesLive({ esl, queues: ['support@x'], changed: [], removed: [] });
-    expect(r).toEqual([{ name: 'support@x', action: 'unchanged', ok: true, message: null }]);
+    expect(r).toEqual([{ name: 'support@x', action: 'reload', ok: true, message: null }]);
     expect(calls.filter((c) => /sales@x/.test(c))).toHaveLength(0);
+  });
+  it('never reloads a queue with callers in it: changed → reload-skipped, unchanged → unchanged', async () => {
+    const f = fake({ members: '3' });
+    const r = await applyPortalQueuesLive({ esl: f.esl, queues: ['support@x', 'sales@x'], changed: ['support@x'] });
+    expect(r[0]).toMatchObject({ name: 'support@x', action: 'reload-skipped', ok: false });
+    expect(r[1]).toEqual({ name: 'sales@x', action: 'unchanged', ok: true, message: null });
+    expect(f.calls.some((c) => c.includes('queue reload'))).toBe(false);
+    const g = fake({ members: '-ERR' });
+    const r2 = await applyPortalQueuesLive({ esl: g.esl, queues: ['support@x'], changed: ['support@x'] });
+    expect(r2[0].action).toBe('reload-skipped');
   });
   it('does not unload a removed queue while callers wait, or when the count is unknown', async () => {
     let f = fake({ members: '2' });
@@ -300,7 +310,8 @@ describe('OPS-1b writeAndReloadXml', () => {
     const calls = [];
     const r = await writeAndReloadXml({ confPath: dir, esl: async (c) => { calls.push(c); return '-ERR bad xml'; } });
     expect(r).toMatchObject({ written: true, reloaded: false, live: [] });
-    expect(calls).toEqual(['reloadxml']);
+    expect(calls.filter((c) => /queue (load|reload|unload)/.test(c))).toEqual([]);
+    expect(calls).toContain('reloadxml');
     await fsp.rm(dir, { recursive: true, force: true });
   });
   it('finds the folder through FreeSWITCH and writes nothing when it is unreachable', async () => {
@@ -309,5 +320,21 @@ describe('OPS-1b writeAndReloadXml', () => {
     const r = await writeAndReloadXml({ confPath: null, esl: async () => '/nonexistent/fsconf' });
     expect(r).toMatchObject({ written: false });
     expect(r.reason).toMatch(/not reachable/);
+  });
+});
+
+describe('OPS-1b skipped unload is retried', () => {
+  it('a removed portal queue still loaded in FreeSWITCH stays owned until it is unloaded', () => {
+    const first = mergeCallcenterXml(CUSTOMER, GEN(['support@x', 'old@x'])).xml;
+    // old@x removed in the portal, but FreeSWITCH still has it (unload skipped: callers waiting)
+    const second = mergeCallcenterXml(first, GEN(['support@x']), { stillLoaded: new Set(['support@x', 'old@x']) });
+    expect(second.portal.removed).toEqual(['old@x']);
+    expect(second.xml).toMatch(/fs-cc-managed queues=\[support%40x,old%40x\]/);
+    expect(second.xml).not.toContain('<queue name="old@x"');
+    // next export: still removed → unload retried
+    const third = mergeCallcenterXml(second.xml, GEN(['support@x']), { stillLoaded: new Set(['support@x']) });
+    expect(third.portal.removed).toEqual(['old@x']);
+    // FreeSWITCH no longer has it → dropped from the marker
+    expect(third.xml).toMatch(/fs-cc-managed queues=\[support%40x\] /);
   });
 });

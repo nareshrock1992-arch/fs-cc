@@ -114,7 +114,14 @@ export async function writeAndReloadXml({ esl = eslApi, confPath = config.fs?.co
   }
 
   const filePath = path.join(conf.dir, 'autoload_configs', 'callcenter.conf.xml');
-  const { xml, backupPath, kept, portal } = await safeWriteCallcenterXml(filePath, generated, { fsImpl });
+  // Queues FreeSWITCH has loaded now: a removed portal queue stays owned (in the marker)
+  // until it is really unloaded, so a skipped unload is retried on the next export.
+  let stillLoaded = null;
+  try {
+    const out = String(await esl('callcenter_config queue list'));
+    if (!out.startsWith('-ERR')) stillLoaded = new Set(loadedQueueNames(out));
+  } catch { /* not connected: keep every removed name for the next export */ }
+  const { xml, backupPath, kept, portal } = await safeWriteCallcenterXml(filePath, generated, { fsImpl, stillLoaded });
   console.log(`[queueXml] ✓ wrote ${filePath}` + (backupPath ? ` (backup ${path.basename(backupPath)})` : '') +
     (kept.queues.length || kept.agents.length ? ` — kept customer queues [${kept.queues}] agents [${kept.agents}]` : ''));
 
@@ -167,16 +174,25 @@ export async function applyPortalQueuesLive({ esl = eslApi, queues = [], changed
       results.push({ name, action, ok: !r.startsWith('-ERR'), message: r.startsWith('-ERR') ? r : null });
     } catch (err) { results.push({ name, action, ok: false, message: err.message }); }
   };
+  // Callers in the queue (waiting or talking); NaN when FreeSWITCH gives no number.
+  const members = async (name) => {
+    try { return parseInt(String(await esl(`callcenter_config queue count members ${name}`)).trim(), 10); } catch { return NaN; }
+  };
   for (const name of queues) {
     if (!SAFE_QUEUE_NAME.test(name)) { results.push({ name, action: 'skipped', ok: false, message: 'Queue name has characters FreeSWITCH commands cannot take.' }); continue; }
-    if (!loaded.has(name)) await run(name, 'load', `callcenter_config queue load ${name}`);
-    else if (changed.includes(name)) await run(name, 'reload', `callcenter_config queue reload ${name}`);
-    else results.push({ name, action: 'unchanged', ok: true, message: null });
+    if (!loaded.has(name)) { await run(name, 'load', `callcenter_config queue load ${name}`); continue; }
+    // Loaded: reload only when nobody is in the queue. Reloading every idle portal queue
+    // keeps FreeSWITCH equal to the file, so a failed or skipped reload heals on the next export.
+    const n = await members(name);
+    if (n === 0) await run(name, 'reload', `callcenter_config queue reload ${name}`);
+    else if (changed.includes(name)) {
+      results.push({ name, action: 'reload-skipped', ok: false,
+        message: Number.isNaN(n) ? 'Could not check for callers; export again later.' : `${n} caller(s) in the queue; export again when it is empty.` });
+    } else results.push({ name, action: 'unchanged', ok: true, message: null });
   }
   for (const name of removed) {
     if (!loaded.has(name) || !SAFE_QUEUE_NAME.test(name)) continue;
-    let waiting = 0;
-    try { waiting = parseInt(String(await esl(`callcenter_config queue count members ${name}`)).trim(), 10); } catch { waiting = NaN; }
+    const waiting = await members(name);
     if (Number.isNaN(waiting)) { results.push({ name, action: 'unload-skipped', ok: false, message: 'Could not check for waiting callers; unload it later.' }); continue; }
     if (waiting > 0) { results.push({ name, action: 'unload-skipped', ok: false, message: `${waiting} caller(s) waiting; unload it later.` }); continue; }
     await run(name, 'unload', `callcenter_config queue unload ${name}`);
@@ -209,7 +225,7 @@ function blocks(xml, tag) {
 }
 
 /** Pure: merge the portal-generated XML with an existing file's content. */
-export function mergeCallcenterXml(existingXml, generatedXml) {
+export function mergeCallcenterXml(existingXml, generatedXml, { stillLoaded = null } = {}) {
   const kept = { queues: [], agents: [] };
   const genQueues = blocks(stripComments(generatedXml), 'queue').map(nameOf);
   const genAgents = blocks(stripComments(generatedXml), 'agent').map(nameOf);
@@ -268,16 +284,18 @@ export function mergeCallcenterXml(existingXml, generatedXml) {
     xml = xml.replace(/(\n\s*)<\/agents>/, (_, nl) => `${note}${customerAgents.join('\n    ')}${nl}</agents>`);
   }
   if (tiersMatch) xml = xml.replace(/(\n\s*)<\/configuration>/, (_, nl) => `\n      ${tiersMatch[0]}${nl}</configuration>`);
-  xml = xml.replace('<configuration', () => `${marker(genQueues, genAgents)}\n<configuration`);
+  // Removed portal queues FreeSWITCH still has loaded stay owned until unloaded (retried next export).
+  const carry = stillLoaded ? portal.removed.filter((n) => stillLoaded.has(n)) : portal.removed;
+  xml = xml.replace('<configuration', () => `${marker([...genQueues, ...carry], genAgents)}\n<configuration`);
   return { xml, kept, portal };
 }
 
 /** Backup + merge + atomic write. fsImpl is injectable for tests. */
-export async function safeWriteCallcenterXml(filePath, generatedXml, { fsImpl = fs, now = new Date() } = {}) {
+export async function safeWriteCallcenterXml(filePath, generatedXml, { fsImpl = fs, now = new Date(), stillLoaded = null } = {}) {
   let existing = null;
   try { existing = await fsImpl.readFile(filePath, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
 
-  const { xml, kept, portal } = mergeCallcenterXml(existing, generatedXml);
+  const { xml, kept, portal } = mergeCallcenterXml(existing, generatedXml, { stillLoaded });
   // The file can hold credentials (odbc-dsn): never widen its permissions.
   let mode = 0o640;
   if (existing !== null) { try { mode = (await fsImpl.stat(filePath)).mode & 0o777; } catch { /* keep default */ } }
