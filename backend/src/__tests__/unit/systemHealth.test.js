@@ -74,6 +74,7 @@ describe('parsers', () => {
     expect(g.every(gatewayOk)).toBe(true);
     expect(gatewayOk({ state: 'FAIL_WAIT', status: 'DOWN' })).toBe(false);
     expect(gatewayOk({ state: 'NOREG', status: 'DOWN' })).toBe(false);
+    expect(gatewayOk({ state: 'REGED', status: 'DOWN' })).toBe(false);
   });
   it('reads meminfo and net/dev, skipping lo and docker bridges', () => {
     expect(parseMeminfo('MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    6000000 kB\n')).toEqual({ total: 16000000 * 1024, available: 6000000 * 1024 });
@@ -185,6 +186,9 @@ describe('runChecks — problems', () => {
     const r = await runChecks(deps({ query: async () => { throw new Error('connect ECONNREFUSED'); } }));
     expect(byId(r, 'svc-cc').status).toBe('bad');
     expect(byId(r, 'db').status).toBe('bad');
+    // driver error text (hosts, users, SQL) stays in the server log
+    expect(JSON.stringify(r)).not.toContain('ECONNREFUSED');
+    expect(byId(r, 'db').text).toMatch(/details in the server log/);
   });
   it('voice service error → amber; not configured → off', async () => {
     let r = await runChecks(deps({ fetchUrl: async () => ({ ok: false, status: 502 }) }));

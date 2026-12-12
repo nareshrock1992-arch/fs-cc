@@ -148,7 +148,7 @@ export function parseGateways(xml) {
 }
 /** A gateway is fine when registered (REGED) or when it never registers (NOREG) and is UP. */
 export function gatewayOk(g) {
-  if (g.state === 'REGED') return true;
+  if (g.state === 'REGED') return !g.status || g.status === 'UP'; // registered but the OPTIONS ping fails = not ready
   if (g.state === 'NOREG') return !g.status || g.status === 'UP';
   return false;
 }
@@ -179,7 +179,14 @@ export async function runChecks(deps) {
   const pending = [];
   const guard = (id, group, title, fn) => {
     pending.push(withTimeout(Promise.resolve().then(fn), CHECK_TIMEOUT_MS, title)
-      .catch((e) => bad(id, group, title, `Could not check: ${e.message}.`, 'Press "Check again". If it stays red, download the report for support.')));
+      .catch((e) => {
+        // Only our own time-limit text reaches the page: driver / ESL errors can name
+        // hosts, users or SQL, so they go to the server log instead.
+        const timedOut = /did not answer within/.test(e?.message || '');
+        if (!timedOut) console.warn(`[system-health] ${id}: ${e?.message || e}`);
+        return bad(id, group, title, timedOut ? `Could not check: ${e.message}.` : 'Could not check: it answered with an error (details in the server log).',
+          'Press "Check again". If it stays red, download the report for support.');
+      }));
   };
   const esl = (cmd) => withTimeout(eslApi(cmd), CHECK_TIMEOUT_MS, 'FreeSWITCH');
 
@@ -307,7 +314,7 @@ export async function runChecks(deps) {
     const memPct = Math.round((server.memory.used / server.memory.total) * 100);
     if (server.cpuPercent != null && server.cpuPercent >= 90) checks.push(warn('cpu', 'data', 'Processor', `${server.cpuPercent}% busy.`, 'Find what uses the processor; calls may sound choppy.'));
     if (memPct >= 90) checks.push(warn('memory', 'data', 'Memory', `${memPct}% used.`, 'Restart services outside busy hours, or add memory.'));
-    for (const d of server.disks.filter((x) => !x.missing && !x.sameAs)) {
+    for (const d of server.disks.filter((x) => !x.missing && !x.sameAs && x.total > 0)) {
       const freePct = Math.round((d.free / d.total) * 100);
       const label = `Disk space (${d.label})`;
       if (freePct < 10) checks.push(bad(`disk-${d.label}`, 'data', label, `Only ${freePct}% free (${gb(d.free)} GB).`, 'Free space now: delete old recordings and logs, or enlarge the disk. A full disk stops recordings and the database.'));
@@ -331,7 +338,7 @@ export function makeGetSystemHealth(deps, now = () => Date.now()) {
     if (fresh && cache && now() - cache.at < 1000) return cache.promise; // "Check again" hammering
     const promise = runChecks(deps);
     cache = { at: now(), promise };
-    promise.catch(() => { cache = null; });
+    promise.catch(() => { if (cache?.promise === promise) cache = null; });
     return promise;
   };
 }

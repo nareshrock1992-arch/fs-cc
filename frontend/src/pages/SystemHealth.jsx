@@ -37,10 +37,10 @@ export function bannerText(summary, checks = []) {
   return { tone: 'ok', title: 'Everything looks fine', sub: 'All checks passed.' };
 }
 
-function Bar({ value, tone }) {
+function Bar({ value, tone, label }) {
   const color = value >= 90 ? 'bg-danger' : value >= 80 ? 'bg-warning' : tone || 'bg-success';
   return (
-    <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden" role="meter" aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
+    <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden" role="meter" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
       <div className={`h-full ${color}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </div>
   );
@@ -59,7 +59,7 @@ function Metric({ label, value, children }) {
 function ServerCard({ server, fs, checks }) {
   if (!server) return null;
   const memP = pct(server.memory.used, server.memory.total);
-  const disks = server.disks.filter((d) => !d.missing);
+  const disks = server.disks.filter((d) => !d.missing && (d.sameAs || d.total > 0));
   const svc = checks.filter((c) => c.group === 'services' && c.status !== 'off');
   const svcUp = svc.filter((c) => c.status === 'ok').length;
   return (
@@ -70,11 +70,11 @@ function ServerCard({ server, fs, checks }) {
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-[1fr_1fr_1.6fr_1fr] divide-x divide-border/60">
         <Metric label={`Processor (${server.cores} cores)`} value={server.cpuPercent == null ? '?' : `${server.cpuPercent}%`}>
-          <Bar value={server.cpuPercent || 0} />
+          {server.cpuPercent != null && <Bar value={server.cpuPercent} label="Processor" />}
           <div className="text-xs text-ink-dim mt-1">Load {server.load.join(' · ')}</div>
         </Metric>
         <Metric label="Memory" value={`${gb(server.memory.used)} of ${gb(server.memory.total)}`}>
-          <Bar value={memP} />
+          <Bar value={memP} label="Memory" />
           <div className="text-xs text-ink-dim mt-1">{memP}% used</div>
         </Metric>
         <Metric label="Disk">
@@ -85,7 +85,7 @@ function ServerCard({ server, fs, checks }) {
                 <div key={d.label} className="grid grid-cols-[6.5rem_1fr_auto] items-center gap-2 text-xs text-ink-dim">
                   <span className="truncate" title={d.path}>{d.label}</span>
                   {d.sameAs ? <span className="col-span-2 text-ink-faint">same disk as {d.sameAs}</span> : (
-                    <><Bar value={used} /><span>{used}% · {gb(d.free)} free</span></>
+                    <><Bar value={used} label={`Disk ${d.label}`} /><span>{used}% · {gb(d.free)} free</span></>
                   )}
                 </div>
               );
@@ -106,7 +106,7 @@ function ServerCard({ server, fs, checks }) {
           {fs?.maxCalls != null && <div className="text-xs text-ink-dim">Limit {fs.maxCalls} · peak {fs.peak}</div>}
         </Metric>
         <Metric label="FreeSWITCH load">
-          <div className="text-sm font-semibold text-ink">{fs?.idleCpu != null ? `Lowest idle processor ${Math.round(fs.idleCpu)}%` : '?'}</div>
+          <div className="text-sm font-semibold text-ink">{fs?.idleCpu != null ? `Processor idle now ${Math.round(fs.idleCpu)}%` : '?'}</div>
           {fs?.callsPerSec != null && <div className="text-xs text-ink-dim">New calls per second: {fs.callsPerSec}</div>}
         </Metric>
         <Metric label="Services">
@@ -159,7 +159,10 @@ export default function SystemHealth({ load = defaultLoad }) {
     alive.current = true;
     refresh();
     const t = setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
-    return () => { alive.current = false; clearInterval(t); };
+    // Back on the tab after a while: refresh at once instead of showing old numbers.
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { alive.current = false; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [refresh]);
 
   const download = () => {
