@@ -50,6 +50,9 @@ export const Users = {
   // gateway: null = on this system; a gateway name = on another phone system (Avaya, Cisco, …).
   setMonitorExtension: (id, extension, gateway = null) =>
     api.put(`/users/${id}/monitor-extension`, { extension, gateway }).then(r => r.data),
+  // M5: the queues a supervisor manages (whose recordings they may play). Admins only.
+  queues:    (id)                 => api.get(`/users/${id}/queues`).then(r => r.data),
+  setQueues: (id, queueIds)       => api.put(`/users/${id}/queues`, { queueIds }).then(r => r.data),
 };
 
 // ---- Agents ----
@@ -161,6 +164,20 @@ export const Reports = {
   // ── Phase 4/5: supervisor break + call history (paginated) ─────────────────
   breakHistory:        (params)          => api.get('/reports/break-history', { params }).then(r => r.data),
   callHistory:         (params)          => api.get('/reports/call-history',  { params }).then(r => r.data),
+};
+
+// ---- Call recording (M5) ----
+// <audio> cannot send the login token, so each listen asks for a short-lived ticket URL first.
+export const Recordings = {
+  ticket:  (callUuid, download = false) =>
+    api.post(`/recordings/${encodeURIComponent(callUuid)}/ticket`, download ? { download: true } : {}).then(r => r.data),
+  setHold: (callUuid, legalHold) =>
+    api.put(`/recordings/${encodeURIComponent(callUuid)}/hold`, { legalHold }).then(r => r.data),
+};
+
+export const RecordingSettings = {
+  get:  ()        => api.get('/settings/recording').then(r => r.data),
+  save: (payload) => api.put('/settings/recording', payload).then(r => r.data),
 };
 
 // ---- Break-code administration (requires manage_break_codes; admin implicit) ----

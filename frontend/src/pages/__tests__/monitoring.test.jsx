@@ -11,7 +11,10 @@ vi.mock('../../api/client.js', () => ({
   Users: {
     list: m.list, update: m.update, setMonitorExtension: m.setExt,
     create: vi.fn(), remove: vi.fn(), resetPassword: vi.fn(), updatePermissions: vi.fn(),
+    // M5: the supervisor's queues (unchanged here, so never saved).
+    queues: vi.fn(async () => ({ queueIds: [] })), setQueues: vi.fn(),
   },
+  Queues: { list: vi.fn(async () => []) },
 }));
 vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: 'admin', username: 'admin' } }) }));
 

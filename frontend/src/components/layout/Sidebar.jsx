@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, PhoneCall, Users, Layers,
   Activity, BarChart3, Radio, ShieldCheck, Coffee, History, Headphones, Gauge, X, ClipboardCheck, ScrollText, Tv,
-  PhoneForwarded, Clock, HeartPulse,
+  PhoneForwarded, Clock, HeartPulse, FileAudio,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth.js';
 
@@ -19,7 +19,7 @@ const BASE_NAV = [
   { to: '/queues',         label: 'Queues',          icon: Layers },
 ];
 
-const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/system-health'];
+const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/call-recording', '/system-health'];
 
 const REPORTS_ITEM       = { to: '/reports',                label: 'Reports',         icon: BarChart3 };
 const AGENT_PERF_ITEM    = { to: '/agent-performance',      label: 'Agent Performance', icon: Gauge };
@@ -31,6 +31,7 @@ const OUTCOMES_ITEM     = { to: '/disposition-codes',      label: 'Call Outcomes
 const ACTIVITY_ITEM      = { to: '/activity-log',           label: 'Activity Log',    icon: ScrollText };
 const USERS_ITEM         = { to: '/users',                  label: 'User Management', icon: ShieldCheck };
 const HEALTH_ITEM        = { to: '/system-health',          label: 'System health',   icon: HeartPulse };
+const RECORDING_ITEM     = { to: '/call-recording',         label: 'Call recording',  icon: FileAudio };
 const CALLBACKS_ITEM     = { to: '/callbacks',              label: 'Callbacks',       icon: PhoneForwarded };
 
 // ── Navigation item styling (semantic tokens, theme-aware) ───────────────────
@@ -133,7 +134,7 @@ function SidebarContent({ onNavigate }) {
     ...(canManageHours  ? [HOURS_ITEM] : []),
     ...(canManageOutcomes ? [OUTCOMES_ITEM] : []),
     ...(canViewActivity ? [ACTIVITY_ITEM] : []),
-    ...(isAdmin         ? [USERS_ITEM, HEALTH_ITEM] : []),
+    ...(isAdmin         ? [USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM] : []),
   ];
 
   const operationsItems = navItems.filter(({ to }) => !MANAGEMENT_PATHS.includes(to));

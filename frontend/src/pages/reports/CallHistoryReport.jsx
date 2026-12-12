@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
-import { PhoneCall, PhoneIncoming, PhoneOutgoing, PhoneMissed, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { useState, useEffect, useCallback, Fragment } from 'react';
+import { PhoneCall, PhoneIncoming, PhoneOutgoing, PhoneMissed, ChevronLeft, ChevronRight, Search, Play, X, FileAudio } from 'lucide-react';
 import { Reports, Agents } from '../../api/client.js';
 import EmptyState from '../../components/EmptyState.jsx';
 import LoadingState from '../../components/LoadingState.jsx';
+import RecordingPlayer from '../../components/reports/RecordingPlayer.jsx';
+import { useAuth } from '../../hooks/useAuth.js';
+import { canPlay, noRecordingReason } from '../../lib/recording.js';
 
 const LIMIT = 25;
 
@@ -34,25 +37,41 @@ export default function CallHistoryReport() {
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
+  // M5: "Has recording" filter and the one open player ({ uuid, n } — n makes a re-open a fresh mount = fresh ticket).
+  const [hasRec, setHasRec] = useState(false);
+  const [open, setOpen]     = useState(null);
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   useEffect(() => { Agents.list().then(setAgents).catch(() => {}); }, []);
 
   const load = useCallback(async () => {
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setOpen(null);
     try {
       const res = await Reports.callHistory({
         page, limit: LIMIT, agent: agent || undefined, direction: dir || undefined,
         start_date: from || undefined, end_date: to || undefined, search: search || undefined,
+        hasRecording: hasRec ? 1 : undefined,
       });
       setRows(res.data || []); setTotal(res.total || 0);
     } catch (e) {
       setError(e.response?.data?.error || e.message || 'Failed to load call history');
     } finally { setLoading(false); }
-  }, [page, agent, dir, from, to, search]);
+  }, [page, agent, dir, from, to, search, hasRec]);
 
   useEffect(() => { load(); }, [load]);
   const totalPages = Math.max(1, Math.ceil(total / LIMIT));
   const reset = (setter) => (e) => { setPage(1); setter(e.target.value); };
+  const togglePlayer = (uuid) => setOpen((o) => (o?.uuid === uuid ? null : { uuid, n: (o?.n || 0) + 1 }));
+  const closePlayer = (uuid) => {
+    setOpen(null);
+    // Back to the row's play button, so keyboard users keep their place.
+    setTimeout(() => [...document.querySelectorAll('[data-play]')].find((b) => b.dataset.play === uuid)?.focus(), 0);
+  };
+  const setHold = (uuid, legalHold) =>
+    setRows((rs) => rs.map((r) => (r.call_uuid === uuid && r.recording ? { ...r, recording: { ...r.recording, legalHold } } : r)));
+  const callerOf = (c) => (c.direction === 'outbound' ? c.dnis : (c.caller_name || c.ani || 'anonymous caller'));
+  const COLS = 9;
 
   return (
     <div className="max-w-6xl">
@@ -77,6 +96,13 @@ export default function CallHistoryReport() {
           <input className="field-input w-48 pl-8" placeholder="Search number…" aria-label="Search caller or number"
             value={searchInput} onChange={e => setSearchInput(e.target.value)} />
         </form>
+        <button type="button" aria-pressed={hasRec}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm transition-colors
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50
+            ${hasRec ? 'border-primary/40 bg-primary/10 text-primary font-semibold' : 'border-border-strong bg-surface text-ink-dim hover:bg-surface-2'}`}
+          onClick={() => { setPage(1); setHasRec((v) => !v); }}>
+          <FileAudio size={14} aria-hidden="true" /> Has recording
+        </button>
       </div>
 
       <div className="card overflow-hidden">
@@ -88,12 +114,14 @@ export default function CallHistoryReport() {
             <button className="btn-secondary" onClick={load}>Try again</button>
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState icon={PhoneCall} title="No calls" body="No calls match the selected filters." />
+          <EmptyState icon={PhoneCall} title="No calls"
+            body={hasRec ? 'No calls with a recording match the selected filters.' : 'No calls match the selected filters.'} />
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
               <thead>
                 <tr className="text-left text-[0.6875rem] text-ink-faint border-b border-border dark:border-panel-border">
+                  <th className="th w-10 pr-0"><span className="sr-only">Recording</span></th>
                   <th className="th">Direction</th>
                   <th className="th">Agent</th>
                   <th className="th">Caller</th>
@@ -105,8 +133,27 @@ export default function CallHistoryReport() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(c => (
-                  <tr key={c.call_uuid} className="border-b border-border dark:border-panel-border/40">
+                {rows.map(c => {
+                  const playable = canPlay(c);
+                  const isOpen = open?.uuid === c.call_uuid;
+                  return (
+                  <Fragment key={c.call_uuid}>
+                  <tr className={`border-b border-border dark:border-panel-border/40 ${isOpen ? 'bg-surface-2' : ''}`}>
+                    <td className="td w-10 pr-0">
+                      {playable ? (
+                        <button type="button" data-play={c.call_uuid} onClick={() => togglePlayer(c.call_uuid)}
+                          aria-expanded={isOpen}
+                          aria-label={`${isOpen ? 'Close recording' : 'Play recording'} of the call with ${callerOf(c)} at ${fmtDT(c.start_time)}`}
+                          className="h-7 w-7 rounded-full border border-border-strong bg-surface text-primary inline-flex items-center justify-center
+                            hover:bg-primary/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+                          {isOpen ? <X size={13} aria-hidden="true" /> : <Play size={13} className="ml-0.5" aria-hidden="true" />}
+                        </button>
+                      ) : (
+                        <span className="text-ink-faint text-xs pl-2.5" title={noRecordingReason(c)}>
+                          <span aria-hidden="true">—</span><span className="sr-only">{noRecordingReason(c)}</span>
+                        </span>
+                      )}
+                    </td>
                     <td className="td"><Dir c={c} /></td>
                     <td className="td text-ink dark:text-ink-dim">{c.agent_id || '—'}</td>
                     <td className="td text-ink">{c.direction === 'outbound' ? c.dnis : (c.caller_name ? `${c.caller_name} (${c.ani || '—'})` : (c.ani || 'Anonymous'))}</td>
@@ -116,9 +163,22 @@ export default function CallHistoryReport() {
                     <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(c.talk_seconds)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.disposition || '—'}</td>
                   </tr>
-                ))}
+                  {isOpen && (
+                    <tr className="border-b border-border">
+                      <td colSpan={COLS} className="p-0">
+                        <RecordingPlayer key={open.n} callUuid={c.call_uuid} recording={c.recording} isAdmin={isAdmin}
+                          onClose={() => closePlayer(c.call_uuid)} onHoldChange={(on) => setHold(c.call_uuid, on)} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
+                  );
+                })}
               </tbody>
             </table>
+            <p className="px-4 py-2 text-xs text-ink-dim border-t border-border">
+              “—” in the first column = no recording: the queue does not record, nobody answered, or the recording is past the keep period.
+            </p>
           </div>
         )}
       </div>
