@@ -173,7 +173,7 @@ const off  = (id, group, title, text, extra = {}) => ({ id, group, title, status
  * @returns {Promise<{ checkedAt, server, freeswitch, checks, summary }>}
  */
 export async function runChecks(deps) {
-  const { config, query, eslApi, isConnected, checkQueueDrift, phoneStatusOf, getPhonePresence, fetchUrl, readFile = fsp.readFile, env = process.env } = deps;
+  const { config, query, eslApi, isConnected, checkQueueDrift, phoneStatusOf, getPhonePresence, fetchUrl, readFile = fsp.readFile, env = process.env, fsImpl = fsp } = deps;
   const checks = [];
   // Checks run in parallel (each under its own time limit); rows keep their order.
   const pending = [];
@@ -298,6 +298,7 @@ export async function runChecks(deps) {
     const qs = [...new Set(r.drift.map((d) => d.queue))];
     return warn('queues-sync', 'setup', 'Queues match the phone system', `${qs.join(', ')}: settings differ between the admin page and FreeSWITCH.`, 'Open Queues and press "Apply to FreeSWITCH".');
   });
+  guard('recording', 'setup', 'Call recording', () => checkRecording({ config, query, env, fsImpl }));
   guard('defaults', 'setup', 'Passwords are not factory defaults', async () => {
     const issues = [];
     if (!config.esl?.password || config.esl.password === 'ClueCon') issues.push('the phone system control (ESL) password is the FreeSWITCH default');
@@ -328,6 +329,49 @@ export async function runChecks(deps) {
   const summary = { ok: 0, warn: 0, bad: 0, off: 0 };
   for (const c of checks) summary[c.status] += 1;
   return { checkedAt: new Date().toISOString(), server, freeswitch, checks, summary };
+}
+
+// ── M5 call recording ────────────────────────────────────────────────────────
+/**
+ * Recording queues whose notice cannot be made/played, and a recordings folder the
+ * portal cannot read. A recorded notice file in FreeSWITCH's <sounds_dir>/cc/ is on
+ * the phone system and cannot be checked from here.
+ */
+export async function checkRecording({ config, query, env = process.env, fsImpl = fsp }) {
+  const id = 'recording', group = 'setup', t = 'Call recording';
+  const { rows } = await query(`SELECT name, recording_notice_text, recording_notice_file FROM queues
+                                 WHERE active = true AND recording_enabled = true ORDER BY name`);
+  const qs = (rows || []).filter((r) => r && typeof r.name === 'string');
+  if (!qs.length) return off(id, group, t, 'No queue records calls.');
+  const names = (list) => list.slice(0, 5).map((q) => q.name).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
+  const recDir = config.recordings?.dir || env.FS_RECORDING_DIR || null;
+  if (!recDir) {
+    return bad(id, group, t, `${names(qs)}: calls are recorded, but the portal does not know the recordings folder, so nobody can play them.`,
+      'Set FS_RECORDING_DIR to FreeSWITCH\'s recordings folder (as the portal server sees it) and restart the portal.');
+  }
+  const ccDir = path.join(recDir, 'cc');
+  let readable = false;
+  try { readable = (await fsImpl.stat(ccDir)).isDirectory(); if (readable) await fsImpl.access(ccDir, 4 /* R_OK */); } catch { readable = false; }
+  const problems = [];
+  if (!readable) problems.push(`the recordings folder ${ccDir} cannot be read by the portal (it appears after the first recorded call)`);
+  const hoursDir = config.hours?.dir || null;
+  const bad1 = [];
+  for (const q of qs) {
+    if (!q.recording_notice_text && !q.recording_notice_file) continue;
+    if (!hoursDir) { bad1.push(q); continue; }
+    if (q.recording_notice_text) {
+      if (!config.piper?.url) { bad1.push(q); continue; }
+      const { ttsFileName } = await import('./ttsService.js');
+      const f = path.join(hoursDir, 'sounds', ttsFileName(q.recording_notice_text, { voice: config.piper?.voice, sampleRate: config.piper?.sampleRate }));
+      try { await fsImpl.access(f, 4); } catch { bad1.push(q); }
+    }
+  }
+  if (bad1.length) problems.push(`${names(bad1)}: the recording notice cannot be played yet (typed text needs the voice service and CC_HOURS_DIR; it is made a few seconds after saving)`);
+  if (problems.length) {
+    return warn(id, group, t, `${problems.join('; ')}.`.replace(/^the /, 'The '),
+      'Check FS_RECORDING_DIR and CC_HOURS_DIR in the portal settings and that the voice service runs. Calls still go to the queue.');
+  }
+  return ok(id, group, t, `${plural(qs.length, 'queue')} record${qs.length === 1 ? 's' : ''} calls. The recordings folder can be read.`);
 }
 
 // ── cached entry point used by the routes ────────────────────────────────────

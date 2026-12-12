@@ -7,7 +7,8 @@ import * as preQueue from './preQueueStore.js';
 import { cleanCallerName } from '../utils/callerName.js';
 import { captureCallTags } from './callTags.js';
 import { handleOverflowEvent } from './overflowFileService.js';
-import { QUEUE_XML_COLUMNS } from './queueOptions.js';
+import { QUEUE_XML_COLUMNS, RECORDING_TEMPLATE } from './queueOptions.js';
+import { noteCallEnded } from './recordingService.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -108,7 +109,7 @@ export function connectESL() {
 
     // CRITICAL: CUSTOM must come AFTER plain event names.
     conn.events('plain',
-      'CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_EXECUTE DTMF CHANNEL_HANGUP_COMPLETE CUSTOM callcenter::info fscc::overflow'
+      'CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_EXECUTE DTMF CHANNEL_HANGUP_COMPLETE RECORD_STOP CUSTOM callcenter::info fscc::overflow'
     );
 
     // Short pause to let the ESL handshake settle, then wait for
@@ -149,6 +150,8 @@ export function connectESL() {
   conn.on('esl::event::CHANNEL_EXECUTE::*',         evt => handleChannelExecute(evt));
   conn.on('esl::event::DTMF::*',                   evt => handleDtmf(evt));
   conn.on('esl::event::CHANNEL_HANGUP_COMPLETE::*', evt => handleChannelHangup(evt));
+  // M5: a queue recording was closed (also checked at hang-up); background, never throws.
+  conn.on('esl::event::RECORD_STOP::*',             evt => noteCallEnded(evt.getHeader('Unique-ID')));
 
   return conn;
 }
@@ -427,6 +430,8 @@ async function flushIvrBuffer(callUuid, chanUuid, queueName) {
  * difference means an admin change has not reached FreeSWITCH (BUG-004).
  * Returns [{ field, db, fs }]. Pure, unit-tested.
  */
+const recordingTemplateMatches = (v) => typeof v === 'string' && /^(\$\$\{recordings_dir\}|\/\S*)\/cc\/\$\{uuid\}\.wav$/.test(v.trim());
+
 export function queueDrift(dbQueue, fsRow) {
   if (!fsRow) return [{ field: 'loaded', db: 'yes', fs: 'not loaded' }];
   // FreeSWITCH prints an unset text setting as "(null)".
@@ -447,7 +452,10 @@ export function queueDrift(dbQueue, fsRow) {
     ...opt('tier_rule_no_agent_no_wait', 'tier_rule_no_agent_no_wait', true, fsRow.tier_rule_no_agent_no_wait),
     ...opt('discard_abandoned_after', 'discard_abandoned_after', 60, fsRow.discard_abandoned_after),
     ...opt('abandoned_resume_allowed', 'abandoned_resume_allowed', false, fsRow.abandoned_resume_allowed),
-    ...opt('record_template', 'record_template', '', fsRow.record_template),
+    ...(dbQueue.recording_enabled === true
+      // M5: FreeSWITCH shows the template with $${recordings_dir} already filled in.
+      ? [['record_template', recordingTemplateMatches(fsRow.record_template) ? fsRow.record_template : RECORDING_TEMPLATE, fsRow.record_template]]
+      : opt('record_template', 'record_template', '', fsRow.record_template)),
     ...opt('skip_agents_with_external_calls', 'skip_agents_with_external_calls', true, fsRow.skip_agents_with_external_calls),
   ];
   return pairs
@@ -1340,6 +1348,8 @@ async function handleChannelHangup(evt) {
       await finaliseAgentHistoryMissed(r.call_uuid);
     }
   } catch (err) { console.error('[esl] handleChannelHangup:', err.message); }
+  // M5: look for the call's recording in the background (never awaited, never throws).
+  noteCallEnded(chanUuid);
   // Call reasons (cx_tag_* channel variables): own try/catch, never blocks the hangup.
   await captureCallTags(evt, chanUuid);
   ccEvents.emit('channel:hangup', { uuid: chanUuid, cause });

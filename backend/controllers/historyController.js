@@ -1,5 +1,6 @@
 import { query } from '../db/pool.js';
 import { parsePagination, applyDateRange } from '../utils/queryHelpers.js';
+import { recordingSummary } from '../services/recordingService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Supervisor / Admin history APIs.
@@ -83,21 +84,41 @@ export async function supervisorCallHistory(req, res) {
     conds.push(`(c.ani ILIKE ${p} OR c.dnis ILIKE ${p} OR c.call_uuid ILIKE ${p})`);
   }
 
+  // M5: may this user play the call's recording? Admins: every queue; supervisors:
+  // queues assigned to them (supervisor_queues); nobody else. (UNIQUE call_uuid: no extra rows.)
+  const filterParams = params.length;
+  const role = req.user?.role;
+  params.push(role === 'admin', role === 'supervisor' ? (Number(req.user?.id) || 0) : 0);
+  const mayPlay = `($${params.length - 1}::boolean OR EXISTS (SELECT 1 FROM supervisor_queues sq
+      JOIN queues sqq ON sqq.id = sq.queue_id WHERE sq.user_id = $${params.length}::int AND sqq.name = c.queue_name))`;
+  const recJoin = 'LEFT JOIN call_recordings rec ON rec.call_uuid = c.call_uuid';
+  const hasRecording = req.query.hasRecording === '1' || req.query.hasRecording === 'true';
+  if (hasRecording) conds.push(`rec.id IS NOT NULL AND rec.deleted_at IS NULL AND ${mayPlay}`);
+
   const where  = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-  const totalQ = await query(`SELECT COUNT(*)::INT AS total FROM calls c ${where}`, params);
+  const totalQ = hasRecording
+    ? await query(`SELECT COUNT(*)::INT AS total FROM calls c ${recJoin} ${where}`, [...params])
+    : await query(`SELECT COUNT(*)::INT AS total FROM calls c ${where}`, params.slice(0, filterParams));
 
   params.push(limit, offset);
   const { rows } = await query(
     `SELECT
         c.call_uuid, c.direction, c.ani, c.cid_name AS caller_name, c.dnis, c.queue_name, c.agent_id,
         c.start_time, c.queue_enter_time, c.agent_answer_time, c.end_time,
-        c.wait_seconds, c.talk_seconds, c.abandoned, c.disposition
+        c.wait_seconds, c.talk_seconds, c.abandoned, c.disposition,
+        CASE WHEN rec.id IS NOT NULL AND ${mayPlay} THEN json_build_object(
+          'id', rec.id, 'duration_s', rec.duration_s, 'size_bytes', rec.size_bytes,
+          'legal_hold', rec.legal_hold, 'deleted_at', rec.deleted_at) END AS recording
        FROM calls c
+       ${recJoin}
        ${where}
        ORDER BY c.start_time DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
 
-  res.json({ data: rows, page, limit, total: totalQ.rows[0].total });
+  res.json({
+    data: rows.map((r) => ({ ...r, recording: recordingSummary(r.recording) })),
+    page, limit, total: totalQ.rows[0].total,
+  });
 }

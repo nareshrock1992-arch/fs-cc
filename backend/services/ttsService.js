@@ -151,15 +151,19 @@ export function createTtsSync({
 /** Every announcement text in use, from the database. */
 async function loadAllTexts() {
   const { query } = await import('../db/pool.js');
-  const [o, q] = await Promise.all([
+  const [o, q, rec] = await Promise.all([
     query(`SELECT o.announce_text, o.final_text FROM queue_overflow o JOIN queues q ON q.id = o.queue_id
             WHERE o.enabled = true AND q.active = true`),
     query(`SELECT position_announce_text FROM queues
             WHERE active = true AND position_announce_enabled = true AND position_announce_text IS NOT NULL`),
+    // M5: recording notice ("this call may be recorded"), played by cc_consent.lua.
+    query(`SELECT recording_notice_text FROM queues
+            WHERE active = true AND recording_enabled = true AND recording_notice_text IS NOT NULL`),
   ]);
   return [
     ...o.rows.flatMap((r) => [r.announce_text, r.final_text]),
     ...q.rows.flatMap((r) => positionTexts(r.position_announce_text)),
+    ...rec.rows.map((r) => r.recording_notice_text),
   ].filter(Boolean);
 }
 

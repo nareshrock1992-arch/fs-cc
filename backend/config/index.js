@@ -79,6 +79,13 @@ export const config = {
     timeoutMs: Number(process.env.PIPER_TIMEOUT_MS) || 30000,
   },
 
+  // M5 call recording. FreeSWITCH's recordings folder ($${recordings_dir}) as the
+  // backend sees it (same files, maybe another mount path). Queue recordings are in
+  // <dir>/cc/. Unset → recordings are not looked for, played or cleaned up.
+  recordings: {
+    dir: (process.env.FS_RECORDING_DIR || '').trim() || null,
+  },
+
   // M4c — read-only internal API for fs-enrs (/internal/v1, header X-Internal-Key).
   // Unset/empty → the internal API answers 503 INTERNAL_API_DISABLED. Never logged.
   internalApi: {
