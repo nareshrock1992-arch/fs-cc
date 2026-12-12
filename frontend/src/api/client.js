@@ -96,6 +96,11 @@ export const Queues = {
 };
 
 // ---- Business hours (M4a; read = staff, write = manage_business_hours) ----
+// OPS-10 — read-only system health (admins only).
+export const SystemHealthApi = {
+  get: (fresh = false) => api.get('/system-health', { params: fresh ? { fresh: 1 } : {}, timeout: 15_000 }).then(r => r.data),
+};
+
 export const Schedules = {
   list:        ()              => api.get('/schedules').then(r => r.data),
   queueStatus: ()              => api.get('/schedules/queue-status').then(r => r.data),

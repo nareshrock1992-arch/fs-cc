@@ -23,6 +23,7 @@ const Wallboard = lazy(() => import('./pages/Wallboard.jsx'));
 const BreakHistoryReport = lazy(() => import('./pages/reports/BreakHistoryReport.jsx'));
 const CallHistoryReport = lazy(() => import('./pages/reports/CallHistoryReport.jsx'));
 const Callbacks = lazy(() => import('./pages/Callbacks.jsx'));
+const SystemHealth = lazy(() => import('./pages/SystemHealth.jsx'));
 
 function ProtectedRoute({ children }) {
   const { isAuth } = useAuth();
@@ -186,6 +187,7 @@ export default function App() {
             </ActivityRoute>
           }
         />
+        <Route path="system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
         <Route
           path="users"
           element={
