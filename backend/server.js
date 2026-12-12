@@ -30,6 +30,7 @@ import activityRoutes  from './routes/activity.js';
 import callbacksRoutes from './routes/callbacks.js';
 import schedulesRoutes from './routes/schedules.js';
 import internalRoutes  from './routes/internal.js';
+import systemHealthRoutes from './routes/systemHealth.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
 import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.js';
 import { writeOverflowFiles } from './services/overflowFileService.js';
@@ -86,6 +87,7 @@ app.use('/api/disposition-codes', dispositionCodesRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/callbacks', callbacksRoutes);
 app.use('/api/schedules', schedulesRoutes);
+app.use('/api/system-health', systemHealthRoutes); // OPS-10, admins only, read-only
 
 // Customer telephony mode (CP3) — read-only, lets the admin UI show or hide the
 // per-agent browser-phone setting. Admin JWT required (requireAuth above).
