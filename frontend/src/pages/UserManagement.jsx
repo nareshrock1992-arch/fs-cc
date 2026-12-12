@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, Key, ShieldCheck, User, Search, Settings2, Users } from 'lucide-react';
 import KpiCard from '../components/KpiCard.jsx';
-import { Users as UsersApi } from '../api/client.js';
+import { Users as UsersApi, Queues as QueuesApi } from '../api/client.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel  from '../components/Panel.jsx';
 import Modal  from '../components/Modal.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary, buttonDanger } from '../components/form.jsx';
+import SupervisorQueuesField, { sameIds } from '../components/SupervisorQueuesField.jsx';
 
 const EMPTY_CREATE = { username: '', password: '', role: 'supervisor' };
 const EMPTY_EDIT   = { username: '', role: 'supervisor', monitor_extension: '', monitor_where: 'local', monitor_gateway: '' };
@@ -98,6 +99,12 @@ export default function UserManagement() {
   const [newPassword, setNewPassword] = useState('');
   const [saving,   setSaving]   = useState(false);
   const [formErr,  setFormErr]  = useState('');
+  // M5: queues a supervisor manages (null while loading; supQueuesFrom = what was loaded, to save only changes).
+  const [allQueues,     setAllQueues]     = useState([]);
+  const [supQueues,     setSupQueues]     = useState(null);
+  const [supQueuesFrom, setSupQueuesFrom] = useState(null);
+  const [supQueuesErr,  setSupQueuesErr]  = useState(false);
+  const editFor = useRef(null);
 
   // ── Data loading ──────────────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -125,6 +132,18 @@ export default function UserManagement() {
     setEditForm({ username: user.username, role: user.role, monitor_extension: user.monitor_extension ?? '',
       monitor_where: user.monitor_gateway ? 'gateway' : 'local', monitor_gateway: user.monitor_gateway ?? '' });
     setFormErr('');
+    setSupQueues(null); setSupQueuesFrom(null); setSupQueuesErr(false);
+    editFor.current = user.id;
+    if (user.role === 'supervisor') {
+      Promise.resolve().then(() => Promise.all([UsersApi.queues(user.id), QueuesApi.list()]))
+        .then(([r, qs]) => {
+          if (editFor.current !== user.id) return;
+          const ids = Array.isArray(r?.queueIds) ? r.queueIds : [];
+          setAllQueues(Array.isArray(qs) ? qs : []);
+          setSupQueues(ids); setSupQueuesFrom(ids);
+        })
+        .catch(() => { if (editFor.current === user.id) setSupQueuesErr(true); });
+    }
     setEditOpen(true);
   }
 
@@ -204,6 +223,11 @@ export default function UserManagement() {
       }
       if (ext !== (selected.monitor_extension ?? '') || gw !== (ext ? selected.monitor_gateway ?? '' : '')) {
         await UsersApi.setMonitorExtension(selected.id, ext || null, gw || null);
+      }
+      // Queues (M5): only for a supervisor who stays a supervisor, only when loaded and changed.
+      if (selected.role === 'supervisor' && editForm.role === 'supervisor' && Array.isArray(supQueues)
+          && !sameIds(supQueues, supQueuesFrom || [])) {
+        await UsersApi.setQueues(selected.id, supQueues);
       }
       setEditOpen(false);
       load();
@@ -477,6 +501,14 @@ export default function UserManagement() {
             <option value="admin">Admin</option>
           </select>
         </FormField>
+        {selected?.role === 'supervisor' && editForm.role === 'supervisor' && (
+          <SupervisorQueuesField value={supQueues} queues={allQueues} loadError={supQueuesErr} onChange={setSupQueues} />
+        )}
+        {selected?.role !== 'supervisor' && editForm.role === 'supervisor' && (
+          <p className="text-xs text-ink-dim mb-4">
+            After saving them as a supervisor, edit them again to choose the queues whose recordings they can listen to.
+          </p>
+        )}
         <FormField label="Phone for listening"
           hint="The phone that rings when this user presses Listen on a live call. Leave empty if they don't monitor calls.">
           <input
