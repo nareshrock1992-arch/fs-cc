@@ -6,7 +6,8 @@
 -- 2. call_recordings: one row per recorded queue call, made by the backend when the
 --    file <FS_RECORDING_DIR>/cc/<uuid>.wav is found after hang-up. The path is
 --    relative to FS_RECORDING_DIR and only ever read from here (never from a request).
--- 3. system_settings: small key/value settings (recording_keep_days, 0 = keep forever).
+-- 3. system_settings: small key/value settings (recording_keep_days, 0 = keep forever;
+--    recording_notice_on_move, default true = callers moved in from another queue hear the notice too).
 -- 4. supervisor_queues: which queues' recordings a supervisor may play.
 --
 -- Migration-runner contract: no BEGIN/COMMIT (one transaction per file), idempotent.
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS system_settings (
   updated_at TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 INSERT INTO system_settings (key, value, updated_by) VALUES ('recording_keep_days', '90'::jsonb, 'migration-024')
+  ON CONFLICT (key) DO NOTHING;
+INSERT INTO system_settings (key, value, updated_by) VALUES ('recording_notice_on_move', 'true'::jsonb, 'migration-024')
   ON CONFLICT (key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS supervisor_queues (

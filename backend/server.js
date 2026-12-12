@@ -1,7 +1,6 @@
 import express from 'express';
 import http    from 'http';
 import cors    from 'cors';
-import morgan  from 'morgan';
 
 import { config, assertBusinessTimezone, assertTelephonyConfig } from './config/index.js';
 import { connectESL, isConnected } from './services/eslService.js';
@@ -9,6 +8,7 @@ import { requireAuth } from './middleware/auth.js';
 import { warmPool, pool, query } from './db/pool.js';
 import { runMigrations }   from './db/migrationRunner.js';
 import { securityHeaders, JSON_BODY_LIMIT } from './middleware/securityHeaders.js';
+import { requestLogger } from './middleware/requestLog.js';
 import { initSipRelay, RELAY_PATH } from './services/sipRelayService.js';
 import { getTicketStore } from './services/relayTicketStore.js';
 import { createPhonePresence, makeApplyPhoneOffline, setPhonePresence } from './services/phonePresenceService.js';
@@ -48,7 +48,7 @@ app.disable('x-powered-by');
 app.use(securityHeaders);
 app.use(cors({ origin: config.cors.origin }));
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
-app.use(morgan(config.env === 'production' ? 'combined' : 'dev'));
+app.use(requestLogger(config.env));   // recording tickets (?t=) are blanked in the log
 
 // ── Health check (public) ─────────────────────────────────────────────────────
 // Liveness — process is up (no dependency checks).

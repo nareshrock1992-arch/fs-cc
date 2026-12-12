@@ -35,13 +35,15 @@ export function recordingPayload(v) {
   return { recordingEnabled: Boolean(v.recordingEnabled), recordingNoticeText: text, recordingNoticeFile: file };
 }
 
-/** Plain-words check before saving; null when fine. The server checks again. */
+/** Plain-words check before saving; null when fine. The server checks again.
+ *  With recording off the (hidden) notice may be left empty; only its format is checked. */
 export function recordingError(v) {
   const mode = noticeMode(v);
   const p = recordingPayload(v);
-  if (mode === 'text' && !p.recordingNoticeText) return 'Recording: type the message callers hear, or choose “No message”.';
+  const on = Boolean(v.recordingEnabled);
+  if (on && mode === 'text' && !p.recordingNoticeText) return 'Recording: type the message callers hear, or choose “No message”.';
   if (p.recordingNoticeText && p.recordingNoticeText.length > NOTICE_MAX) return `Recording: the message can be at most ${NOTICE_MAX} characters.`;
-  if (mode === 'file' && !p.recordingNoticeFile) return 'Recording: enter the sound file name, or choose “No message”.';
+  if (on && mode === 'file' && !p.recordingNoticeFile) return 'Recording: enter the sound file name, or choose “No message”.';
   if (p.recordingNoticeFile && !NOTICE_FILE_RE.test(p.recordingNoticeFile)) {
     return 'Recording: use a .wav file name with letters, digits, - or _, such as recording_notice.wav.';
   }
@@ -51,14 +53,15 @@ export function recordingError(v) {
 const MODES = [
   { value: 'none', label: 'No message' },
   { value: 'text', label: 'Typed text' },
-  { value: 'file', label: 'Recording' },
+  { value: 'file', label: 'Sound file' },
 ];
 
 /** `value` = the queue form (with the recording keys), `onChange(patch)`. */
 export default function QueueRecordingFields({ value, onChange, ttsAvailable = false, selfName }) {
   const v = value;
   const mode = noticeMode(v);
-  const name = selfName || 'support@default';
+  // The dialplan example shows this queue's name (typed so far), or a placeholder.
+  const name = String(selfName || v.name || '').trim() || 'your-queue@default';
   const manualTemplate = String(v.recordTemplate ?? '').trim();
 
   function pickMode(m) {
@@ -88,61 +91,63 @@ export default function QueueRecordingFields({ value, onChange, ttsAvailable = f
         </p>
       )}
 
-      <div className="mb-4">
-        <p id="rec-notice-label" className="text-[0.8125rem] font-medium text-ink mb-1.5">Tell callers before they wait</p>
-        <div role="radiogroup" aria-labelledby="rec-notice-label"
-          className="inline-flex rounded-md border border-border-strong overflow-hidden mb-2">
-          {MODES.map((m) => {
-            const unavailable = m.value === 'text' && !ttsAvailable && mode !== 'text';
-            return (
-              <button key={m.value} type="button" role="radio" aria-checked={mode === m.value} disabled={unavailable}
-                title={unavailable ? 'Typed text needs the Piper voice service.' : undefined}
-                onClick={() => pickMode(m.value)}
-                className={`px-3 py-1.5 text-[0.8125rem] border-r border-border last:border-r-0 transition-colors
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/50
-                  disabled:opacity-50 disabled:cursor-not-allowed
-                  ${mode === m.value ? 'bg-primary/10 text-primary font-semibold' : 'bg-surface text-ink-dim hover:bg-surface-2'}`}>
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {mode === 'text' && (
-          <>
-            <input className={inputClass} value={v.recordingNoticeText ?? ''} maxLength={NOTICE_MAX}
-              aria-label="Message callers hear before they wait"
-              placeholder="This call may be recorded for quality and training."
-              onChange={(e) => onChange({ recordingNoticeText: e.target.value })} />
-            <p className="text-xs text-ink-dim mt-1">
-              Spoken by the voice service once, before the caller joins the queue. Change takes effect after Save.
-            </p>
-          </>
-        )}
-        {mode === 'file' && (
-          <>
-            <input className={inputClass} value={v.recordingNoticeFile ?? ''} maxLength={64}
-              aria-label="Sound file callers hear before they wait" placeholder="e.g. recording_notice.wav"
-              onChange={(e) => onChange({ recordingNoticeFile: e.target.value })} />
-            <p className="text-xs text-ink-dim mt-1">
-              A .wav file in the cc sounds folder, played once before the caller joins the queue.
-            </p>
-          </>
-        )}
-        {!ttsAvailable && (
-          <p className="text-xs text-ink-dim mt-1">
-            Typed text needs the Piper service (PIPER_URL on the portal server); recordings work without it.
-          </p>
-        )}
-        {mode !== 'none' && (
-          <div className="text-xs text-ink-dim space-y-1 mt-2" aria-label="Phone system setup for the notice">
-            <p>Needs this line before the queue&apos;s callcenter line in the dialplan (once per queue):</p>
-            <code className="block font-mono text-[0.6875rem] bg-surface-2 rounded px-2 py-1 break-all">
-              {`<action application="lua" data="cc_consent.lua ${name}"/>`}
-            </code>
+      {v.recordingEnabled && (
+        <div className="mb-4">
+          <p id="rec-notice-label" className="text-[0.8125rem] font-medium text-ink mb-1.5">Tell callers before they wait</p>
+          <div role="group" aria-labelledby="rec-notice-label"
+            className="inline-flex rounded-md border border-border-strong overflow-hidden mb-2">
+            {MODES.map((m) => {
+              const unavailable = m.value === 'text' && !ttsAvailable && mode !== 'text';
+              return (
+                <button key={m.value} type="button" aria-pressed={mode === m.value} disabled={unavailable}
+                  title={unavailable ? 'Typed text needs the Piper voice service.' : undefined}
+                  onClick={() => pickMode(m.value)}
+                  className={`px-3 py-1.5 text-[0.8125rem] border-r border-border last:border-r-0 transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/50
+                    disabled:opacity-50 disabled:cursor-not-allowed
+                    ${mode === m.value ? 'bg-primary/10 text-primary font-semibold' : 'bg-surface text-ink-dim hover:bg-surface-2'}`}>
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
-        )}
-      </div>
+
+          {mode === 'text' && (
+            <>
+              <input className={inputClass} value={v.recordingNoticeText ?? ''} maxLength={NOTICE_MAX}
+                aria-label="Message callers hear before they wait"
+                placeholder="This call may be recorded for quality and training."
+                onChange={(e) => onChange({ recordingNoticeText: e.target.value })} />
+              <p className="text-xs text-ink-dim mt-1">
+                Spoken by the voice service once, before the caller joins the queue. Change takes effect after Save.
+              </p>
+            </>
+          )}
+          {mode === 'file' && (
+            <>
+              <input className={inputClass} value={v.recordingNoticeFile ?? ''} maxLength={64}
+                aria-label="Sound file callers hear before they wait" placeholder="e.g. recording_notice.wav"
+                onChange={(e) => onChange({ recordingNoticeFile: e.target.value })} />
+              <p className="text-xs text-ink-dim mt-1">
+                A .wav file in the cc sounds folder, played once before the caller joins the queue.
+              </p>
+            </>
+          )}
+          {!ttsAvailable && (
+            <p className="text-xs text-ink-dim mt-1">
+              Typed text needs the Piper service (PIPER_URL on the portal server); sound files work without it.
+            </p>
+          )}
+          {mode !== 'none' && (
+            <div className="text-xs text-ink-dim space-y-1 mt-2" aria-label="Phone system setup for the notice">
+              <p>Needs this line before the queue&apos;s callcenter line in the dialplan (once per queue):</p>
+              <code className="block font-mono text-[0.6875rem] bg-surface-2 rounded px-2 py-1 break-all">
+                {`<action application="lua" data="cc_consent.lua ${name}"/>`}
+              </code>
+            </div>
+          )}
+        </div>
+      )}
 
       <p className="text-xs text-warning">
         Many countries require callers to be told. You are responsible for following local law.

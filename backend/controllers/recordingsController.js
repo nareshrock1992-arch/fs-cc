@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { pool, query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import {
@@ -7,6 +8,7 @@ import {
   getRecordingTickets, recordingSummary, getRecordingDir, REC_SUBDIR,
 } from '../services/recordingService.js';
 import { KEEP_DAYS_KEY, LAST_CLEANUP_KEY, DEFAULT_KEEP_DAYS, keepDaysOf, readSetting } from '../services/recordingCleanup.js';
+import { NOTICE_ON_MOVE_KEY, noticeOnMoveOf, requestRecordingRefresh } from '../services/recordingFileService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 call recording API (contract: FS-ENGINEERING/feature-briefs/m5-call-recording.md).
@@ -42,7 +44,11 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets } = 
 }
 
 /** GET /api/recordings/:callUuid/stream and /download (ticket in ?t=). */
-export function makeServe(kind, { db = query, tickets = getRecordingTickets, audit = writeAudit, baseDir = getRecordingDir } = {}) {
+/** The listener went away (closed tab, stopped player, aborted Range request). */
+const gone = (res) => Boolean(res.destroyed || res.closed || res.socket?.destroyed);
+
+export function makeServe(kind, { db = query, tickets = getRecordingTickets, audit = writeAudit, baseDir = getRecordingDir,
+  open = openRecording } = {}) {
   return async function serve(req, res) {
     const { callUuid } = req.params;
     const entry = tickets().use(String(req.query?.t ?? ''), { callUuid, kind });
@@ -55,10 +61,15 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
       return notFound(res);
     }
     let fh, size;
-    try { ({ fh, size } = await openRecording(chk.full)); } catch { return notFound(res); }
+    try { ({ fh, size } = await open(chk.full)); } catch { return notFound(res); }
 
+    // The file handle is closed exactly once, whatever happens: the 'close' listener is
+    // registered before any further await (audit), a response that is already gone is
+    // never piped, and pipeline() closes it when the transfer ends or fails.
     let closed = false;
     const close = () => { if (!closed) { closed = true; fh.close().catch(() => {}); } };
+    res.once('close', close);
+    if (gone(res)) { close(); return undefined; }
     try {
       res.set('Cache-Control', 'no-store');
       res.set('Accept-Ranges', 'bytes');
@@ -82,6 +93,7 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
           entityType: 'recording', entityId: callUuid.toLowerCase(),
           newValue: { queue: rec.queue_name, recording_id: Number(rec.id) } });
       }
+      if (gone(res)) { close(); return undefined; }          // listener left while the audit line was written
       const start = range ? range.start : 0;
       const end = range ? range.end : size - 1;
       if (range) {
@@ -91,10 +103,9 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
       res.set('Content-Length', String(Math.max(0, end - start + 1)));
       if (size === 0) { close(); return res.end(); }
       const stream = fh.createReadStream({ start, end, autoClose: false });
-      stream.on('error', () => { close(); res.destroy(); });
-      stream.on('end', close);
-      res.on('close', () => { stream.destroy(); close(); });
-      stream.pipe(res);
+      // pipeline: a read error ends the response, an aborted response stops the read;
+      // either way the callback closes the handle.
+      pipeline(stream, res, close);
     } catch (err) { close(); throw err; }
   };
 }
@@ -133,8 +144,9 @@ async function folderReadable(baseDir) {
 }
 
 export async function recordingSettingsView({ db = query, baseDir = getRecordingDir() } = {}) {
-  const [keep, last, queues, totals, readable] = await Promise.all([
+  const [keep, onMove, last, queues, totals, readable] = await Promise.all([
     readSetting(db, KEEP_DAYS_KEY),
+    readSetting(db, NOTICE_ON_MOVE_KEY),
     readSetting(db, LAST_CLEANUP_KEY),
     db(`SELECT name FROM queues WHERE recording_enabled = true AND active = true ORDER BY name`),
     db(`SELECT count(*)::int AS n, COALESCE(sum(size_bytes), 0)::bigint AS bytes FROM call_recordings WHERE deleted_at IS NULL`),
@@ -144,24 +156,37 @@ export async function recordingSettingsView({ db = query, baseDir = getRecording
   return {
     keepDays: days === 0 ? DEFAULT_KEEP_DAYS : days,
     keepForever: days === 0,
+    noticeOnMove: noticeOnMoveOf(onMove),
     queuesRecording: queues.rows.map((r) => r.name),
     count: Number(totals.rows[0]?.n ?? 0),
     bytes: Number(totals.rows[0]?.bytes ?? 0),
     lastCleanup: last && last.at ? { at: last.at, deleted: Number(last.deleted ?? 0), bytes: Number(last.bytes ?? 0) } : null,
     folderReadable: readable,
+    // The nightly clean-up runs after 02:00 in this zone (process TZ; Docker images are usually UTC).
+    serverTimeZone: serverTimeZone(),
   };
+}
+
+export function serverTimeZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; }
 }
 
 export function makeGetRecordingSettings({ db = query, baseDir = getRecordingDir } = {}) {
   return async (_req, res) => res.json(await recordingSettingsView({ db, baseDir: baseDir() }));
 }
 
-/** PUT /api/settings/recording { keepDays (1–3650), keepForever } */
-export function makePutRecordingSettings({ db = query, audit = writeAudit, baseDir = getRecordingDir } = {}) {
+const UPSERT_SETTING = `INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+
+/** PUT /api/settings/recording { keepDays (1–3650), keepForever, noticeOnMove? } — noticeOnMove left out = unchanged. */
+export function makePutRecordingSettings({ db = query, audit = writeAudit, baseDir = getRecordingDir, refresh = requestRecordingRefresh } = {}) {
   return async function putRecordingSettings(req, res) {
     const b = req.body && typeof req.body === 'object' ? req.body : {};
     if (b.keepForever !== undefined && typeof b.keepForever !== 'boolean') {
       return res.status(400).json({ error: 'keepForever must be true or false' });
+    }
+    if (b.noticeOnMove !== undefined && typeof b.noticeOnMove !== 'boolean') {
+      return res.status(400).json({ error: 'noticeOnMove must be true or false' });
     }
     let value;
     if (b.keepForever === true) value = 0;
@@ -173,13 +198,19 @@ export function makePutRecordingSettings({ db = query, audit = writeAudit, baseD
       value = n;
     }
     const before = keepDaysOf((await readSetting(db, KEEP_DAYS_KEY)) ?? DEFAULT_KEEP_DAYS);
-    await db(
-      `INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, now())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [KEEP_DAYS_KEY, JSON.stringify(value), staffActor(req).actor]);
+    await db(UPSERT_SETTING, [KEEP_DAYS_KEY, JSON.stringify(value), staffActor(req).actor]);
     if (before !== value) {
       await audit({ ...staffActor(req), action: 'RECORDING_SETTINGS', entityType: 'setting', entityId: KEEP_DAYS_KEY,
         oldValue: { keep_days: before, keep_forever: before === 0 }, newValue: { keep_days: value, keep_forever: value === 0 } });
+    }
+    if (typeof b.noticeOnMove === 'boolean') {
+      const was = noticeOnMoveOf(await readSetting(db, NOTICE_ON_MOVE_KEY));
+      await db(UPSERT_SETTING, [NOTICE_ON_MOVE_KEY, JSON.stringify(b.noticeOnMove), staffActor(req).actor]);
+      if (was !== b.noticeOnMove) {
+        await audit({ ...staffActor(req), action: 'RECORDING_SETTINGS', entityType: 'setting', entityId: NOTICE_ON_MOVE_KEY,
+          oldValue: { notice_on_move: was }, newValue: { notice_on_move: b.noticeOnMove } });
+        refresh();     // rewrite the per-queue .rec files (on_move=1|0)
+      }
     }
     res.json(await recordingSettingsView({ db, baseDir: baseDir() }));
   };

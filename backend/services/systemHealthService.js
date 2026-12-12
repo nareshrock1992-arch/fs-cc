@@ -354,6 +354,10 @@ export async function checkRecording({ config, query, env = process.env, fsImpl 
   try { readable = (await fsImpl.stat(ccDir)).isDirectory(); if (readable) await fsImpl.access(ccDir, 4 /* R_OK */); } catch { readable = false; }
   const problems = [];
   if (!readable) problems.push(`the recordings folder ${ccDir} cannot be read by the portal (it appears after the first recorded call)`);
+  const silent = qs.filter((q) => !q.recording_notice_text && !q.recording_notice_file);
+  if (silent.length) {
+    problems.push(`${silent.length === 1 ? 'Queue' : 'Queues'} ${names(silent)} record${silent.length === 1 ? 's' : ''} calls but callers are not told (no recording notice)`);
+  }
   const hoursDir = config.hours?.dir || null;
   const bad1 = [];
   for (const q of qs) {
@@ -369,7 +373,7 @@ export async function checkRecording({ config, query, env = process.env, fsImpl 
   if (bad1.length) problems.push(`${names(bad1)}: the recording notice cannot be played yet (typed text needs the voice service and CC_HOURS_DIR; it is made a few seconds after saving)`);
   if (problems.length) {
     return warn(id, group, t, `${problems.join('; ')}.`.replace(/^the /, 'The '),
-      'Check FS_RECORDING_DIR and CC_HOURS_DIR in the portal settings and that the voice service runs. Calls still go to the queue.');
+      `${silent.length ? 'Add a notice in Queues → Edit queue → Recording (typed text or a recording). ' : ''}Check FS_RECORDING_DIR and CC_HOURS_DIR in the portal settings and that the voice service runs. Calls still go to the queue.`);
   }
   return ok(id, group, t, `${plural(qs.length, 'queue')} record${qs.length === 1 ? 's' : ''} calls. The recordings folder can be read.`);
 }

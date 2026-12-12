@@ -189,11 +189,17 @@ describe('path guard', () => {
     expect(rs.wavDurationSeconds(broken.subarray(0, 4096), broken.length)).toBe(7);
     expect(rs.wavDurationSeconds(Buffer.from('not a wav'), 16000 * 5 + 44)).toBe(5);
   });
+  it('a header cut off inside the fmt byte rate is not read past its end (size-based length)', () => {
+    const w = wav(3);
+    for (const cut of [28, 30, 31]) expect(rs.wavDurationSeconds(w.subarray(0, cut), w.length), String(cut)).toBe(3);
+    const odd = Buffer.from(w); odd.writeUInt32LE(32000, 28);                // a full fmt chunk is still read
+    expect(rs.wavDurationSeconds(odd.subarray(0, 4096), odd.length)).toBe(2); // 48000 data bytes / 32000 per second
+  });
 });
 
 describe('finding and storing a recording after hang-up', () => {
   const db = (calls, existing = false) => vi.fn(async (sql) => {
-    if (/FROM calls c JOIN queues q/.test(sql)) return { rows: calls.map((c) => ({ ...c, has_row: existing })) };
+    if (/FROM calls c LEFT JOIN queues q/.test(sql)) return { rows: calls.map((c) => ({ recording_now: true, ...c, has_row: existing })) };
     if (/INSERT INTO call_recordings/.test(sql)) return { rows: [], rowCount: 1 };
     return { rows: [] };
   });
@@ -212,27 +218,57 @@ describe('finding and storing a recording after hang-up', () => {
     const d = db([{ call_uuid: U1, vdn: CH1, queue_name: 'q' }]);
     expect((await rs.findAndStoreRecording(U1, { db: d, baseDir: base, log: quiet })).stored).toBe(true);
   });
-  it('no row when: bad uuid, no folder, queue does not record, row exists, no file, empty file', async () => {
+  it('no row when: bad uuid, no folder, unknown call, row exists, no file, empty file', async () => {
     const base = await recDir('find3');
     writeFileSync(path.join(base, 'cc', `${CH1}.wav`), Buffer.alloc(44));
     const call = [{ call_uuid: U1, vdn: CH1, queue_name: 'q' }];
     const r = (uuid, d, b = base) => rs.findAndStoreRecording(uuid, { db: d, baseDir: b, log: quiet });
     expect((await r('../../etc/passwd', db(call))).reason).toBe('bad_uuid');
     expect((await r(CH1, db(call), null)).reason).toBe('no_dir');
-    expect((await r(CH1, db([]))).reason).toBe('not_recorded_queue');
+    expect((await r(CH1, db([]))).reason).toBe('unknown_call');
     expect((await r(CH1, db(call, true))).reason).toBe('exists');
     expect((await r(CH1, db(call))).reason).toBe('empty');
-    expect((await r(U2, db([{ call_uuid: U2, vdn: U2, queue_name: 'q' }]))).reason).toBe('no_file');
+    expect(await r(U2, db([{ call_uuid: U2, vdn: U2, queue_name: 'q' }]))).toEqual({ stored: false, reason: 'no_file', callUuid: U2, retry: true });
+    expect((await r(U2, db([{ call_uuid: U2, vdn: U2, queue_name: 'q', recording_now: false }]))).retry).toBe(false);
     const failing = vi.fn(async () => { throw new Error('db down'); });
     expect((await r(CH1, failing)).reason).toBe('error');
+  });
+  it('recording turned off during the call: the file of a known call still gets its row', async () => {
+    const base = await recDir('find-off');
+    writeFileSync(path.join(base, 'cc', `${CH1}.wav`), wav(2));
+    const d = db([{ call_uuid: U1, vdn: CH1, queue_name: 'sales@default', recording_now: false }]);
+    expect(await rs.findAndStoreRecording(CH1, { db: d, baseDir: base, log: quiet })).toEqual({ stored: true, callUuid: U1 });
+    const [sql] = d.mock.calls[0];
+    expect(sql).not.toMatch(/recording_enabled = true/);                     // the switch NOW does not decide
+  });
+  it('no queue records any more: the hang-up hook looks for cc/<uuid>.wav only, and stores it when it is there', async () => {
+    const { config } = await import('../../../config/index.js');
+    const base = await recDir('hook-off');
+    const prev = config.recordings; config.recordings = { dir: base };
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      rs.setRecordingQueues([]);
+      const timers = [];
+      const timer = (fn, ms) => { timers.push({ fn, ms }); return null; };
+      const find = vi.fn(async () => ({ stored: true }));
+      rs.noteCallEnded(U2, { find, timer }); await tick();
+      expect(timers).toEqual([]);                                             // no file: no database work at all
+      writeFileSync(path.join(base, 'cc', `${CH1}.wav`), wav(1));
+      expect(rs.noteCallEnded(CH1, { find, timer })).toBe(true); await tick();
+      expect(timers.map((t) => t.ms)).toEqual([rs.RETRY_DELAYS_MS[0]]);
+      timers.shift().fn(); await tick();
+      expect(find).toHaveBeenCalledWith(CH1);
+      const lookOnce = vi.fn(async () => ({ stored: false, reason: 'no_file', retry: false }));
+      rs.setRecordingQueues(['q']);
+      expect(rs.noteCallEnded(U1, { find: lookOnce, timer })).toBe(true);
+      timers.shift().fn(); await tick();
+      expect(timers).toEqual([]);                                             // queue not recording now: no retries
+    } finally { config.recordings = prev; rs.setRecordingQueues(null); }
   });
   it('hang-up hook never blocks: schedules in the background, de-duplicates, retries while the file is missing', async () => {
     const { config } = await import('../../../config/index.js');
     const prev = config.recordings; config.recordings = { dir: '/rec' };
     try {
-      rs.setRecordingQueues([]);
-      const find = vi.fn(async () => ({ stored: true }));
-      expect(rs.noteCallEnded(CH1, { find, timer: () => null })).toBe(false);   // no queue records → nothing at all
       rs.setRecordingQueues(['q']);
       const timers = [];
       const timer = (fn, ms) => { timers.push({ fn, ms }); return null; };
@@ -439,6 +475,50 @@ describe('access matrix and the play / download API', () => {
     clock += 61_000;
     expect((await req(t.json.url)).status).toBe(404);
   });
+  it('response already gone: the file handle is closed, nothing is piped, no audit line', async () => {
+    const { EventEmitter } = await import('node:events');
+    const opened = [];
+    const open = async (full) => { const r = await rs.openRecording(full); const c = vi.spyOn(r.fh, 'close'); opened.push(c); return r; };
+    const serve = ctl.makeServe('stream', { db, tickets: () => tickets, audit, baseDir: () => base, open });
+    const fakeRes = (destroyed) => Object.assign(new EventEmitter(), { destroyed, headers: {}, code: null,
+      set(k, v) { this.headers[k] = v; return this; }, status(c) { this.code = c; return this; },
+      json: vi.fn(), end: vi.fn(), write: vi.fn(), destroy: vi.fn() });
+    const tk = () => tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2 });
+
+    const res1 = fakeRes(true);
+    await serve({ params: { callUuid: U1 }, query: { t: tk() }, headers: {} }, res1);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toHaveBeenCalledTimes(1);
+    expect(res1.write).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+
+    // The listener leaves while the audit line is written: closed once, not piped.
+    const res2 = fakeRes(false);
+    const slowAudit = vi.fn(async () => { res2.destroyed = true; res2.emit('close'); return 1; });
+    const serve2 = ctl.makeServe('stream', { db, tickets: () => tickets, audit: slowAudit, baseDir: () => base, open });
+    await serve2({ params: { callUuid: U1 }, query: { t: tk() }, headers: {} }, res2);
+    expect(slowAudit).toHaveBeenCalledTimes(1);
+    expect(opened[1]).toHaveBeenCalledTimes(1);
+    expect(res2.write).not.toHaveBeenCalled();
+  });
+  it('listener aborts in the middle of a download: the file handle is closed', async () => {
+    const closes = [];
+    const open = async (full) => { const r = await rs.openRecording(full); closes.push(vi.spyOn(r.fh, 'close')); return r; };
+    const app2 = express();
+    app2.get('/s/:callUuid', asyncHandler(ctl.makeServe('stream', { db, tickets: () => tickets, audit, baseDir: () => base, open })));
+    const srv = app2.listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
+    try {
+      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2 });
+      await new Promise((resolve) => {
+        const r = http.get({ host: '127.0.0.1', port: srv.address().port, path: `/s/${U1}?t=${t}` }, (res) => {
+          res.once('data', () => { r.destroy(); resolve(); });
+        });
+        r.on('error', () => resolve());
+      });
+      for (let i = 0; i < 50 && !(closes[0]?.mock.calls.length); i++) await new Promise((ok) => setTimeout(ok, 10));
+      expect(closes[0]).toHaveBeenCalled();                                    // (Node may close it from the stream too; a second close is harmless)
+    } finally { srv.close(); }
+  });
   it('a row whose path is not allowed is never served', async () => {
     const prev = recs[0].rel_path;
     recs[0].rel_path = '../outside.wav';
@@ -569,6 +649,22 @@ describe('clean-up job', () => {
     lockFree = true;
     expect((await job.tick()).ran).toBe(true);
     expect(await job.tick()).toEqual({ ran: false, reason: 'done_today' });
+    expect(client.release.mock.calls.every((c) => c.length === 0)).toBe(true);   // unlocked fine: connection reused
+  });
+  it('unlock fails → the connection is closed (release(true)), never handed back holding the lock', async () => {
+    for (const unlock of [async () => { throw new Error('connection lost'); }, async () => ({ rows: [{ ok: false }] })]) {
+      const db = cleanupDb([]);
+      const client = { query: vi.fn(async (sql, p) => {
+        if (/pg_try_advisory_lock/.test(sql)) return { rows: [{ ok: true }] };
+        if (/pg_advisory_unlock/.test(sql)) return unlock();
+        return db(sql, p);
+      }), release: vi.fn() };
+      const job = cleanup.createCleanupJob({ connect: async () => client, db, baseDir: () => TMP,
+        now: () => new Date('2026-12-12T03:00:00'), audit: vi.fn(), log: quiet });
+      expect((await job.tick()).ran).toBe(true);
+      expect(client.release).toHaveBeenCalledTimes(1);
+      expect(client.release).toHaveBeenCalledWith(true);
+    }
   });
 });
 
@@ -579,22 +675,34 @@ describe('recording notice files', () => {
     expect(rfs.recordingFileName('a b/ü')).toBe('a_b___.rec');
     const tts = (t) => `tts_${t.length}.wav`;
     expect(rfs.renderRecordingFile('q@d', { recording_notice_text: 'Recorded.', recording_notice_file: 'n.wav' }, tts))
-      .toBe('version=1\nqueue=q@d\nnotice=tts_9.wav\nend=1\n');
-    expect(rfs.renderRecordingFile('q@d', { recording_notice_file: 'n.wav' }, tts)).toBe('version=1\nqueue=q@d\nnotice=n.wav\nend=1\n');
+      .toBe('version=1\nqueue=q@d\nnotice=tts_9.wav\non_move=1\nend=1\n');
+    expect(rfs.renderRecordingFile('q@d', { recording_notice_file: 'n.wav' }, tts)).toBe('version=1\nqueue=q@d\nnotice=n.wav\non_move=1\nend=1\n');
+    expect(rfs.renderRecordingFile('q@d', { recording_notice_file: 'n.wav' }, tts, { onMove: false })).toContain('\non_move=0\n');
+    for (const v of [undefined, null, true, 'true', 1]) expect(rfs.noticeOnMoveOf(v), String(v)).toBe(true);
+    for (const v of [false, 'false', 0]) expect(rfs.noticeOnMoveOf(v), String(v)).toBe(false);
   });
   it('writes files for recording queues with a notice, removes stale .rec only, updates the recording queue list', async () => {
     const dir = path.join(TMP, 'hours'); await fsp.mkdir(dir, { recursive: true });
     writeFileSync(path.join(dir, 'old@default.rec'), 'x');
     writeFileSync(path.join(dir, 'old@default.hrs'), 'x');
     const onQueues = vi.fn();
-    const w = rfs.createRecordingFileWriter({ getDir: () => dir, onQueues, log: quiet, ttsName: () => 'tts_abc.wav',
+    const w = rfs.createRecordingFileWriter({ getDir: () => dir, onQueues, log: quiet, ttsName: () => 'tts_abc.wav', loadOnMove: async () => true,
       loadQueues: async () => [{ name: 'a@default', recording_notice_text: 'Recorded.' }, { name: 'b@default', recording_notice_file: 'n.wav' },
         { name: 'c@default' }] });
     await w.writeAll();
     expect((await fsp.readdir(dir)).sort()).toEqual(['a@default.rec', 'b@default.rec', 'old@default.hrs']);
-    expect(readFileSync(path.join(dir, 'a@default.rec'), 'utf8')).toBe('version=1\nqueue=a@default\nnotice=tts_abc.wav\nend=1\n');
+    expect(readFileSync(path.join(dir, 'a@default.rec'), 'utf8')).toBe('version=1\nqueue=a@default\nnotice=tts_abc.wav\non_move=1\nend=1\n');
     expect(onQueues).toHaveBeenCalledWith(['a@default', 'b@default', 'c@default']);
     expect(w.getStatus()).toMatchObject({ ok: true, files: 2 });
+  });
+  it('admin switch off → on_move=0 in every file; unreadable setting → on (callers are told)', async () => {
+    const dir = path.join(TMP, 'hours-move'); await fsp.mkdir(dir, { recursive: true });
+    const loadQueues = async () => [{ name: 'a@default', recording_notice_file: 'n.wav' }];
+    await rfs.createRecordingFileWriter({ getDir: () => dir, onQueues: () => {}, log: quiet, loadQueues, loadOnMove: async () => false }).writeAll();
+    expect(readFileSync(path.join(dir, 'a@default.rec'), 'utf8')).toContain('\non_move=0\n');
+    await rfs.createRecordingFileWriter({ getDir: () => dir, onQueues: () => {}, log: quiet, loadQueues,
+      loadOnMove: async () => { throw new Error('db down'); } }).writeAll();
+    expect(readFileSync(path.join(dir, 'a@default.rec'), 'utf8')).toContain('\non_move=1\n');
   });
   it('without CC_HOURS_DIR: no files, but the recording queue list is still kept', async () => {
     const onQueues = vi.fn();
@@ -650,8 +758,9 @@ describe('cc_consent.lua', () => {
   const DIR = '/var/lib/fs/cc-hours';
   const SOUNDS = '/snd';
   const REC = `${DIR}/support@default.rec`;
-  function runCall({ notice = 'tts_abc.wav', globals = {}, files = null, answered = false, ready = true, vars = {}, failAnswer = false } = {}) {
-    const f = files ?? { [REC]: `version=1\nqueue=support@default\nnotice=${notice}\nend=1\n`,
+  function runCall({ notice = 'tts_abc.wav', globals = {}, files = null, answered = false, ready = true, vars = {}, failAnswer = false,
+    args = ['support@default'], onMove = null } = {}) {
+    const f = files ?? { [REC]: `version=1\nqueue=support@default\nnotice=${notice}\n${onMove === null ? '' : `on_move=${onMove}\n`}end=1\n`,
       [`${DIR}/sounds/tts_abc.wav`]: 'x', [`${SOUNDS}/cc/notice.wav`]: 'x' };
     const prelude = `
       CALLS = {}
@@ -669,11 +778,12 @@ describe('cc_consent.lua', () => {
         ready = function() return ${ready} end,
         answered = function() return ANSWERED end,
         answer = function() ${failAnswer ? 'error("boom")' : ''} ANSWERED = true; rec("answer") end,
+        sleep = function(_, ms) rec("sleep:" .. ms) end,
         getVariable = function(_, k) return VARS[k] end,
         setVariable = function(_, k, v) VARS[k] = v; rec("set:" .. k .. "=" .. v) end,
         streamFile = function(_, file) rec("play:" .. file) end,
       }
-      argv = { "support@default" }`;
+      argv = { ${args.map(toLua).join(', ')} }`;
     const L = lauxlib.luaL_newstate();
     lualib.luaL_openlibs(L);
     for (const [code, name] of [[prelude, '=prelude'], [LUA_SRC, '@cc_consent.lua'], ['OUT = table.concat(CALLS, "\\n")', '=out']]) {
@@ -687,7 +797,7 @@ describe('cc_consent.lua', () => {
   const noLogs = (c) => c.filter((l) => !l.startsWith('log:'));
 
   it('typed notice: answers, then plays the Piper file from <hours>/sounds once', () => {
-    expect(runCall()).toEqual(['answer', 'set:cc_consent_played=true', `play:${DIR}/sounds/tts_abc.wav`]);
+    expect(runCall()).toEqual(['answer', 'sleep:300', 'set:cc_consent_played=true', `play:${DIR}/sounds/tts_abc.wav`]);
   });
   it('recorded notice from <sounds_dir>/cc; already answered → no second answer', () => {
     expect(runCall({ notice: 'notice.wav', answered: true })).toEqual(['set:cc_consent_played=true', `play:${SOUNDS}/cc/notice.wav`]);
@@ -702,6 +812,16 @@ describe('cc_consent.lua', () => {
     const err = runCall({ failAnswer: true });
     expect(noLogs(err)).toEqual([]);
     expect(err.join('\n')).toMatch(/\[cc_consent\] queue=support@default error/);
+  });
+  it('moved caller (2nd arg "moved"): plays unless the admin switch wrote on_move=0; old files count as on', () => {
+    const played = ['answer', 'sleep:300', 'set:cc_consent_played=true', `play:${DIR}/sounds/tts_abc.wav`];
+    expect(runCall({ args: ['support@default', 'moved'] })).toEqual(played);                 // file without on_move
+    expect(runCall({ args: ['support@default', 'moved'], onMove: 1 })).toEqual(played);
+    expect(noLogs(runCall({ args: ['support@default', 'moved'], onMove: 0 }))).toEqual([]);   // switch off: nothing
+    expect(runCall({ onMove: 0 })).toEqual(played);                                           // not moved: always
+    expect(runCall({ args: ['support@default', 'moved'], vars: { cc_consent_played: 'true' } })).toEqual([]);   // once per call
+    const L = lib();
+    expect(L.callStr('cc_consent_parse', 'version=1\nnotice=a.wav\non_move=0\nend=1\n')).toEqual(['a.wav', null]);
   });
   it('never logs the caller number', () => {
     const all = [runCall({ files: { [REC]: 'garbage' } }), runCall({ notice: 'missing.wav' }), runCall({ failAnswer: true })].flat().join('\n');
@@ -759,10 +879,12 @@ describe('settings and supervisor queues', () => {
     const db = sdb(store); const audit = vi.fn();
     const r = res();
     await ctl.makeGetRecordingSettings({ db, baseDir: () => base })({}, r);
-    expect(r.body).toEqual({ keepDays: 90, keepForever: false, queuesRecording: ['sales@default'], count: 3, bytes: 4096,
-      lastCleanup: { at: '2026-12-12T02:00:00.000Z', deleted: 4, bytes: 100 }, folderReadable: true });
-    const put = ctl.makePutRecordingSettings({ db, audit, baseDir: () => null });
-    for (const bad of [{ keepDays: 0 }, { keepDays: 3651 }, { keepDays: 1.5 }, {}, { keepForever: 'yes' }]) {
+    expect(r.body).toEqual({ keepDays: 90, keepForever: false, noticeOnMove: true, queuesRecording: ['sales@default'], count: 3, bytes: 4096,
+      lastCleanup: { at: '2026-12-12T02:00:00.000Z', deleted: 4, bytes: 100 }, folderReadable: true,
+      serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const refresh = vi.fn();
+    const put = ctl.makePutRecordingSettings({ db, audit, baseDir: () => null, refresh });
+    for (const bad of [{ keepDays: 0 }, { keepDays: 3651 }, { keepDays: 1.5 }, {}, { keepForever: 'yes' }, { keepDays: 30, noticeOnMove: 'no' }]) {
       const x = res(); await put({ body: bad, user: { username: 'boss', role: 'admin' } }, x); expect(x.code, JSON.stringify(bad)).toBe(400);
     }
     const ok = res(); await put({ body: { keepForever: true }, user: { username: 'boss', role: 'admin' } }, ok);
@@ -772,6 +894,19 @@ describe('settings and supervisor queues', () => {
     const d = res(); await put({ body: { keepDays: 30, keepForever: false }, user: { username: 'boss', role: 'admin' } }, d);
     expect(store.recording_keep_days).toBe(30);
     expect(d.body.keepDays).toBe(30);
+    expect(refresh).not.toHaveBeenCalled();                                  // noticeOnMove left out = unchanged
+    expect('recording_notice_on_move' in store).toBe(false);
+    audit.mockClear();
+    const n = res(); await put({ body: { keepDays: 30, noticeOnMove: false }, user: { username: 'boss', role: 'admin' } }, n);
+    expect(store.recording_notice_on_move).toBe(false);
+    expect(n.body.noticeOnMove).toBe(false);
+    expect(audit).toHaveBeenCalledTimes(1);
+    expect(audit.mock.calls[0][0]).toMatchObject({ action: 'RECORDING_SETTINGS', entityId: 'recording_notice_on_move',
+      oldValue: { notice_on_move: true }, newValue: { notice_on_move: false } });
+    expect(refresh).toHaveBeenCalledTimes(1);                                // .rec files rewritten
+    const same = res(); await put({ body: { keepDays: 30, noticeOnMove: false }, user: { username: 'boss', role: 'admin' } }, same);
+    expect(audit).toHaveBeenCalledTimes(1);                                  // no change, no line
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
   it('supervisor queues: supervisors only, existing queue ids, replaced in one transaction, audited', async () => {
     const users = { 2: { id: 2, username: 'sam', role: 'supervisor' }, 1: { id: 1, username: 'boss', role: 'admin' } };
@@ -822,5 +957,15 @@ describe('system health: call recording row', () => {
     const unreadable = await checkRecording({ config: { ...config, recordings: { dir: path.join(TMP, 'nope') } }, query: q(rows), env: {} });
     expect(unreadable.status).toBe('warn');
     expect(unreadable.text).toMatch(/cannot be read/);
+  });
+  it('warns when a queue records but callers are not told (no notice)', async () => {
+    const base = await recDir('health-silent');
+    const config = cfg({ recordings: { dir: base } });
+    const one = await checkRecording({ config, query: q([{ name: 'sales@default' }]), env: {} });
+    expect(one.status).toBe('warn');
+    expect(one.text).toBe('Queue sales@default records calls but callers are not told (no recording notice).');
+    expect(one.fix).toMatch(/Add a notice/);
+    const two = await checkRecording({ config, query: q([{ name: 'a@d' }, { name: 'b@d', recording_notice_file: 'n.wav' }, { name: 'c@d' }]), env: {} });
+    expect(two.text.startsWith('Queues a@d, c@d record calls but callers are not told (no recording notice);')).toBe(true);
   });
 });

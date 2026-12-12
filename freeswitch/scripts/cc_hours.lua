@@ -177,6 +177,11 @@ local function main()
   if r.action == "queue" and session:ready() then
     local list = freeswitch.API():executeString("callcenter_config queue list")
     if cc_hours_queue_listed(list, r.target) then
+      -- M5: the other queue's recording notice (once per call, admin switch on_move).
+      -- Fail open: any error here and the caller still goes into the other queue.
+      if string.match(r.target, "^[A-Za-z0-9_%.@%+%-]+$") then
+        pcall(function() session:execute("lua", "cc_consent.lua " .. r.target .. " moved") end)
+      end
       session:execute("callcenter", r.target)
     else
       log("WARNING", queue, r.decision, "target_queue_missing")

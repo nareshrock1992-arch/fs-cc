@@ -11,6 +11,9 @@ import { KEEP_DAYS_MAX, KEEP_DAYS_MIN, keepDaysError, sizeText } from '../lib/re
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
+export const NOTICE_ON_MOVE_LABEL =
+  'Also play the notice when a caller is moved here from another queue (closed hours or nobody answered)';
+
 export function cleanupText(last) {
   if (!last) return '— not run yet';
   const n = Number(last.deleted) || 0;
@@ -29,7 +32,7 @@ function Fact({ label, children }) {
 
 export default function CallRecording() {
   const [data, setData]       = useState(null);
-  const [form, setForm]       = useState({ keepDays: 90, keepForever: false });
+  const [form, setForm]       = useState({ keepDays: 90, keepForever: false, noticeOnMove: true });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [saving, setSaving]   = useState(false);
@@ -41,7 +44,7 @@ export default function CallRecording() {
     try {
       const d = await RecordingSettings.get();
       setData(d);
-      setForm({ keepDays: d?.keepDays ?? 90, keepForever: Boolean(d?.keepForever) });
+      setForm({ keepDays: d?.keepDays ?? 90, keepForever: Boolean(d?.keepForever), noticeOnMove: d?.noticeOnMove !== false });
     } catch (err) {
       setLoadError(err.response?.data?.error || 'The recording settings could not be loaded.');
     } finally { setLoading(false); }
@@ -56,7 +59,7 @@ export default function CallRecording() {
     if (err) { setFormError(err); return; }
     setFormError(null); setSaving(true);
     try {
-      const body = { keepDays: Number(form.keepDays), keepForever: form.keepForever };
+      const body = { keepDays: Number(form.keepDays), keepForever: form.keepForever, noticeOnMove: form.noticeOnMove };
       const r = await RecordingSettings.save(body);
       setData((d) => ({ ...d, ...body, ...(r && typeof r === 'object' ? r : {}) }));
       setSaved(true);
@@ -106,8 +109,19 @@ export default function CallRecording() {
           <p id="keep-hint" className="text-xs text-ink-dim mt-1.5">
             {form.keepForever
               ? 'Nothing is deleted automatically. Watch the disk space in System health.'
-              : `Older recordings are deleted every night at 02:00 (${KEEP_DAYS_MIN} to ${KEEP_DAYS_MAX} days). Recordings on legal hold are kept. Each run is written to the Activity Log.`}
+              : `Older recordings (${KEEP_DAYS_MIN} to ${KEEP_DAYS_MAX} days) are deleted every night at 02:00 server time${data?.serverTimeZone ? ` (${data.serverTimeZone})` : ''}. Recordings on legal hold are kept. Each run is written to the Activity Log.`}
           </p>
+
+          <div className="mt-5 pt-4 border-t border-border">
+            <p className="text-[0.8125rem] font-semibold text-ink mb-1.5">Recording notice</p>
+            <Switch checked={form.noticeOnMove} label={NOTICE_ON_MOVE_LABEL}
+              onChange={(on) => { setSaved(false); setForm((f) => ({ ...f, noticeOnMove: on })); }} />
+            <p className="text-xs text-ink-dim mt-1.5">
+              {form.noticeOnMove
+                ? 'Callers hear a queue\'s notice once per call, also when they are moved into it.'
+                : 'Callers moved into a recording queue from another queue go straight in, without its notice.'}
+            </p>
+          </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-[10rem_1fr] gap-x-4 gap-y-2 text-[0.8125rem] mt-5 pt-4 border-t border-border">
             <Fact label="Queues recording">

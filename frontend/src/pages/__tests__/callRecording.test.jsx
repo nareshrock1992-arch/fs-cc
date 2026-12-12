@@ -25,9 +25,9 @@ vi.mock('../../api/client.js', () => ({
 vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: m.role, username: m.role } }) }));
 
 const { default: CallHistoryReport } = await import('../reports/CallHistoryReport.jsx');
-const { default: CallRecording, cleanupText } = await import('../CallRecording.jsx');
+const { default: CallRecording, cleanupText, NOTICE_ON_MOVE_LABEL } = await import('../CallRecording.jsx');
 const { default: UserManagement } = await import('../UserManagement.jsx');
-const { browser } = await import('../../components/reports/RecordingPlayer.jsx');
+const { browser, stopAudio } = await import('../../components/reports/RecordingPlayer.jsx');
 const { default: QueueRecordingFields, recordingFromQueue, recordingPayload, recordingError, RECORDING_DEFAULTS } =
   await import('../../components/queues/QueueRecordingFields.jsx');
 const { apiPathToUrl, keepDaysError, sizeText, clock } = await import('../../lib/recording.js');
@@ -109,7 +109,7 @@ describe('Call History — recordings', () => {
   });
 
   it('download: admins only, via a download ticket', async () => {
-    const go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+    const go = vi.spyOn(browser, 'download').mockImplementation(() => {});
     await render(CallHistoryReport);
     await click(byLabelStart('Play recording')[0]);
     await click(button('Download'));
@@ -120,6 +120,35 @@ describe('Call History — recordings', () => {
     await click(document.querySelector('[role="switch"][aria-label="Legal hold"]'));
     expect(m.hold).toHaveBeenCalledWith('u-1', true);
     expect(document.querySelector('[role="switch"][aria-label="Legal hold"]').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('download uses a temporary <a download> link, the page does not navigate', () => {
+    const clicks = [];
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function c() {
+      clicks.push({ href: this.getAttribute('href'), download: this.hasAttribute('download'), attached: document.body.contains(this) });
+    });
+    browser.download('/api/recordings/u-1/download?t=tk9');
+    expect(clicks).toEqual([{ href: '/api/recordings/u-1/download?t=tk9', download: true, attached: true }]);
+    expect(document.querySelector('a[download]')).toBeNull();               // removed again
+    spy.mockRestore();
+  });
+
+  it('closing the player stops the audio fully (pause, src removed, load)', async () => {
+    await render(CallHistoryReport);
+    await click(byLabelStart('Play recording')[0]);
+    const a = document.querySelector('audio');
+    expect(a.getAttribute('src')).toContain('/stream?t=');
+    const load = vi.spyOn(a, 'load').mockImplementation(() => {});
+    const pause = HTMLMediaElement.prototype.pause;
+    pause.mockClear?.();
+    await click(byLabel('Close player'));
+    expect(document.querySelector('audio')).toBeNull();
+    expect(pause).toHaveBeenCalled();
+    expect(a.hasAttribute('src')).toBe(false);
+    expect(load).toHaveBeenCalledTimes(1);
+    const b = { pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() };
+    stopAudio(b); stopAudio(null);
+    expect(b.removeAttribute).toHaveBeenCalledWith('src');
   });
 
   it('supervisor: no Download, no legal hold', async () => {
@@ -174,7 +203,7 @@ describe('Call recording settings page', () => {
     expect(m.settingsSave).not.toHaveBeenCalled();
     await setValue(days, '30');
     await click(button('Save'));
-    expect(m.settingsSave).toHaveBeenCalledWith({ keepDays: 30, keepForever: false });
+    expect(m.settingsSave).toHaveBeenCalledWith({ keepDays: 30, keepForever: false, noticeOnMove: true });
     expect(document.body.textContent).toContain('Saved.');
   });
 
@@ -186,7 +215,32 @@ describe('Call recording settings page', () => {
     expect(document.body.textContent).toContain('— not run yet');
     await click(document.querySelector('[role="switch"][aria-label="Keep forever"]'));
     await click(button('Save'));
-    expect(m.settingsSave).toHaveBeenCalledWith({ keepDays: 5000, keepForever: true });
+    expect(m.settingsSave).toHaveBeenCalledWith({ keepDays: 5000, keepForever: true, noticeOnMove: true });
+  });
+
+  it('notice for moved callers: on by default, saved with the other settings; server time zone shown', async () => {
+    m.settingsGet.mockResolvedValue({ ...DATA, noticeOnMove: true, serverTimeZone: 'UTC' });
+    m.settingsSave.mockResolvedValue({ noticeOnMove: false });
+    await render(CallRecording);
+    expect(document.body.textContent).toContain('02:00 server time (UTC)');
+    const sw = document.querySelector(`[role="switch"][aria-label="${NOTICE_ON_MOVE_LABEL}"]`);
+    expect(NOTICE_ON_MOVE_LABEL).toBe('Also play the notice when a caller is moved here from another queue (closed hours or nobody answered)');
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    await click(sw);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    await click(button('Save'));
+    expect(m.settingsSave).toHaveBeenCalledWith({ keepDays: 90, keepForever: false, noticeOnMove: false });
+    expect(document.body.textContent).toContain('Saved.');
+  });
+
+  it('notice for moved callers: an older server without the field counts as on; off is shown off', async () => {
+    m.settingsGet.mockResolvedValue(DATA);
+    await render(CallRecording);
+    expect(document.querySelector(`[role="switch"][aria-label="${NOTICE_ON_MOVE_LABEL}"]`).getAttribute('aria-checked')).toBe('true');
+    act(() => root.unmount()); root = createRoot(host);
+    m.settingsGet.mockResolvedValue({ ...DATA, noticeOnMove: false });
+    await render(CallRecording);
+    expect(document.querySelector(`[role="switch"][aria-label="${NOTICE_ON_MOVE_LABEL}"]`).getAttribute('aria-checked')).toBe('false');
   });
 
   it('load error is shown plainly', async () => {
@@ -246,18 +300,37 @@ describe('Queue form — Recording section', () => {
     expect(document.body.textContent).toContain('You are responsible for following local law.');
   });
 
-  it('message picker: typed text, recording, none; Piper missing disables typed text', async () => {
+  it('notice options stay hidden until recording is on; dialplan line uses the typed queue name', async () => {
+    function Named({ name }) {
+      const [v, setV] = useState({ ...RECORDING_DEFAULTS, recordingEnabled: true, recordingNoticeFile: 'n.wav', name });
+      return createElement(QueueRecordingFields, { value: v, onChange: (p) => setV((f) => ({ ...f, ...p })), ttsAvailable: true });
+    }
+    await render(Named, { name: 'billing@default' });
+    expect(document.body.textContent).toContain('cc_consent.lua billing@default');
+    act(() => root.unmount()); root = createRoot(host);
+    await render(Named, { name: '  ' });
+    expect(document.body.textContent).toContain('cc_consent.lua your-queue@default');
+    act(() => root.unmount()); root = createRoot(host);
     await render(Harness, { initial: { ...RECORDING_DEFAULTS } });
-    const radio = (l) => [...document.querySelectorAll('[role="radio"]')].find((b) => b.textContent === l);
-    expect(radio('No message').getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).not.toContain('Tell callers before they wait');
+    expect(document.querySelectorAll('[aria-pressed]').length).toBe(0);
+    await click(document.querySelector('[role="switch"]'));
+    expect(document.body.textContent).toContain('Tell callers before they wait');
+    expect(document.querySelectorAll('[role="radio"]').length).toBe(0);
+  });
+
+  it('message picker: typed text, sound file, none; Piper missing disables typed text', async () => {
+    await render(Harness, { initial: { ...RECORDING_DEFAULTS, recordingEnabled: true } });
+    const radio = (l) => [...document.querySelectorAll('button[aria-pressed]')].find((b) => b.textContent === l);
+    expect(radio('No message').getAttribute('aria-pressed')).toBe('true');
     await click(radio('Typed text'));
     await setValue(byLabel('Message callers hear before they wait'), 'This call may be recorded.');
     expect(globalThis.__last.recordingNoticeText).toBe('This call may be recorded.');
     expect(document.body.textContent).toContain('cc_consent.lua support@default');
-    await click(radio('Recording'));
+    await click(radio('Sound file'));
     expect(globalThis.__last).toMatchObject({ recordingNoticeText: null, recordingNoticeFile: '' });
     act(() => root.unmount()); root = createRoot(host);
-    await render(Harness, { initial: { ...RECORDING_DEFAULTS }, tts: false });
+    await render(Harness, { initial: { ...RECORDING_DEFAULTS, recordingEnabled: true }, tts: false });
     expect(radio('Typed text').disabled).toBe(true);
     expect(document.body.textContent).toContain('Typed text needs the Piper service');
   });
@@ -269,7 +342,9 @@ describe('Queue form — Recording section', () => {
     expect(recordingPayload({ recordingEnabled: true, recordingNoticeText: '  ', recordingNoticeFile: ' n.wav ' }))
       .toEqual({ recordingEnabled: true, recordingNoticeText: null, recordingNoticeFile: 'n.wav' });
     expect(recordingError({ ...RECORDING_DEFAULTS })).toBeNull();
-    expect(recordingError({ ...RECORDING_DEFAULTS, recordingNoticeText: '' })).toMatch(/type the message/);
+    expect(recordingError({ ...RECORDING_DEFAULTS, recordingEnabled: true, recordingNoticeText: '' })).toMatch(/type the message/);
+    expect(recordingError({ ...RECORDING_DEFAULTS, recordingNoticeText: '' })).toBeNull();          // recording off: hidden, may stay empty
+    expect(recordingError({ ...RECORDING_DEFAULTS, recordingEnabled: true, recordingNoticeFile: '' })).toMatch(/sound file name/);
     expect(recordingError({ ...RECORDING_DEFAULTS, recordingNoticeFile: 'bad name.mp3' })).toMatch(/\.wav file name/);
     expect(recordingError({ ...RECORDING_DEFAULTS, recordingNoticeText: 'x'.repeat(301) })).toMatch(/300/);
   });

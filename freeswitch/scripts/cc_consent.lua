@@ -1,5 +1,5 @@
 --[[
-cc_consent.lua <queue name>  —  M5: "this call may be recorded" notice before a recording queue (fs-cc).
+cc_consent.lua <queue name> [moved]  —  M5: "this call may be recorded" notice before a recording queue (fs-cc).
 
 Put it AFTER cc_hours.lua and BEFORE answer / callcenter in each queue extension:
   <action application="lua"        data="cc_hours.lua support@default"/>
@@ -12,9 +12,16 @@ active queue that records calls AND has a notice:
   version=1
   queue=<queue name>
   notice=<tts_<hash>.wav | <name>.wav>
+  on_move=1|0     (missing = 1)
   end=1
 Typed notices (tts_*.wav, made by Piper) are in <hours folder>/sounds/, recorded ones in
-<sounds_dir>/cc/. The notice is played once per call; the call is answered first if needed.
+<sounds_dir>/cc/. The notice is played once per call; the call is answered first if needed
+(then a short pause, so the first words are not cut off).
+
+Moved callers: cc_hours.lua ("closed -> other queue") and cc_overflow.lua ("queue" action) run
+  lua cc_consent.lua <target queue> moved
+right before they put the caller into the other queue. With "moved", the notice is skipped when
+the file says on_move=0 (admin switch "Also play the notice when a caller is moved here").
 
 FAIL OPEN: no file, bad file, missing sound, hung-up caller or any error -> return silently,
 the dialplan continues to the queue as before (no delay).
@@ -45,7 +52,8 @@ function cc_consent_dirs(configured, storage)
   return list
 end
 
--- Pure: parse a notice file. Returns the notice file name, or nil and a reason.
+-- Pure: parse a notice file. Returns the notice file name, nil, and whether moved callers
+-- hear it too (on_move, default true); or nil and a reason.
 function cc_consent_parse(text)
   if type(text) ~= "string" or text == "" then return nil, "no_file" end
   local kv, ended = {}, false
@@ -68,7 +76,7 @@ function cc_consent_parse(text)
   local n = kv.notice or ""
   if n == "" then return nil, "no_notice" end
   if #n > 64 or not string.match(n, "^[A-Za-z0-9_%-]+%.wav$") then return nil, "bad_notice" end
-  return n
+  return n, nil, kv.on_move ~= "0"
 end
 
 -- Pure: where the notice sound is (typed text in <hours folder>/sounds, recorded in <sounds_dir>/cc).
@@ -89,6 +97,7 @@ end
 
 local function main()
   local queue = argv and argv[1] or ""
+  local moved = argv and argv[2] == "moved"
   if freeswitch.getGlobalVariable("CC_CONSENT_ENFORCE") == "false" then return end
   if not session or not session:ready() then return end
   if session:getVariable("cc_consent_played") == "true" then return end
@@ -104,14 +113,18 @@ local function main()
       break
     end
   end
-  local notice, why = cc_consent_parse(text)
+  local notice, why, on_move = cc_consent_parse(text)
   if not notice then
     if why ~= "no_file" then log("WARNING", queue, "notice=" .. why .. " (call continues)") end
     return
   end
+  if moved and not on_move then log("INFO", queue, "moved_caller notice_off"); return end
   local file = cc_consent_sound_path(notice, dir, freeswitch.getGlobalVariable("sounds_dir"))
   if not file_exists(file) then log("WARNING", queue, "notice_sound_missing (call continues)"); return end
-  if not session:answered() then session:answer() end
+  if not session:answered() then
+    session:answer()
+    session:sleep(300)   -- media path settles, like cc_hours.lua
+  end
   if not session:ready() then return end
   session:setVariable("cc_consent_played", "true")
   session:streamFile(file)

@@ -6,7 +6,8 @@ import { checkRecordingPath, getRecordingDir } from './recordingService.js';
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 — nightly clean-up of old recordings (in-process, no cron needed).
 //
-// Checks every hour; runs once per day after 02:00 server time. A PostgreSQL
+// Checks every hour; runs once per day after 02:00 server time (the process time
+// zone, TZ; Docker containers are usually UTC — the settings page shows the zone). A PostgreSQL
 // advisory lock (own key) makes sure only one backend runs it when there are
 // several. Keep period: system_settings.recording_keep_days (0 = keep forever →
 // nothing is deleted). Recordings on legal hold are never deleted.
@@ -123,6 +124,7 @@ export function createCleanupJob({
     if (!force && t.getHours() < RUN_AFTER_HOUR) return { ran: false, reason: 'too_early' };
     busy = true;
     let client;
+    let discard = false;     // the session lock could not be given back → do not reuse this connection
     try {
       // Cheap pre-check without the lock: already done today (maybe by another server)?
       const last = await readSetting(db, LAST_CLEANUP_KEY);
@@ -138,13 +140,18 @@ export function createCleanupJob({
         doneDay = localDay(t);     // keep forever / no folder: checked again tomorrow
         return r;
       } finally {
-        await client.query('SELECT pg_advisory_unlock($1)', [CLEANUP_LOCK_KEY]).catch(() => {});
+        try {
+          const { rows: u } = await client.query('SELECT pg_advisory_unlock($1) AS ok', [CLEANUP_LOCK_KEY]);
+          if (u?.[0]?.ok !== true) discard = true;
+        } catch { discard = true; }
       }
     } catch (err) {
       log.error?.(`[recording-cleanup] ${String(err?.message || err).split('\n')[0]}`);
       return { ran: false, reason: 'error' };
     } finally {
-      client?.release?.();
+      // A pooled connection that may still hold the advisory lock is closed, not reused:
+      // otherwise no backend could run the clean-up until that connection dies.
+      if (discard) client?.release?.(true); else client?.release?.();
       busy = false;
     }
   }

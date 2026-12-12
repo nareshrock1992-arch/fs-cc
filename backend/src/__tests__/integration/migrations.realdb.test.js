@@ -149,6 +149,13 @@ d('fs-cc migrations on a real database', () => {
     await pool.query(sql);
     await pool.query(sql);
     expect((await q(`SELECT value FROM system_settings WHERE key = 'recording_keep_days'`))[0].value).toBe(90);
+    // Notice for moved callers: seeded on; an admin's "off" survives a re-run.
+    const onMove = async () => (await q(`SELECT value FROM system_settings WHERE key = 'recording_notice_on_move'`))[0].value;
+    expect(await onMove()).toBe(true);
+    await q(`UPDATE system_settings SET value = 'false'::jsonb WHERE key = 'recording_notice_on_move'`);
+    await pool.query(sql);
+    expect(await onMove()).toBe(false);
+    await q(`UPDATE system_settings SET value = 'true'::jsonb WHERE key = 'recording_notice_on_move'`);
     const Q = 'rec_q@test';
     const [{ id: qid, recording_enabled: on }] = await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size)
       VALUES ($1, 'REC', 'longest-idle-agent', 0, 10) RETURNING id, recording_enabled`, [Q]);
@@ -184,6 +191,18 @@ d('fs-cc migrations on a real database', () => {
     expect(r).toMatchObject({ ran: true, missing: 1 });
     expect((await q(`SELECT delete_reason FROM call_recordings WHERE call_uuid = $1`, [U]))[0].delete_reason).toBe('file_missing');
     await q(`UPDATE system_settings SET value = '90'::jsonb WHERE key = 'recording_keep_days'`);
+
+    // Recording turned off while a call was recorded: the hang-up lookup SQL runs on the real
+    // schema and still stores the row (queue rec_q@test has recording_enabled = false).
+    const { findAndStoreRecording } = await import('../../../services/recordingService.js');
+    const U3 = '11111111-2222-4333-8444-555555555555';
+    await q(`INSERT INTO calls (call_uuid, vdn, queue_name, end_time) VALUES ($1, $1, $2, now())`, [U3, Q]);
+    fs.writeFileSync(path.join(tmp, 'cc', `${U3}.wav`), Buffer.alloc(16044, 1));
+    const found = await findAndStoreRecording(U3, { db: (s, p) => pool.query(s, p), baseDir: tmp, log: { error() {} } });
+    expect(found).toEqual({ stored: true, callUuid: U3 });
+    expect((await q(`SELECT rel_path, size_bytes FROM call_recordings WHERE call_uuid = $1`, [U3]))[0])
+      .toMatchObject({ rel_path: `cc/${U3}.wav`, size_bytes: '16044' });
+    await q(`DELETE FROM calls WHERE call_uuid = $1`, [U3]);
 
     await q(`DELETE FROM users WHERE id = $1`, [uid]);                         // cascade
     expect(await q(`SELECT 1 FROM supervisor_queues WHERE user_id = $1`, [uid])).toEqual([]);

@@ -11,6 +11,9 @@ import { query } from '../db/pool.js';
 // writes <recordings_dir>/cc/<channel uuid>.wav while an agent talks to the caller.
 // After hang-up (and on RECORD_STOP) the backend looks for the file, checks it and
 // stores one call_recordings row (size, length, sha256). No file = no row.
+// The row is stored whenever cc/<uuid>.wav exists for a known call, whatever the
+// queue's switch says NOW: a call that began while recording was on and ended after
+// it was turned off still gets its row (so it can be played and is cleaned up).
 //
 // File paths are ONLY taken from the database (rel_path, checked by a CHECK
 // constraint too) and are resolved and checked to stay inside FS_RECORDING_DIR/cc
@@ -73,7 +76,7 @@ export function wavDurationSeconds(header, fileSize) {
       while (off + 8 <= header.length) {
         const id = header.toString('ascii', off, off + 4);
         const len = header.readUInt32LE(off + 4);
-        if (id === 'fmt ' && off + 16 <= header.length) {
+        if (id === 'fmt ' && off + 20 <= header.length) {   // byte rate = 4 bytes at off+16
           const br = header.readUInt32LE(off + 16);
           if (br > 0) byteRate = br;
         } else if (id === 'data') {
@@ -120,14 +123,14 @@ export async function findAndStoreRecording(uuid, { db = query, baseDir = getRec
     if (!isCallUuid(uuid)) return { stored: false, reason: 'bad_uuid' };
     if (!baseDir) return { stored: false, reason: 'no_dir' };
     const { rows } = await db(
-      `SELECT c.call_uuid, c.vdn, c.queue_name,
+      `SELECT c.call_uuid, c.vdn, c.queue_name, COALESCE(q.recording_enabled, false) AS recording_now,
               EXISTS (SELECT 1 FROM call_recordings r WHERE r.call_uuid = c.call_uuid) AS has_row
-         FROM calls c JOIN queues q ON q.name = c.queue_name
-        WHERE (c.vdn = $1 OR c.call_uuid = $1) AND q.recording_enabled = true
+         FROM calls c LEFT JOIN queues q ON q.name = c.queue_name
+        WHERE (c.vdn = $1 OR c.call_uuid = $1)
           AND c.start_time > now() - interval '2 days'
         ORDER BY c.start_time DESC LIMIT 1`, [uuid]);
     const call = rows[0];
-    if (!call) return { stored: false, reason: 'not_recorded_queue' };
+    if (!call) return { stored: false, reason: 'unknown_call' };
     if (call.has_row) return { stored: false, reason: 'exists', callUuid: call.call_uuid };
     // ${uuid} in the template is the caller's channel uuid (calls.vdn); the member uuid is tried too.
     const names = [...new Set([call.vdn, call.call_uuid].filter(isCallUuid))];
@@ -145,7 +148,8 @@ export async function findAndStoreRecording(uuid, { db = query, baseDir = getRec
         [call.call_uuid, call.queue_name, rel, chk.size, durationS, sha]);
       return { stored: true, callUuid: call.call_uuid };
     }
-    return { stored: false, reason: 'no_file', callUuid: call.call_uuid };
+    // retry only while the queue records (the file may still be closing); otherwise one look is enough.
+    return { stored: false, reason: 'no_file', callUuid: call.call_uuid, retry: Boolean(call.recording_now) };
   } catch (err) {
     log.error?.(`[recording] could not store the recording of call ${isCallUuid(uuid) ? uuid : '?'}: ${String(err?.message || err).split('\n')[0]}`);
     return { stored: false, reason: 'error' };
@@ -159,23 +163,31 @@ const pending = new Set();
 /**
  * ESL hook (CHANNEL_HANGUP_COMPLETE / RECORD_STOP). Synchronous, never throws,
  * never blocks the event handler: the work runs later in the background.
+ * While no queue records, a hang-up costs one file look-up (cc/<uuid>.wav) and
+ * nothing else: only a call that is still being recorded from before the switch
+ * was turned off leaves such a file, and it gets its row like any other.
  */
-export function noteCallEnded(uuid, { find = findAndStoreRecording, delays = RETRY_DELAYS_MS, timer = setTimeout } = {}) {
+export function noteCallEnded(uuid, { find = findAndStoreRecording, delays = RETRY_DELAYS_MS, timer = setTimeout, fsImpl = fsp } = {}) {
   try {
-    if (!isCallUuid(uuid) || !getRecordingDir()) return false;
-    if (recordingQueues && recordingQueues.size === 0) return false;     // no queue records: nothing to do
+    const baseDir = getRecordingDir();
+    if (!isCallUuid(uuid) || !baseDir) return false;
     const key = uuid.toLowerCase();
     if (pending.has(key)) return false;
     pending.add(key);
     const attempt = (i) => {
       const t = timer(() => {
         find(uuid).then((r) => {
-          if (r?.reason === 'no_file' && i + 1 < delays.length) attempt(i + 1);
+          if (r?.reason === 'no_file' && r.retry !== false && i + 1 < delays.length) attempt(i + 1);
           else pending.delete(key);
         }, () => pending.delete(key));
       }, delays[i]);
       t?.unref?.();
     };
+    if (recordingQueues && recordingQueues.size === 0) {
+      fsImpl.lstat(path.join(baseDir, REC_SUBDIR, `${key}.wav`))
+        .then((st) => { if (st.isFile()) attempt(0); else pending.delete(key); }, () => pending.delete(key));
+      return true;
+    }
     attempt(0);
     return true;
   } catch { return false; }

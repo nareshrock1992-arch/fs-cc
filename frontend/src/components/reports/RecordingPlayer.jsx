@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause, Download, X } from 'lucide-react';
 import { Recordings } from '../../api/client.js';
 import { apiPathToUrl, clock } from '../../lib/recording.js';
@@ -8,14 +8,35 @@ import Switch from '../Switch.jsx';
 // (the <audio> element cannot send the login token). Download and legal hold are admin-only.
 
 export const SPEEDS = [1, 1.5, 2];
-// Kept in an object so tests can replace the browser navigation.
-export const browser = { go: (url) => window.location.assign(url) };
+// Download through a temporary <a download> link: the portal page stays where it is, also
+// when the server answers with an error. Kept in an object so tests can replace it.
+export const browser = {
+  download(url) {
+    const a = document.createElement('a');
+    a.href = url; a.download = ''; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a);
+    try { a.click(); } finally { a.remove(); }
+  },
+};
+
+/** Stop an <audio> completely: no sound, no more Range requests on the ticket URL. */
+export function stopAudio(a) {
+  if (!a) return;
+  try { a.pause(); } catch { /* not playing */ }
+  try { a.removeAttribute('src'); a.load(); } catch { /* jsdom / old browsers */ }
+}
 const GONE = 'This recording is no longer available.';
 
 const errorText = (err, fallback) => (err?.response?.status === 404 ? GONE : (err?.response?.data?.error || fallback));
 
 export default function RecordingPlayer({ callUuid, recording, isAdmin = false, onClose, onHoldChange }) {
   const audio = useRef(null);
+  // Callback ref: React calls it with null when the <audio> goes away (player closed,
+  // row changed, error shown, page left) — the element is stopped fully then.
+  const setAudio = useCallback((el) => {
+    if (!el && audio.current) stopAudio(audio.current);
+    audio.current = el;
+  }, []);
   const [src, setSrc]         = useState(null);
   const [error, setError]     = useState(null);
   const [playing, setPlaying] = useState(false);
@@ -68,7 +89,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
     try {
       const r = await Recordings.ticket(callUuid, true);
       if (!r?.url) throw new Error('The download could not be started.');
-      browser.go(apiPathToUrl(r.url));
+      browser.download(apiPathToUrl(r.url));
     } catch (err) {
       setNote(errorText(err, 'The download could not be started.'));
     } finally { setBusy(null); }
@@ -139,7 +160,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
           </div>
           {note && <p className="text-xs text-danger mt-1" role="alert">{note}</p>}
           {src && (
-            <audio ref={audio} src={src} preload="metadata" className="hidden"
+            <audio ref={setAudio} src={src} preload="metadata" className="hidden"
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
               onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
               onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setDuration(d); }}

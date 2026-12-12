@@ -21,6 +21,9 @@ import { setRecordingQueues } from './recordingService.js';
 //   version=1
 //   queue=<queue name>
 //   notice=<tts_<hash>.wav (typed text, Piper) | <name>.wav in <sounds_dir>/cc/>
+//   on_move=1|0   play it also to callers moved here from another queue (closed hours,
+//                 nobody answered); system setting recording_notice_on_move, default 1.
+//                 A file without this line (older portal) counts as 1.
 //   end=1
 //
 // No file → the script does nothing (fail open). The same run also refreshes the
@@ -28,6 +31,10 @@ import { setRecordingQueues } from './recordingService.js';
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const FILE_VERSION = 1;
+export const NOTICE_ON_MOVE_KEY = 'recording_notice_on_move';
+
+/** system_settings value → boolean; missing or unreadable = on (callers are told). */
+export const noticeOnMoveOf = (value) => !(value === false || value === 'false' || value === 0);
 export const DEBOUNCE_MS = 1000;
 
 /** File name for a queue's notice file (byte rule of queueFileName / cc_consent.lua). */
@@ -48,13 +55,19 @@ export function noticeSound(row, ttsName = ttsFileName) {
   return row?.recording_notice_file || '';
 }
 
-export function renderRecordingFile(queueName, row, ttsName = ttsFileName) {
+export function renderRecordingFile(queueName, row, ttsName = ttsFileName, { onMove = true } = {}) {
   return `${[
     `version=${FILE_VERSION}`,
     `queue=${oneLine(queueName)}`,
     `notice=${oneLine(noticeSound(row, ttsName))}`,
+    `on_move=${onMove ? 1 : 0}`,
     'end=1',
   ].join('\n')}\n`;
+}
+
+async function loadNoticeOnMove() {
+  const { rows } = await query(`SELECT value FROM system_settings WHERE key = $1`, [NOTICE_ON_MOVE_KEY]);
+  return noticeOnMoveOf(rows[0]?.value);
 }
 
 async function loadRecordingQueues() {
@@ -81,6 +94,7 @@ async function writeAtomic(dir, name, body) {
 export function createRecordingFileWriter({
   getDir = () => config.hours?.dir,
   loadQueues = loadRecordingQueues,
+  loadOnMove = loadNoticeOnMove,
   onQueues = setRecordingQueues,
   ttsName = (t) => ttsFileName(t),
   log = console,
@@ -100,12 +114,14 @@ export function createRecordingFileWriter({
     status.enabled = Boolean(dir);
     if (!dir) return;
     try {
+      let onMove = true;
+      try { onMove = await loadOnMove(); } catch { onMove = true; }   // unreadable setting: callers are told
       const wanted = new Set();
       for (const r of rows) {
         if (!noticeSound(r, ttsName)) continue;            // recording without a notice: no file
         const name = recordingFileName(r.name);
         wanted.add(name);
-        await writeAtomic(dir, name, renderRecordingFile(r.name, r, ttsName));
+        await writeAtomic(dir, name, renderRecordingFile(r.name, r, ttsName, { onMove }));
       }
       for (const ent of await fsp.readdir(dir, { withFileTypes: true })) {
         if (ent.isFile() && ent.name.endsWith('.rec') && !wanted.has(ent.name)) await fsp.unlink(path.join(dir, ent.name));
