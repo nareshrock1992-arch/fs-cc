@@ -136,7 +136,7 @@ describe('cc_overflow.lua call flow (fake FreeSWITCH)', () => {
   const FILE = `${DIR}/overflow/support@default.ovf`;
 
   /** reasons = cc_cancel_reason after the first callcenter and after each retry ('' = answered). */
-  function runCall({ rule = RULE, reasons = ['TIMEOUT'], globals = {}, files = null, qlist = '', ready = true } = {}) {
+  function runCall({ rule = RULE, reasons = ['TIMEOUT'], globals = {}, files = null, qlist = '', ready = true, failLua = false } = {}) {
     const f = files ?? { [FILE]: ov.renderOverflowFile('support@default', rule),
       [`${SOUNDS}/cc/all_busy.wav`]: 'x', [`${SOUNDS}/cc/bye.wav`]: 'x' };
     const prelude = `
@@ -162,6 +162,7 @@ describe('cc_overflow.lua call flow (fake FreeSWITCH)', () => {
         streamFile = function(_, f) rec("play:" .. f) end,
         execute = function(_, app, data)
           rec("exec:" .. app .. " " .. data)
+          ${failLua ? 'if app == "lua" then error("no such script") end' : ''}
           if app == "callcenter" then n = n + 1; VARS.cc_cancel_reason = REASONS[n] or "" end
         end,
         hangup = function() rec("hangup") end,
@@ -213,11 +214,19 @@ describe('cc_overflow.lua call flow (fake FreeSWITCH)', () => {
   });
   it('another queue → only when FreeSWITCH has it', () => {
     const rule = { ...RULE, final_action: 'queue', final_target: 'sales@default' };
-    expect(runCall({ rule, qlist: 'name|strategy\nsales@default|ring-all\n' }).slice(-2))
-      .toEqual(['exec:callcenter sales@default', 'hangup']);
+    expect(runCall({ rule, qlist: 'name|strategy\nsales@default|ring-all\n' }).slice(-3))
+      .toEqual(['exec:lua cc_consent.lua sales@default moved', 'exec:callcenter sales@default', 'hangup']);
     const missing = runCall({ rule, qlist: 'name|strategy\nother@default|x\n' });
     expect(missing).not.toContain('exec:callcenter sales@default');
+    expect(missing.some((l) => l.startsWith('exec:lua'))).toBe(false);
     expect(missing.at(-1)).toBe('hangup');
+  });
+  it('M5: a failing recording notice never stops the move into the other queue; retries in the same queue get none', () => {
+    const rule = { ...RULE, final_action: 'queue', final_target: 'sales@default' };
+    expect(runCall({ rule, qlist: 'name|strategy\nsales@default|ring-all\n', failLua: true }).slice(-3))
+      .toEqual(['exec:lua cc_consent.lua sales@default moved', 'exec:callcenter sales@default', 'hangup']);
+    const retried = runCall({ rule: { ...RULE, retries: 2 }, reasons: ['TIMEOUT', 'TIMEOUT', 'TIMEOUT'] });
+    expect(retried.some((l) => l.startsWith('exec:lua'))).toBe(false);
   });
   it('callback → fscc::overflow event with queue, caller and call id, then hang up', () => {
     const calls = runCall({ rule: { ...RULE, final_action: 'callback', final_message: 'bye.wav' } });

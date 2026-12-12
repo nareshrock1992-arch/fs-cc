@@ -313,7 +313,7 @@ describe('cc_hours.lua call flow (fake FreeSWITCH)', () => {
   const hrs = (open, extra = []) => `${['version=1', 'queue=sales@default', `generated=${NOW}`, `valid_until=${NOW + 3600}`,
     ...(extra.length ? extra : ['action=message']), open ? `open=${NOW - 10}-${NOW + 10}` : `open=${NOW + 100}-${NOW + 200}`, 'end=1'].join('\n')}\n`;
 
-  function runCall({ globals = {}, vars = {}, files = {}, qlist = '', queue = 'sales@default', broken = false } = {}) {
+  function runCall({ globals = {}, vars = {}, files = {}, qlist = '', queue = 'sales@default', broken = false, failLua = false } = {}) {
     const prelude = `
       CALLS = {}
       local G, FILES, QLIST = ${toLua(globals)}, ${toLua(files)}, ${toLua(qlist)}
@@ -334,7 +334,7 @@ describe('cc_hours.lua call flow (fake FreeSWITCH)', () => {
         answer = function() rec("answer") end,
         sleep = function(_, ms) rec("sleep:" .. ms) end,
         streamFile = function(_, f) rec("play:" .. f) end,
-        execute = function(_, app, data) rec("exec:" .. app .. " " .. data) end,
+        execute = function(_, app, data) rec("exec:" .. app .. " " .. data)${failLua ? ' if app == "lua" then error("no such script") end' : ''} end,
         hangup = function() rec("hangup") end,
       }
       argv = { ${toLua(queue)} }
@@ -372,11 +372,24 @@ describe('cc_hours.lua call flow (fake FreeSWITCH)', () => {
   it('then another queue → message, then callcenter <target> when FreeSWITCH has that queue', () => {
     const files = fileOf(hrs(false, ['action=queue', 'target=support@default', 'message=cc_closed_default.wav']));
     const calls = runCall({ globals: base, files, qlist: 'name|strategy\nsupport@default|ring-all\n+OK' });
-    expect(calls.slice(-3)).toEqual(['api:callcenter_config queue list', 'exec:callcenter support@default', 'hangup']);
+    expect(calls.slice(-4)).toEqual(['api:callcenter_config queue list', 'exec:lua cc_consent.lua support@default moved',
+      'exec:callcenter support@default', 'hangup']);
     const missing = runCall({ globals: base, files, qlist: 'name|strategy\nother@default|ring-all\n+OK' });
     expect(missing).not.toContain('exec:callcenter support@default');
+    expect(missing.some((l) => l.startsWith('exec:lua'))).toBe(false);
     expect(missing.at(-1)).toBe('hangup');
     expect(missing.some((l) => l.includes('target_queue_missing'))).toBe(true);
+  });
+  it('M5: moved into another queue → the recording notice of that queue first; a failing notice never stops the move', () => {
+    const files = fileOf(hrs(false, ['action=queue', 'target=support@default', 'message=cc_closed_default.wav']));
+    const qlist = 'name|strategy\nsupport@default|ring-all\n+OK';
+    const failing = runCall({ globals: base, files, qlist, failLua: true });
+    expect(failing.slice(-3)).toEqual(['exec:lua cc_consent.lua support@default moved', 'exec:callcenter support@default', 'hangup']);
+    const odd = runCall({ globals: base, files: fileOf(hrs(false, ['action=queue', 'target=bad queue;x'])), qlist: 'name|s\nbad queue;x|r\n' });
+    expect(odd.some((l) => l.startsWith('exec:lua'))).toBe(false);               // never builds an unsafe argument line
+    expect(odd).toContain('exec:callcenter bad queue;x');                         // the move itself is unchanged
+    const open = runCall({ globals: base, files: fileOf(hrs(true)) });
+    expect(open.some((l) => l.startsWith('exec:'))).toBe(false);                  // open: the dialplan's own cc_consent line runs
   });
   it('no file → fails open with a quiet INFO line (queue without a schedule); stale → WARNING; never answered', () => {
     expect(runCall({ globals: base })).toEqual([

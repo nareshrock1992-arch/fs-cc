@@ -17,7 +17,8 @@ fs-cc (backend/services/overflowFileService.js) to <hours folder>/overflow/<queu
                 hangup     the call ends
                 voicemail  voicemail default <domain> <box>
                 transfer   transfer <extension | IVR | number> XML <context, default "default">
-                queue      callcenter <other queue>, then the call ends
+                queue      the other queue's recording notice (cc_consent.lua <queue> moved),
+                           callcenter <other queue>, then the call ends
                 callback   the caller is put on the portal's callback list (CUSTOM event
                            fscc::overflow, read by the fs-cc backend), then the call ends
 
@@ -161,6 +162,8 @@ local function final_step(queue, cfg, reason)
     return   -- the call continues in the new extension
   elseif a == "queue" then
     if queue_listed(cfg.final_target) then
+      -- M5: the other queue's recording notice (once per call, admin switch on_move). Fail open.
+      pcall(function() session:execute("lua", "cc_consent.lua " .. cfg.final_target .. " moved") end)
       session:execute("callcenter", cfg.final_target)
     else
       log("WARNING", queue, "target_queue_missing")

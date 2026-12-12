@@ -5,6 +5,7 @@ import { requestRefresh } from '../services/hoursFileService.js';
 import { QUEUE_OPTIONS, validateQueueOptions } from '../services/queueOptions.js';
 import { requestOverflowRefresh } from '../services/overflowFileService.js';
 import { requestTtsSync } from '../services/ttsService.js';
+import { requestRecordingRefresh } from '../services/recordingFileService.js';
 
 // Activity log (M2 follow-up): the queue settings an admin can change, in a fixed order.
 export const QUEUE_AUDIT_FIELDS = ['display_name', 'strategy', 'max_wait_time', 'max_queue_size',
@@ -115,6 +116,7 @@ export async function createQueue(req, res) {
   await writeAudit({ ...staffActor(req), action: 'QUEUE_CREATED', entityType: 'queue', entityId: name,
                      newValue: pickQueue(rows[0]) });
   requestTtsSync();
+  requestRecordingRefresh();  // M5: recording notice file + recording queue list
   res.status(201).json(rows[0]);
 }
 
@@ -163,7 +165,8 @@ export async function updateQueue(req, res) {
   }
   requestRefresh();           // M4b: keep the phone system hours files current
   requestOverflowRefresh();   // an inactive queue loses its overflow file
-  requestTtsSync();           // position announcement texts
+  requestTtsSync();           // position announcement texts, recording notice text
+  requestRecordingRefresh();  // M5: recording notice file + recording queue list
   res.json(updated);
 }
 
@@ -180,6 +183,7 @@ export async function deleteQueue(req, res) {
   }
   requestRefresh();   // M4b: a deleted queue loses its hours file
   requestOverflowRefresh();
+  requestRecordingRefresh();
   res.status(204).end();
 }
 

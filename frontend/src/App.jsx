@@ -24,6 +24,7 @@ const BreakHistoryReport = lazy(() => import('./pages/reports/BreakHistoryReport
 const CallHistoryReport = lazy(() => import('./pages/reports/CallHistoryReport.jsx'));
 const Callbacks = lazy(() => import('./pages/Callbacks.jsx'));
 const SystemHealth = lazy(() => import('./pages/SystemHealth.jsx'));
+const CallRecording = lazy(() => import('./pages/CallRecording.jsx'));
 
 function ProtectedRoute({ children }) {
   const { isAuth } = useAuth();
@@ -188,6 +189,7 @@ export default function App() {
           }
         />
         <Route path="system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
+        <Route path="call-recording" element={<AdminRoute><CallRecording /></AdminRoute>} />
         <Route
           path="users"
           element={

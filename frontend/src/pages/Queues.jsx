@@ -17,10 +17,13 @@ import QueueOptionsFields, {
 import QueueOverflowFields, {
   OVERFLOW_DEFAULTS, overflowPayload, overflowError,
 } from '../components/queues/QueueOverflowFields.jsx';
+import QueueRecordingFields, {
+  RECORDING_DEFAULTS, recordingFromQueue, recordingPayload, recordingError,
+} from '../components/queues/QueueRecordingFields.jsx';
 import ApplyToFreeswitch from '../components/queues/ApplyToFreeswitch.jsx';
 
 const EMPTY_FORM = { name: '', displayName: '', strategy: 'longest-idle-agent', maxWaitTime: 300, maxQueueSize: 50,
-  agentNoAnswerStatus: 'On Break', slaSeconds: 20, ...OPTION_DEFAULTS };
+  agentNoAnswerStatus: 'On Break', slaSeconds: 20, ...OPTION_DEFAULTS, ...RECORDING_DEFAULTS };
 
 // Queue auto-action after max-no-answer → mod_callcenter agent-no-answer-status.
 const NO_ANSWER_STATUSES = ['Available', 'On Break', 'Logged Out'];
@@ -97,7 +100,7 @@ export default function Queues() {
     setForm({ name: q.name, displayName: q.display_name, strategy: q.strategy,
               maxWaitTime: q.max_wait_time, maxQueueSize: q.max_queue_size,
               agentNoAnswerStatus: q.agent_no_answer_status || 'On Break', slaSeconds: q.sla_seconds ?? 20,
-              ...optionsFromQueue(q) });
+              ...optionsFromQueue(q), ...recordingFromQueue(q) });
     setFormError(null);
     setCbSettings(null); setCbZone(null); setCbLoadError(false);
     setModalOpen(true);
@@ -127,7 +130,7 @@ export default function Queues() {
     if (cbError) { setFormError(cbError); return; }
     const hError = hours ? hoursError(hours) : null;
     if (hError) { setFormError(hError); return; }
-    const oError = optionsError(form) || (overflow ? overflowError(overflow) : null);
+    const oError = optionsError(form) || recordingError(form) || (overflow ? overflowError(overflow) : null);
     if (oError) { setFormError(oError); return; }
     setSaving(true);
     setFormError(null);
@@ -135,10 +138,11 @@ export default function Queues() {
     let step = 'callback settings';
     try {
       let created = null;
+      const body = { ...form, ...recordingPayload(form) };
       if (editingName) {
-        await QueuesApi.update(editingName, form);
+        await QueuesApi.update(editingName, body);
       } else {
-        created = await QueuesApi.create(form);
+        created = await QueuesApi.create(body);
       }
       // The server adds "@default" to a new name without a domain.
       const savedName = () => editingName || created?.name || form.name;
@@ -376,6 +380,8 @@ export default function Queues() {
             </select>
           </FormField>
           <QueueOptionsFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} ttsAvailable={ttsAvailable} />
+          <QueueRecordingFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+            ttsAvailable={ttsAvailable} selfName={editingName} />
           {overflow
             ? <QueueOverflowFields value={overflow} onChange={setOverflow} queues={queues} selfName={editingName}
                 ttsAvailable={ttsAvailable} status={overflowStatus} />

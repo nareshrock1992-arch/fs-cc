@@ -1,7 +1,6 @@
 import express from 'express';
 import http    from 'http';
 import cors    from 'cors';
-import morgan  from 'morgan';
 
 import { config, assertBusinessTimezone, assertTelephonyConfig } from './config/index.js';
 import { connectESL, isConnected } from './services/eslService.js';
@@ -9,6 +8,7 @@ import { requireAuth } from './middleware/auth.js';
 import { warmPool, pool, query } from './db/pool.js';
 import { runMigrations }   from './db/migrationRunner.js';
 import { securityHeaders, JSON_BODY_LIMIT } from './middleware/securityHeaders.js';
+import { requestLogger } from './middleware/requestLog.js';
 import { initSipRelay, RELAY_PATH } from './services/sipRelayService.js';
 import { getTicketStore } from './services/relayTicketStore.js';
 import { createPhonePresence, makeApplyPhoneOffline, setPhonePresence } from './services/phonePresenceService.js';
@@ -31,6 +31,10 @@ import callbacksRoutes from './routes/callbacks.js';
 import schedulesRoutes from './routes/schedules.js';
 import internalRoutes  from './routes/internal.js';
 import systemHealthRoutes from './routes/systemHealth.js';
+import recordingsRoutes from './routes/recordings.js';
+import settingsRoutes  from './routes/settings.js';
+import { writeRecordingFiles } from './services/recordingFileService.js';
+import { startRecordingCleanup, stopRecordingCleanup } from './services/recordingCleanup.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
 import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.js';
 import { writeOverflowFiles } from './services/overflowFileService.js';
@@ -44,7 +48,7 @@ app.disable('x-powered-by');
 app.use(securityHeaders);
 app.use(cors({ origin: config.cors.origin }));
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
-app.use(morgan(config.env === 'production' ? 'combined' : 'dev'));
+app.use(requestLogger(config.env));   // recording tickets (?t=) are blanked in the log
 
 // ── Health check (public) ─────────────────────────────────────────────────────
 // Liveness — process is up (no dependency checks).
@@ -75,6 +79,9 @@ app.use('/internal/v1', internalRoutes);
 
 // ── Admin API (requires admin JWT) ───────────────────────────────────────────
 app.use('/api/auth', authRoutes);
+// M5 recordings: before the global requireAuth because <audio> cannot send the token;
+// stream/download use a short-lived play ticket, ticket/hold run requireAuth in the router.
+app.use('/api/recordings', recordingsRoutes);
 app.use('/api', requireAuth);
 app.use('/api/users',   usersRoutes);
 app.use('/api/agents',  agentsRoutes);
@@ -88,6 +95,7 @@ app.use('/api/activity', activityRoutes);
 app.use('/api/callbacks', callbacksRoutes);
 app.use('/api/schedules', schedulesRoutes);
 app.use('/api/system-health', systemHealthRoutes); // OPS-10, admins only, read-only
+app.use('/api/settings', settingsRoutes);          // M5 recording keep period (admins)
 
 // Customer telephony mode (CP3) — read-only, lets the admin UI show or hide the
 // per-agent browser-phone setting. Admin JWT required (requireAuth above).
@@ -185,6 +193,10 @@ async function start() {
     startHoursWriter();
     // Queue overflow rules for cc_overflow.lua (off without CC_HOURS_DIR).
     writeOverflowFiles().catch(() => {});
+    // M5: recording notice files for cc_consent.lua + the list of recording queues.
+    writeRecordingFiles().catch(() => {});
+    // M5: nightly clean-up of old recordings (checks hourly, runs once a day after 02:00).
+    startRecordingCleanup();
     // Typed queue announcements → wav files through Piper (off without PIPER_URL).
     syncTts().catch(() => {});
     // "You are caller number N" for queues that have it on.
@@ -218,6 +230,7 @@ async function shutdown(signal) {
     // keep server.close() waiting until the watchdog fires.
     phonePresence?.stop();
     stopHoursWriter();
+    stopRecordingCleanup();
     if (sipRelay) await sipRelay.close().catch((e) => console.error('[sip-relay] close error:', e.message));
     await new Promise((resolve) => server.close(resolve)); // drain in-flight HTTP
     await pool.end();                                       // close DB pool cleanly

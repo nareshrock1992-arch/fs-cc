@@ -1,0 +1,174 @@
+import { promises as fsp } from 'node:fs';
+import { pool, query } from '../db/pool.js';
+import { writeAudit } from './auditService.js';
+import { checkRecordingPath, getRecordingDir } from './recordingService.js';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// M5 — nightly clean-up of old recordings (in-process, no cron needed).
+//
+// Checks every hour; runs once per day after 02:00 server time (the process time
+// zone, TZ; Docker containers are usually UTC — the settings page shows the zone). A PostgreSQL
+// advisory lock (own key) makes sure only one backend runs it when there are
+// several. Keep period: system_settings.recording_keep_days (0 = keep forever →
+// nothing is deleted). Recordings on legal hold are never deleted.
+//
+// Only regular .wav files inside FS_RECORDING_DIR/cc are deleted (path from the
+// database, checked by checkRecordingPath). A file that is already gone marks the
+// row deleted. Errors on one file do not stop the run. One RECORDINGS_PURGED
+// Activity Log line per run (count + bytes); the last run is kept in
+// system_settings.recording_last_cleanup.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const CLEANUP_LOCK_KEY = 7842924;     // migrations use 7842910
+export const RUN_AFTER_HOUR = 2;
+export const CHECK_EVERY_MS = 3600_000;
+export const BATCH = 500;
+export const KEEP_DAYS_KEY = 'recording_keep_days';
+export const LAST_CLEANUP_KEY = 'recording_last_cleanup';
+export const DEFAULT_KEEP_DAYS = 90;
+
+const localDay = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+/** Pure: is a run due now? (after 02:00 server time and not yet run today) */
+export function cleanupDue(now, lastRunAt) {
+  if (now.getHours() < RUN_AFTER_HOUR) return false;
+  if (!lastRunAt) return true;
+  const last = new Date(lastRunAt);
+  return Number.isNaN(last.getTime()) || localDay(last) !== localDay(now);
+}
+
+/** keep days from a system_settings JSON value; 0 = forever. */
+export function keepDaysOf(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 3650 ? n : DEFAULT_KEEP_DAYS;
+}
+
+export async function readSetting(db, key) {
+  const { rows } = await db(`SELECT value FROM system_settings WHERE key = $1`, [key]);
+  return rows[0] ? rows[0].value : undefined;
+}
+
+/**
+ * Delete expired recordings once. `db(sql, params)` runs on the client holding the lock.
+ * @returns {Promise<{ ran: boolean, reason?: string, deleted?: number, bytes?: number, missing?: number, errors?: number }>}
+ */
+export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl = fsp, now = new Date(), audit = writeAudit, log = console }) {
+  const keepDays = keepDaysOf(await readSetting(db, KEEP_DAYS_KEY));
+  if (keepDays === 0) return { ran: false, reason: 'keep_forever' };
+  if (!baseDir) return { ran: false, reason: 'no_dir' };
+  let deleted = 0, bytes = 0, missing = 0, errors = 0, lastId = 0;
+  for (;;) {
+    const { rows } = await db(
+      `SELECT id, call_uuid, rel_path, size_bytes FROM call_recordings
+        WHERE deleted_at IS NULL AND legal_hold = false AND id > $2
+          AND created_at < $3::timestamptz - make_interval(days => $1)
+        ORDER BY id LIMIT ${BATCH}`, [keepDays, lastId, now.toISOString()]);
+    if (!rows.length) break;
+    for (const r of rows) {
+      lastId = Number(r.id);
+      try {
+        const chk = await checkRecordingPath(r.rel_path, { baseDir, fsImpl });
+        if (!chk.ok && chk.reason === 'missing') {
+          await db(`UPDATE call_recordings SET deleted_at = now(), delete_reason = 'file_missing' WHERE id = $1 AND deleted_at IS NULL AND legal_hold = false`, [r.id]);
+          missing += 1;
+          continue;
+        }
+        if (!chk.ok) { errors += 1; log.warn?.(`[recording-cleanup] recording #${r.id} skipped: path not allowed (${chk.reason})`); continue; }
+        // Hold set in the meantime? Mark first (row lock), then delete the file.
+        const { rows: upd } = await db(
+          `UPDATE call_recordings SET deleted_at = now(), delete_reason = 'expired'
+            WHERE id = $1 AND deleted_at IS NULL AND legal_hold = false RETURNING id`, [r.id]);
+        if (!upd[0]) continue;
+        try { await fsImpl.unlink(chk.full); } catch (err) {
+          if (err?.code !== 'ENOENT') {
+            await db(`UPDATE call_recordings SET deleted_at = NULL, delete_reason = NULL WHERE id = $1`, [r.id]);
+            throw err;
+          }
+        }
+        deleted += 1; bytes += Number(chk.size || r.size_bytes || 0);
+      } catch (err) {
+        errors += 1;
+        log.error?.(`[recording-cleanup] recording #${r.id}: ${String(err?.message || err).split('\n')[0]}`);
+      }
+    }
+  }
+  const result = { at: now.toISOString(), deleted, bytes, missing, errors, keepDays };
+  await db(
+    `INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, 'cleanup', now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [LAST_CLEANUP_KEY, JSON.stringify({ at: result.at, deleted, bytes })]);
+  await audit({ actor: 'system', actorRole: 'system', action: 'RECORDINGS_PURGED', entityType: 'recording',
+    entityId: null, newValue: { deleted, bytes, missing, errors, keepDays } });
+  log.log?.(`[recording-cleanup] done: ${deleted} deleted (${bytes} bytes), ${missing} already gone, ${errors} errors`);
+  return { ran: true, ...result };
+}
+
+/**
+ * The hourly checker. Dependencies injectable for tests.
+ */
+export function createCleanupJob({
+  connect = () => pool.connect(),
+  db = query,
+  baseDir = () => getRecordingDir(),
+  fsImpl = fsp,
+  now = () => new Date(),
+  audit = writeAudit,
+  log = console,
+} = {}) {
+  let timer = null; let busy = false; let doneDay = null;
+
+  async function tick({ force = false } = {}) {
+    if (busy) return { ran: false, reason: 'busy' };
+    const t = now();
+    if (!force && doneDay === localDay(t)) return { ran: false, reason: 'done_today' };
+    if (!force && t.getHours() < RUN_AFTER_HOUR) return { ran: false, reason: 'too_early' };
+    busy = true;
+    let client;
+    let discard = false;     // the session lock could not be given back → do not reuse this connection
+    try {
+      // Cheap pre-check without the lock: already done today (maybe by another server)?
+      const last = await readSetting(db, LAST_CLEANUP_KEY);
+      if (!force && !cleanupDue(t, last?.at)) { doneDay = localDay(t); return { ran: false, reason: 'done_today' }; }
+      client = await connect();
+      const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [CLEANUP_LOCK_KEY]);
+      if (!rows[0]?.ok) return { ran: false, reason: 'locked' };
+      try {
+        const cdb = (sql, p) => client.query(sql, p);
+        const again = await readSetting(cdb, LAST_CLEANUP_KEY);
+        if (!force && !cleanupDue(t, again?.at)) { doneDay = localDay(t); return { ran: false, reason: 'done_today' }; }
+        const r = await purgeExpired({ db: cdb, baseDir: baseDir(), fsImpl, now: t, audit, log });
+        doneDay = localDay(t);     // keep forever / no folder: checked again tomorrow
+        return r;
+      } finally {
+        try {
+          const { rows: u } = await client.query('SELECT pg_advisory_unlock($1) AS ok', [CLEANUP_LOCK_KEY]);
+          if (u?.[0]?.ok !== true) discard = true;
+        } catch { discard = true; }
+      }
+    } catch (err) {
+      log.error?.(`[recording-cleanup] ${String(err?.message || err).split('\n')[0]}`);
+      return { ran: false, reason: 'error' };
+    } finally {
+      // A pooled connection that may still hold the advisory lock is closed, not reused:
+      // otherwise no backend could run the clean-up until that connection dies.
+      if (discard) client?.release?.(true); else client?.release?.();
+      busy = false;
+    }
+  }
+
+  function start({ firstDelayMs = 60_000 } = {}) {
+    stop();
+    const first = setTimeout(() => { tick().catch(() => {}); }, firstDelayMs);
+    first.unref?.();
+    timer = setInterval(() => { tick().catch(() => {}); }, CHECK_EVERY_MS);
+    timer.unref?.();
+    timer.first = first;
+  }
+  function stop() { if (timer) { clearTimeout(timer.first); clearInterval(timer); timer = null; } }
+
+  return { tick, start, stop };
+}
+
+const job = createCleanupJob();
+export const startRecordingCleanup = () => job.start();
+export const stopRecordingCleanup = () => job.stop();

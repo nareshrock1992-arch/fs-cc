@@ -142,6 +142,75 @@ d('fs-cc migrations on a real database', () => {
     await q(`DELETE FROM queues WHERE name = $1`, [Q]);
   });
 
+  it('M5 024 call recording: re-run harmless; defaults off, seed, checks, cascades; history + clean-up SQL run', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sql = fs.readFileSync(path.resolve(import.meta.dirname, '../../../db/migrations/024_call_recording.sql'), 'utf8');
+    await pool.query(sql);
+    await pool.query(sql);
+    expect((await q(`SELECT value FROM system_settings WHERE key = 'recording_keep_days'`))[0].value).toBe(90);
+    // Notice for moved callers: seeded on; an admin's "off" survives a re-run.
+    const onMove = async () => (await q(`SELECT value FROM system_settings WHERE key = 'recording_notice_on_move'`))[0].value;
+    expect(await onMove()).toBe(true);
+    await q(`UPDATE system_settings SET value = 'false'::jsonb WHERE key = 'recording_notice_on_move'`);
+    await pool.query(sql);
+    expect(await onMove()).toBe(false);
+    await q(`UPDATE system_settings SET value = 'true'::jsonb WHERE key = 'recording_notice_on_move'`);
+    const Q = 'rec_q@test';
+    const [{ id: qid, recording_enabled: on }] = await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size)
+      VALUES ($1, 'REC', 'longest-idle-agent', 0, 10) RETURNING id, recording_enabled`, [Q]);
+    expect(on).toBe(false);
+    await expect(pool.query(`UPDATE queues SET recording_notice_file = '../x.wav' WHERE id = $1`, [qid])).rejects.toMatchObject({ code: '23514' });
+    const U = '0b6f8c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f';
+    await q(`INSERT INTO calls (call_uuid, queue_name, end_time) VALUES ($1, $2, now())`, [U, Q]);
+    await expect(pool.query(`INSERT INTO call_recordings (call_uuid, rel_path, size_bytes) VALUES ($1, '../etc/x.wav', 1)`, [U]))
+      .rejects.toMatchObject({ code: '23514' });
+    await q(`INSERT INTO call_recordings (call_uuid, queue_name, rel_path, size_bytes, created_at) VALUES ($1, $2, $3, 100, now() - interval '5 days')`, [U, Q, `cc/${U}.wav`]);
+    await q(`INSERT INTO call_recordings (call_uuid, queue_name, rel_path, size_bytes) VALUES ($1, $2, $3, 1) ON CONFLICT (call_uuid) DO NOTHING`, [U, Q, `cc/${U}.wav`]);
+    const [{ id: uid }] = await q(`INSERT INTO users (username, password_hash, role) VALUES ('rec_sup', 'x', 'supervisor') RETURNING id`);
+    await q(`INSERT INTO supervisor_queues (user_id, queue_id) VALUES ($1, $2)`, [uid, qid]);
+
+    // Call History as that supervisor: recording visible, hasRecording filter works.
+    const { supervisorCallHistory } = await import('../../../controllers/historyController.js');
+    const hist = (user, extra = {}) => new Promise((resolve, reject) => {
+      supervisorCallHistory({ query: { queue: Q, ...extra }, user }, { json: resolve }).catch(reject);
+    });
+    const mine = await hist({ id: uid, role: 'supervisor' }, { hasRecording: '1' });
+    expect(mine.total).toBe(1);
+    expect(mine.data[0].recording).toMatchObject({ sizeBytes: 100, legalHold: false, deleted: false });
+    const other = await hist({ id: 999999, role: 'supervisor' });
+    expect(other.data[0].recording).toBeNull();
+    expect((await hist({ id: 999999, role: 'supervisor' }, { hasRecording: '1' })).total).toBe(0);
+
+    // Clean-up SQL on the real schema (the file is "missing" → row marked).
+    const { purgeExpired } = await import('../../../services/recordingCleanup.js');
+    const os = await import('node:os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-db-')); fs.mkdirSync(path.join(tmp, 'cc'));
+    await q(`UPDATE system_settings SET value = '1'::jsonb WHERE key = 'recording_keep_days'`);
+    const r = await purgeExpired({ db: (s, p) => pool.query(s, p), baseDir: tmp, audit: async () => 1, log: { log() {}, warn() {}, error() {} } });
+    expect(r).toMatchObject({ ran: true, missing: 1 });
+    expect((await q(`SELECT delete_reason FROM call_recordings WHERE call_uuid = $1`, [U]))[0].delete_reason).toBe('file_missing');
+    await q(`UPDATE system_settings SET value = '90'::jsonb WHERE key = 'recording_keep_days'`);
+
+    // Recording turned off while a call was recorded: the hang-up lookup SQL runs on the real
+    // schema and still stores the row (queue rec_q@test has recording_enabled = false).
+    const { findAndStoreRecording } = await import('../../../services/recordingService.js');
+    const U3 = '11111111-2222-4333-8444-555555555555';
+    await q(`INSERT INTO calls (call_uuid, vdn, queue_name, end_time) VALUES ($1, $1, $2, now())`, [U3, Q]);
+    fs.writeFileSync(path.join(tmp, 'cc', `${U3}.wav`), Buffer.alloc(16044, 1));
+    const found = await findAndStoreRecording(U3, { db: (s, p) => pool.query(s, p), baseDir: tmp, log: { error() {} } });
+    expect(found).toEqual({ stored: true, callUuid: U3 });
+    expect((await q(`SELECT rel_path, size_bytes FROM call_recordings WHERE call_uuid = $1`, [U3]))[0])
+      .toMatchObject({ rel_path: `cc/${U3}.wav`, size_bytes: '16044' });
+    await q(`DELETE FROM calls WHERE call_uuid = $1`, [U3]);
+
+    await q(`DELETE FROM users WHERE id = $1`, [uid]);                         // cascade
+    expect(await q(`SELECT 1 FROM supervisor_queues WHERE user_id = $1`, [uid])).toEqual([]);
+    await q(`DELETE FROM calls WHERE call_uuid = $1`, [U]);                    // cascade
+    expect(await q(`SELECT 1 FROM call_recordings WHERE call_uuid = $1`, [U])).toEqual([]);
+    await q(`DELETE FROM queues WHERE id = $1`, [qid]);
+  });
+
   it('queue_history reports the service level target, not max wait time', async () => {
     await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size, sla_seconds)
              VALUES ('ops4_q@test', 'OPS4', 'longest-idle-agent', 0, 10, 25) ON CONFLICT (name) DO NOTHING`);

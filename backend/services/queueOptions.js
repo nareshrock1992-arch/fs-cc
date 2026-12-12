@@ -44,7 +44,21 @@ export const QUEUE_OPTIONS = [
   { key: 'positionAnnounceEnabled',    col: 'position_announce_enabled',      param: null, type: 'bool', def: false },
   { key: 'positionAnnounceInterval',   col: 'position_announce_interval',     param: null, type: 'int',  def: 60, min: 15, max: 3600 },
   { key: 'positionAnnounceText',       col: 'position_announce_text',         param: null, type: 'positiontext', def: null },
+  // M5 call recording. On = the export writes RECORDING_TEMPLATE as record-template (replaces a manual one).
+  // The notice is played before the queue by freeswitch/scripts/cc_consent.lua (services/recordingFileService.js).
+  { key: 'recordingEnabled',           col: 'recording_enabled',              param: null, type: 'bool', def: false },
+  { key: 'recordingNoticeText',        col: 'recording_notice_text',          param: null, type: 'noticetext', def: null },
+  { key: 'recordingNoticeFile',        col: 'recording_notice_file',          param: null, type: 'noticefile', def: null },
 ];
+
+/**
+ * record-template for queues with recording on. One flat folder (a missing date folder
+ * would make FreeSWITCH fail silently); ${uuid} is the caller's channel uuid.
+ * $${recordings_dir} is FreeSWITCH's own recordings folder (= FS_RECORDING_DIR on the backend).
+ */
+export const RECORDING_TEMPLATE = '$${recordings_dir}/cc/${uuid}.wav';
+/** Recorded notice: a file name in <sounds_dir>/cc/. */
+export const NOTICE_FILE_RE = /^[A-Za-z0-9_-]+\.wav$/;
 
 // A sound is a file path, a local_stream:// / tone_stream:// / say: source, or a
 // FreeSWITCH variable such as $${hold_music}. No quotes, angle brackets or line breaks.
@@ -86,6 +100,19 @@ export function validateQueueOptions(body = {}) {
         else values[o.col] = cleanText(v);
         break;
       }
+      case 'noticetext': {     // typed recording notice, spoken by Piper
+        const err = ttsTextError(v);
+        if (err) errors.push(err.replace('Announcement text', 'Recording notice text'));
+        else values[o.col] = cleanText(v);
+        break;
+      }
+      case 'noticefile': {     // recorded notice in <sounds_dir>/cc/
+        const s = v === null ? '' : String(v).trim();
+        if (s && (s.length > 64 || !NOTICE_FILE_RE.test(s))) {
+          errors.push('Use a sound file name such as recording_notice.wav (letters, digits, - and _), or leave it empty');
+        } else values[o.col] = s || null;
+        break;
+      }
       case 'bool':
         if (typeof v !== 'boolean') errors.push(`${label(o)} must be true or false`);
         else values[o.col] = v;
@@ -125,7 +152,8 @@ export function queueParamLines(q) {
     lines.push(['announce-sound', announce]);
     lines.push(['announce-frequency', val('announce_frequency', 0)]);
   }
-  const record = val('record_template', null);
+  // M5: recording on replaces the manual template; off = exactly as before.
+  const record = q.recording_enabled === true ? RECORDING_TEMPLATE : val('record_template', null);
   if (record) lines.push(['record-template', record]);
   lines.push(
     ['time-base-score', val('time_base_score', 'queue')],
