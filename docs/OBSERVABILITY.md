@@ -44,8 +44,14 @@ App line (the old `[tag]` prefix becomes `tag`):
 | Setting | Meaning | Default |
 |---|---|---|
 | `METRICS_ENABLED` | `true` turns on `GET /metrics` on the backend port (4000) | off → `/metrics` answers 404 |
-| `METRICS_ALLOW` | Comma list of source addresses / CIDR ranges that may read it. `none` = token only. Invalid entries are skipped with a warning at start | `127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7` |
-| `METRICS_TOKEN` | Optional. A scraper sending `Authorization: Bearer <token>` may read it from any address | not set |
+| `METRICS_ALLOW` | Comma list of source addresses / CIDR ranges that may read it. `none` = token only. Invalid entries are skipped with a warning at start | loopback only: `127.0.0.0/8, ::1` |
+| `METRICS_TOKEN` | Optional. A scraper sending `Authorization: Bearer <token>` may read it from any address. Recommended when Prometheus is on another host or container | not set |
+
+**Letting Prometheus in.** By default only the server itself (loopback) may read `/metrics`. When Prometheus
+runs elsewhere, either add its address to the list, e.g. `METRICS_ALLOW=127.0.0.0/8,::1,10.0.5.20` (or the
+Docker network range Prometheus sits in, e.g. `172.18.0.0/16`), or — recommended across hosts and containers,
+because addresses change and can be shared — set `METRICS_TOKEN` and give Prometheus the same token
+(scrape config below). Both can be used together.
 
 Everyone else gets the same 404 as an unknown page. A request that came through a proxy (`X-Forwarded-For`,
 `X-Real-IP` or `Forwarded` header) is **never** let in by address, only by token: behind nginx every
@@ -59,8 +65,8 @@ web address. Prometheus scrapes the backend directly (Docker network or the serv
 
 | Metric | Meaning |
 |---|---|
-| `http_requests_total{method,route,status}` | Requests answered. `route` is the route template, e.g. `/api/recordings/:id/stream`, never a raw ID; requests without a route (404s, refused before routing) are `other`. At most 300 route values, then `other` |
-| `http_request_duration_seconds{method,route,status}` | Histogram of answer times (buckets 5 ms … 10 s) |
+| `http_requests_total{method,route,status}` | Requests answered. `route` is the route template, e.g. `/api/recordings/:id/stream`, never a raw ID; requests without a route (404s, refused before routing) are `other`. At most 300 route values, then `other`. A request the client cancels (a recording player seeking cancels its stream) is counted once, with the status already sent (`206`), or `499` if nothing was sent yet |
+| `http_request_duration_seconds{method,route,status}` | Histogram of answer times (buckets 5 ms … 10 s). For recording streams (`/api/recordings/:id/stream`) the time covers the whole playback until the player stops or seeks, not how fast the server answered — leave that route out of answer-time alerts |
 | `process_cpu_seconds_total`, `process_resident_memory_bytes`, `nodejs_heap_size_used_bytes` | CPU and memory of the backend process |
 | `nodejs_eventloop_lag_seconds` (+ `_p99` etc.) | How late the backend is in handling work; high values = overloaded |
 | `process_uptime_seconds`, `process_start_time_seconds` | How long since the last (re)start |
@@ -102,6 +108,21 @@ Several backend copies: list each one as a target (or use service discovery); ad
 - Database pressure: `max_over_time(fscc_db_pool_connections{state="waiting"}[5m]) > 0`
 - Restarts: `changes(process_start_time_seconds[1h])`
 - The public "Node.js application dashboard" (Grafana id 11159) works with these metric names.
+
+## Request IDs and long-lived connections
+
+Things that live for the whole process are opened outside any request, so their log lines never carry a
+stray request ID: background jobs start at server start, the FreeSWITCH (ESL) connection is always opened
+outside a request context, and new database pool connections — opened on demand, often while a request is
+served — are opened outside it too (`ContextFreeClient` in `backend/db/pool.js`). A timer that a request
+handler itself starts still carries that request's ID; that is intended (it is that request's work).
+
+## Library note: prom-client
+
+`package-lock.json` records an npm deprecation notice on `prom-client` 15.1.3: "prom-client has been replaced
+by `@prometheus-io/client`". 15.1.3 works today; the plan is to move to
+`@prometheus-io/client` in a later maintenance change (all use is inside `backend/services/metricsService.js`,
+metric names stay the same) once it is checked against this setup.
 
 ## Not included (later)
 

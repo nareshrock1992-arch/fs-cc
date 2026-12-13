@@ -100,7 +100,7 @@ export const config = {
   //   LOG_FORMAT      text (default, readable lines) | json (one JSON object per line for Loki/ELK/Datadog)
   //   METRICS_ENABLED true → GET /metrics (Prometheus). Default off → 404.
   //   METRICS_ALLOW   source addresses allowed to read /metrics (CIDR list, "none" = token only).
-  //                   Unset → loopback + private ranges.
+  //                   Unset → loopback only (127.0.0.0/8, ::1).
   //   METRICS_TOKEN   optional bearer token that also allows /metrics. Never logged.
   observability: {
     logFormat: (process.env.LOG_FORMAT || 'text').trim().toLowerCase(),

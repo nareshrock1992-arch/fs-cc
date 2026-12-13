@@ -21,6 +21,15 @@ export function runWithRequestContext(store, fn) {
   return context.run(store, fn);
 }
 
+/**
+ * Run `fn` with NO request context. For long-lived things that may first be created
+ * while a request is served (a new DB pool connection, a reconnect timer): their
+ * later callbacks would otherwise log with that first request's ID forever.
+ */
+export function outsideRequestContext(fn) {
+  return context.exit(fn);
+}
+
 /** The request ID of the request being served, or undefined outside a request. */
 export function currentRequestId() {
   return context.getStore()?.requestId;
@@ -67,6 +76,11 @@ export function installLogFormat(fmt, streams = { out: process.stdout, err: proc
       stream.write(line + '\n');
     };
   }
+}
+
+/** true once LOG_FORMAT=json is installed (app lines then carry requestId themselves). */
+export function jsonLogsInstalled() {
+  return original !== null;
 }
 
 /** Put the original console back (tests). */

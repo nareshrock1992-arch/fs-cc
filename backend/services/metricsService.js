@@ -2,7 +2,7 @@
 //
 // Off unless METRICS_ENABLED=true: then the route answers like any unknown path
 // (404) and nothing is collected. When on, it is served only to a source address in
-// METRICS_ALLOW (CIDR list, default loopback + private ranges) or to a caller that
+// METRICS_ALLOW (CIDR list, default loopback only) or to a caller that
 // sends "Authorization: Bearer <METRICS_TOKEN>"; everyone else gets the same 404.
 // A request that came through a proxy (X-Forwarded-For / X-Real-IP / Forwarded) is
 // never let in by address — behind nginx every caller would look "private" — only
@@ -17,7 +17,10 @@ import client from 'prom-client';
 import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-export const DEFAULT_METRICS_ALLOW = '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7';
+// Loopback only. A Prometheus server on another host / container is allowed by adding
+// its address to METRICS_ALLOW or — recommended across hosts — by METRICS_TOKEN.
+export const DEFAULT_METRICS_ALLOW = '127.0.0.0/8,::1/128';
+const CLIENT_CLOSED = '499';   // nginx's "client closed request": aborted before any status was sent
 const MAX_ROUTE_LABELS = 300;
 
 /** "10.0.0.0/8, ::1" → { list: BlockList, invalid: [...] }. "none" → empty list. */
@@ -138,13 +141,25 @@ export function createMetrics({ enabled = false, allow, token, gauges = {} } = {
     return route;
   };
 
+  // Counted exactly once: when the response finishes, or when the connection closes
+  // first (client abort — a recording player cancels its Range stream on every seek).
+  // An aborted request keeps the status it already sent (206 for a stream); if no
+  // status was sent yet it is labelled 499. Stream durations include playback time.
   const middleware = (req, res, next) => {
     const start = process.hrtime.bigint();
-    res.once('finish', () => {
-      const labels = { method: req.method, route: boundedRoute(routeTemplate(req)), status: String(res.statusCode) };
+    let done = false;
+    const record = () => {
+      if (done) return;
+      done = true;
+      res.off('finish', record);
+      res.off('close', record);
+      const status = res.headersSent ? String(res.statusCode) : CLIENT_CLOSED;
+      const labels = { method: req.method, route: boundedRoute(routeTemplate(req)), status };
       requests.inc(labels);
       duration.observe(labels, Number(process.hrtime.bigint() - start) / 1e9);
-    });
+    };
+    res.on('finish', record);
+    res.on('close', record);
     next();
   };
 

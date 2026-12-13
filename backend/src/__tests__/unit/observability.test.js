@@ -4,10 +4,13 @@
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import express from 'express';
+import http from 'node:http';
+import pg from 'pg';
 import { pickRequestId, requestId } from '../../../middleware/requestId.js';
 import { requestLogger } from '../../../middleware/requestLog.js';
 import { createErrorHandler } from '../../../middleware/errorHandler.js';
-import { installLogFormat, uninstallLogFormat, jsonLine, runWithRequestContext, normalizeLogFormat } from '../../../utils/logger.js';
+import { installLogFormat, uninstallLogFormat, jsonLine, runWithRequestContext, normalizeLogFormat, outsideRequestContext, currentRequestId } from '../../../utils/logger.js';
+import { ContextFreeClient } from '../../../db/pool.js';
 import { createMetrics, parseAllowList, createMetricsAccess } from '../../../services/metricsService.js';
 
 const TICKET = 'Zx9-secret_TICKET_value';
@@ -18,11 +21,11 @@ const REC1 = '0b6f8c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f';
 const REC2 = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 
 /** A small app wired like server.js (request ID → metrics → log → routes → error handler). */
-async function startApp({ env = 'development', logFormat = 'text', metrics: metricsOpts = { enabled: false } } = {}) {
+async function startApp({ env = 'development', logFormat = 'text', metrics: metricsOpts = { enabled: false }, gauges } = {}) {
   const lines = [];
   const metrics = createMetrics({
     ...metricsOpts,
-    gauges: { eslConnected: () => true, dbPool: () => ({ total: 4, idle: 3, waiting: 0 }), socketConnections: () => 2 },
+    gauges: gauges || { eslConnected: () => true, dbPool: () => ({ total: 4, idle: 3, waiting: 0 }), socketConnections: () => 2 },
   });
   const app = express();
   app.use(requestId);
@@ -35,6 +38,10 @@ async function startApp({ env = 'development', logFormat = 'text', metrics: metr
   app.use('/api/auth', auth);
   const rec = express.Router();
   rec.get('/:id/stream', (_req, res) => res.status(206).send('audio'));
+  // A long Range stream: first chunk now, the rest never (the client aborts, like a seek).
+  rec.get('/:id/long', (_req, res) => { res.writeHead(206, { 'Content-Type': 'audio/wav' }); res.write('RIFF-first-chunk'); });
+  // Nothing sent before the client gives up.
+  rec.get('/:id/slow', () => {});
   app.use('/api/recordings', rec);
   app.get('/api/boom', () => { throw new Error('db exploded: relation x'); });
   app.get('/api/bad', () => { const e = new Error('name is required'); e.status = 400; throw e; });
@@ -161,6 +168,31 @@ describe('LOG_FORMAT=json', () => {
     expect(JSON.parse(err[1]).requestId).toBeUndefined();   // outside a request
   });
 
+  it('[api] error line: requestId as a field only, not repeated in msg', async () => {
+    err.length = 0;
+    const r = await fetch(`${app.base}/api/boom`, { headers: { 'X-Request-Id': 'json-err-1' } });
+    expect(r.status).toBe(500);
+    const line = err.map((l) => JSON.parse(l)).find((e) => e.tag === 'api');
+    expect(line).toMatchObject({ level: 'error', tag: 'api', requestId: 'json-err-1' });
+    expect(line.msg).toContain('db exploded');
+    expect(line.msg).not.toContain('requestId');
+    expect(line.msg).not.toContain('json-err-1');
+  });
+
+  it('long-lived things started inside a request do not inherit its request ID', async () => {
+    runWithRequestContext({ requestId: 'req-A' }, () => {
+      expect(currentRequestId()).toBe('req-A');
+      outsideRequestContext(() => expect(currentRequestId()).toBeUndefined());
+    });
+    // A new pool connection opened while request A is served runs outside A's context.
+    let seen = 'not-called';
+    const spy = vi.spyOn(pg.Client.prototype, 'connect').mockImplementation(function () { seen = currentRequestId(); return Promise.resolve(); });
+    try {
+      await runWithRequestContext({ requestId: 'req-A' }, () => new ContextFreeClient({}).connect());
+      expect(seen).toBeUndefined();
+    } finally { spy.mockRestore(); }
+  });
+
   it('jsonLine outside/inside a request context', () => {
     expect(JSON.parse(jsonLine('info', ['plain']))).toMatchObject({ level: 'info', msg: 'plain' });
     runWithRequestContext({ requestId: 'ctx-1' }, () => {
@@ -263,9 +295,61 @@ describe('/metrics', () => {
     expect(may(req('192.168.1.1'))).toBe(false);
     expect(may(req('8.8.8.8'))).toBe(false);
     expect(may(req(undefined))).toBe(false);
+    // Default (METRICS_ALLOW unset): loopback only — private ranges need an explicit entry or the token.
     const def = createMetricsAccess({});
-    for (const a of ['127.0.0.1', '10.1.1.1', '172.16.5.5', '192.168.0.9', '::1', 'fd12::1']) expect(may(req(a)) || def(req(a))).toBe(true);
-    expect(def(req('172.32.0.1'))).toBe(false);
-    expect(def(req('203.0.113.9'))).toBe(false);
+    for (const a of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) expect(def(req(a))).toBe(true);
+    for (const a of ['10.1.1.1', '172.16.5.5', '192.168.0.9', 'fd12::1', '172.32.0.1', '203.0.113.9']) expect(def(req(a))).toBe(false);
+  });
+
+  it('aborted Range stream (seek) is counted once with the status it sent; abort before any status → 499', async () => {
+    const app = await startApp({ metrics: { enabled: true } });
+    const abortAfterFirstChunk = (path) => new Promise((ok, fail) => {
+      const r = http.get(`${app.base}${path}`, (res) => {
+        res.once('data', () => { r.destroy(); ok(res.statusCode); });
+      });
+      r.on('error', () => {});
+      setTimeout(() => fail(new Error('no first chunk')), 2000);
+    });
+    const abortBeforeAnswer = (path) => new Promise((ok) => {
+      const r = http.get(`${app.base}${path}`);
+      r.on('error', () => {});
+      setTimeout(() => { r.destroy(); ok(); }, 50);
+    });
+    try {
+      expect(await abortAfterFirstChunk(`/api/recordings/${REC1}/long`)).toBe(206);
+      expect(await abortAfterFirstChunk(`/api/recordings/${REC2}/long`)).toBe(206);
+      await abortBeforeAnswer(`/api/recordings/${REC1}/slow`);
+      await new Promise((r) => setTimeout(r, 100));
+      const text = await (await fetch(`${app.base}/metrics`)).text();
+      const lines = text.split('\n');
+      expect(lines.filter((l) => l.startsWith('http_requests_total{') && l.includes('/long'))).toEqual([
+        'http_requests_total{method="GET",route="/api/recordings/:id/long",status="206"} 2',
+      ]);
+      expect(lines.filter((l) => l.startsWith('http_request_duration_seconds_count{') && l.includes('/long'))).toEqual([
+        'http_request_duration_seconds_count{method="GET",route="/api/recordings/:id/long",status="206"} 2',
+      ]);
+      expect(lines.filter((l) => l.startsWith('http_requests_total{') && l.includes('/slow'))).toEqual([
+        'http_requests_total{method="GET",route="/api/recordings/:id/slow",status="499"} 1',
+      ]);
+      // a normal request is still counted exactly once (finish + close → one count)
+      await fetch(`${app.base}/api/recordings/${REC1}/stream`);
+      await new Promise((r) => setTimeout(r, 50));
+      const after = await (await fetch(`${app.base}/metrics`)).text();
+      expect(after).toContain('http_requests_total{method="GET",route="/api/recordings/:id/stream",status="206"} 1');
+    } finally { await app.close(); }
+  });
+
+  it('a gauge that throws (ESL / DB down) reads 0 and the scrape still answers 200', async () => {
+    const boom = () => { throw new Error('ESL down'); };
+    const app = await startApp({ metrics: { enabled: true }, gauges: { eslConnected: boom, dbPool: () => { throw new Error('DB down'); }, socketConnections: boom } });
+    try {
+      const r = await fetch(`${app.base}/metrics`);
+      expect(r.status).toBe(200);
+      const text = await r.text();
+      expect(text).toContain('fscc_esl_connected 0');
+      for (const st of ['total', 'idle', 'waiting']) expect(text).toContain(`fscc_db_pool_connections{state="${st}"} 0`);
+      expect(text).toContain('fscc_socketio_connections 0');
+      expect(text).toContain('process_cpu_seconds_total');
+    } finally { await app.close(); }
   });
 });

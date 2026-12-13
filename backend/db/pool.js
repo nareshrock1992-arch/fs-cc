@@ -1,9 +1,19 @@
 import pg from 'pg';
 import { config } from '../config/index.js';
+import { outsideRequestContext } from '../utils/logger.js';
 
-const { Pool } = pg;
+const { Pool, Client } = pg;
 
-export const pool = new Pool(config.db);
+// CN-4: the pool opens new connections lazily, often while serving a request. Open
+// them outside the request context, so a connection's socket callbacks (and anything
+// they log, e.g. the pool 'error' line) never carry that first request's ID.
+export class ContextFreeClient extends Client {
+  connect(callback) {
+    return outsideRequestContext(() => super.connect(callback));
+  }
+}
+
+export const pool = new Pool({ ...config.db, Client: ContextFreeClient });
 
 pool.on('error', (err) => {
   console.error('[db] unexpected error on idle client', err);
