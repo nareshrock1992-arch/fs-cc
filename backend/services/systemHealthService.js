@@ -17,6 +17,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { REC_SUBDIR, recordingStorageFor, storageNameOf, PLANNED_STORAGES } from './recordingStorage.js';
 
 export const CHECK_TIMEOUT_MS = 3000;
 export const CACHE_MS = 5000;
@@ -302,6 +303,7 @@ export async function runChecks(deps) {
     return warn('queues-sync', 'setup', 'Queues match the phone system', `${qs.join(', ')}: settings differ between the admin page and FreeSWITCH.`, 'Open Queues and press "Apply to FreeSWITCH".');
   });
   guard('recording', 'setup', 'Call recording', () => checkRecording({ config, query, env, fsImpl }));
+  guard('recording-storage', 'setup', 'Recording storage', () => checkRecordingStorage({ config, env, fsImpl }));
   guard('defaults', 'setup', 'Passwords are not factory defaults', async () => {
     const issues = [];
     if (!config.esl?.password || config.esl.password === 'ClueCon') issues.push('the phone system control (ESL) password is the FreeSWITCH default');
@@ -364,13 +366,17 @@ export async function checkRecording({ config, query, env = process.env, fsImpl 
   if (!qs.length) return off(id, group, t, 'No queue records calls.');
   const names = (list) => list.slice(0, 5).map((q) => q.name).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
   const recDir = config.recordings?.dir || env.FS_RECORDING_DIR || null;
+  const storage = recordingStorageFor({ name: storageNameOf(config.recordings?.storage), baseDir: recDir, fsImpl });
+  if (storage.reason === 'not_configured') {
+    return bad(id, group, t, `${names(qs)}: calls are recorded, but the recording storage is not set up, so nobody can play them (see "Recording storage").`,
+      'Set RECORDING_STORAGE=local (or remove it) in the portal settings and restart the portal.');
+  }
   if (!recDir) {
     return bad(id, group, t, `${names(qs)}: calls are recorded, but the portal does not know the recordings folder, so nobody can play them.`,
       'Set FS_RECORDING_DIR to FreeSWITCH\'s recordings folder (as the portal server sees it) and restart the portal.');
   }
-  const ccDir = path.join(recDir, 'cc');
-  let readable = false;
-  try { readable = (await fsImpl.stat(ccDir)).isDirectory(); if (readable) await fsImpl.access(ccDir, 4 /* R_OK */); } catch { readable = false; }
+  const ccDir = path.join(recDir, REC_SUBDIR);      // shown in the text only; files are read by the storage
+  const readable = await storage.isReadable();
   const problems = [];
   if (!readable) problems.push(`the recordings folder ${ccDir} cannot be read by the portal (it appears after the first recorded call)`);
   const silent = qs.filter((q) => !q.recording_notice_text && !q.recording_notice_file);
@@ -397,6 +403,27 @@ export async function checkRecording({ config, query, env = process.env, fsImpl 
       `${silent.length ? 'Add a notice in Queues → Edit queue → Recording (typed text or a recording). ' : ''}Check FS_RECORDING_DIR and CC_HOURS_DIR in the portal settings and that the voice service runs. Calls still go to the queue.`);
   }
   return ok(id, group, t, `${plural(qs.length, 'queue')} record${qs.length === 1 ? 's' : ''} calls. The recordings folder can be read.`);
+}
+
+/**
+ * CN-8: where recordings are kept (RECORDING_STORAGE). OK when the storage can be
+ * read; a problem when the setting names a storage this server does not have.
+ * Calls are never affected by this row.
+ */
+export async function checkRecordingStorage({ config, env = process.env, fsImpl = fsp }) {
+  const id = 'recording-storage', group = 'setup', t = 'Recording storage';
+  const recDir = config.recordings?.dir || env.FS_RECORDING_DIR || null;
+  const storage = recordingStorageFor({ name: storageNameOf(config.recordings?.storage), baseDir: recDir, fsImpl });
+  const d = storage.describe();
+  if (storage.reason === 'not_configured') {
+    const planned = PLANNED_STORAGES.includes(d.name);
+    return bad(id, group, t, `RECORDING_STORAGE is "${d.name}", which is ${planned ? 'planned but not available yet' : 'not a known storage'}. New recordings are not stored and none can be played. Calls are not affected.`,
+      'Set RECORDING_STORAGE=local (or remove it) in the portal settings and restart the portal.');
+  }
+  if (!storage.configured) return off(id, group, t, 'This server\'s disk (local). Not in use: FS_RECORDING_DIR is not set.');
+  if (await storage.isReadable()) return ok(id, group, t, 'This server\'s disk (local). The recordings folder can be read.');
+  return warn(id, group, t, 'This server\'s disk (local). The recordings folder cannot be read (it appears after the first recorded call).',
+    'Check FS_RECORDING_DIR in the portal settings and that the portal may read that folder.');
 }
 
 // ── cached entry point used by the routes ────────────────────────────────────

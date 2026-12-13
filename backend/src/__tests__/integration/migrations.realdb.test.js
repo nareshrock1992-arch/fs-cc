@@ -211,6 +211,47 @@ d('fs-cc migrations on a real database', () => {
     await q(`DELETE FROM queues WHERE id = $1`, [qid]);
   });
 
+  it('CN-8 025 recording storage: runs twice; old rows become local with object_key = rel_path; new rows store both', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sql = fs.readFileSync(path.resolve(import.meta.dirname, '../../../db/migrations/025_recording_storage.sql'), 'utf8');
+    expect(sql).not.toMatch(/^\s*(BEGIN|COMMIT)\b/im);
+    // A row as M5 (before 025) left it: no key yet.
+    const Q = 'store_q@test';
+    const U = '22222222-3333-4444-8555-666666666666';
+    await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size)
+             VALUES ($1, 'STORE', 'longest-idle-agent', 0, 10) ON CONFLICT (name) DO NOTHING`, [Q]);
+    await q(`INSERT INTO calls (call_uuid, queue_name, end_time) VALUES ($1, $2, now())`, [U, Q]);
+    await q(`INSERT INTO call_recordings (call_uuid, queue_name, rel_path, size_bytes) VALUES ($1, $2, $3, 10)`, [U, Q, `cc/${U}.wav`]);
+    expect((await q(`SELECT object_key FROM call_recordings WHERE call_uuid = $1`, [U]))[0].object_key).toBeNull();
+    await pool.query(sql);
+    await pool.query(sql);
+    const cols = await q(`SELECT column_name, data_type, character_maximum_length AS len, is_nullable, column_default
+                            FROM information_schema.columns WHERE table_name = 'call_recordings' AND column_name IN ('storage','object_key')
+                           ORDER BY column_name`);
+    expect(cols).toEqual([
+      { column_name: 'object_key', data_type: 'character varying', len: 255, is_nullable: 'YES', column_default: null },
+      { column_name: 'storage', data_type: 'character varying', len: 16, is_nullable: 'NO', column_default: "'local'::character varying" },
+    ]);
+    expect((await q(`SELECT storage, object_key FROM call_recordings WHERE call_uuid = $1`, [U]))[0])
+      .toEqual({ storage: 'local', object_key: `cc/${U}.wav` });
+    expect((await q(`SELECT count(*)::int AS n FROM call_recordings WHERE object_key IS NULL OR object_key <> rel_path`))[0].n).toBe(0);
+
+    // New rows from the hang-up hook store storage + key.
+    const { findAndStoreRecording } = await import('../../../services/recordingService.js');
+    const os = await import('node:os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-store-')); fs.mkdirSync(path.join(tmp, 'cc'));
+    const U2 = '33333333-4444-4555-8666-777777777777';
+    await q(`INSERT INTO calls (call_uuid, vdn, queue_name, end_time) VALUES ($1, $1, $2, now())`, [U2, Q]);
+    fs.writeFileSync(path.join(tmp, 'cc', `${U2}.wav`), Buffer.alloc(16044, 1));
+    expect(await findAndStoreRecording(U2, { db: (s, p) => pool.query(s, p), baseDir: tmp, log: { error() {} } }))
+      .toEqual({ stored: true, callUuid: U2 });
+    expect((await q(`SELECT storage, object_key, rel_path FROM call_recordings WHERE call_uuid = $1`, [U2]))[0])
+      .toEqual({ storage: 'local', object_key: `cc/${U2}.wav`, rel_path: `cc/${U2}.wav` });
+    await q(`DELETE FROM calls WHERE call_uuid = ANY($1)`, [[U, U2]]);
+    await q(`DELETE FROM queues WHERE name = $1`, [Q]);
+  });
+
   it('queue_history reports the service level target, not max wait time', async () => {
     await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size, sla_seconds)
              VALUES ('ops4_q@test', 'OPS4', 'longest-idle-agent', 0, 10, 25) ON CONFLICT (name) DO NOTHING`);

@@ -25,7 +25,7 @@ vi.mock('../../api/client.js', () => ({
 vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: m.role, username: m.role } }) }));
 
 const { default: CallHistoryReport } = await import('../reports/CallHistoryReport.jsx');
-const { default: CallRecording, cleanupText, NOTICE_ON_MOVE_LABEL } = await import('../CallRecording.jsx');
+const { default: CallRecording, cleanupText, NOTICE_ON_MOVE_LABEL, storageText } = await import('../CallRecording.jsx');
 const { default: UserManagement } = await import('../UserManagement.jsx');
 const { browser, stopAudio } = await import('../../components/reports/RecordingPlayer.jsx');
 const { default: QueueRecordingFields, recordingFromQueue, recordingPayload, recordingError, RECORDING_DEFAULTS } =
@@ -241,6 +241,37 @@ describe('Call recording settings page', () => {
     m.settingsGet.mockResolvedValue({ ...DATA, noticeOnMove: false });
     await render(CallRecording);
     expect(document.querySelector(`[role="switch"][aria-label="${NOTICE_ON_MOVE_LABEL}"]`).getAttribute('aria-checked')).toBe('false');
+  });
+
+  const storedOn = () => [...document.querySelectorAll('dt')].find((e) => e.textContent === 'Stored on')?.nextElementSibling?.textContent ?? null;
+
+  it('CN-8: shows "Stored on: this server\'s disk (local)"; hidden for an older server without the field', async () => {
+    m.settingsGet.mockResolvedValue({ ...DATA, storage: { name: 'local', configured: true, location: "this server's disk" } });
+    await render(CallRecording);
+    expect(storedOn()).toBe("this server's disk (local)");
+    expect(document.body.textContent).not.toContain('Recording storage is not set up');
+    act(() => root.unmount()); root = createRoot(host);
+    m.settingsGet.mockResolvedValue(DATA);
+    await render(CallRecording);
+    expect(storedOn()).toBeNull();
+  });
+
+  it('CN-8: unknown storage shows one plain warning instead of the folder warning', async () => {
+    m.settingsGet.mockResolvedValue({ ...DATA, folderReadable: false,
+      storage: { name: 'ftp', configured: false, location: 'not set up ("ftp" is not a known storage)' } });
+    await render(CallRecording);
+    const t = document.body.textContent;
+    expect(t).toContain('Recording storage is not set up');
+    expect(t).toContain('Calls are not affected');
+    expect(t).not.toContain('The portal cannot read the recordings folder');
+    expect(storedOn()).toBe('not set up ("ftp" is not a known storage)');
+  });
+
+  it('CN-8: storageText words', () => {
+    expect(storageText(null)).toBeNull();
+    expect(storageText({ name: 'local', configured: true, location: "this server's disk" })).toBe("this server's disk (local)");
+    expect(storageText({ name: 'local', configured: false, location: "this server's disk" })).toBe("this server's disk (local)");
+    expect(storageText({ name: 's3', configured: false, location: 's3 (planned, not available yet)' })).toBe('s3 (planned, not available yet)');
   });
 
   it('load error is shown plainly', async () => {

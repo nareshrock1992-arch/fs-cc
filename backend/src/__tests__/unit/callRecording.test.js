@@ -28,6 +28,7 @@ vi.mock('../../../services/eslService.js', async (orig) => ({ ...(await orig()),
 const { query } = await import('../../../db/pool.js');
 const opts = await import('../../../services/queueOptions.js');
 const rs = await import('../../../services/recordingService.js');
+const st = await import('../../../services/recordingStorage.js');
 const rfs = await import('../../../services/recordingFileService.js');
 const cleanup = await import('../../../services/recordingCleanup.js');
 const ctl = await import('../../../controllers/recordingsController.js');
@@ -165,22 +166,22 @@ describe('path guard', () => {
     writeFileSync(path.join(base, 'outside.wav'), wav(1));
     writeFileSync(path.join(base, 'cc', 'a.mp3'), 'x');
     mkdirSync(path.join(base, 'cc', `${U2}.wav`));                          // a folder named like a recording
-    const ok = await rs.checkRecordingPath(`cc/${U1}.wav`, { baseDir: base });
+    const ok = await st.checkRecordingPath(`cc/${U1}.wav`, { baseDir: base });
     expect(ok).toMatchObject({ ok: true, size: wav(1).length });
     for (const bad of ['../outside.wav', 'cc/../outside.wav', 'cc/../../etc/passwd', '/etc/passwd', 'cc/a.mp3',
       `cc/${U1}.WAV`, `cc/sub/${U1}.wav`, `cc\\..\\outside.wav`, '', null, `cc/${U2}.wav`]) {
-      const r = await rs.checkRecordingPath(bad, { baseDir: base });
+      const r = await st.checkRecordingPath(bad, { baseDir: base });
       expect(r.ok, String(bad)).toBe(false);
       expect(r.reason, String(bad)).toBe('unsafe');
     }
-    expect(await rs.checkRecordingPath(`cc/${CH1}.wav`, { baseDir: base })).toEqual({ ok: false, reason: 'missing' });
-    expect(await rs.checkRecordingPath(`cc/${U1}.wav`, { baseDir: null })).toEqual({ ok: false, reason: 'no_dir' });
+    expect(await st.checkRecordingPath(`cc/${CH1}.wav`, { baseDir: base })).toEqual({ ok: false, reason: 'missing' });
+    expect(await st.checkRecordingPath(`cc/${U1}.wav`, { baseDir: null })).toEqual({ ok: false, reason: 'no_dir' });
   });
   it.skipIf(process.platform === 'win32')('a symlink inside cc is refused (also when it points to a wav)', async () => {
     const base = await recDir('guard-link');
     writeFileSync(path.join(base, 'secret.wav'), wav(1));
     symlinkSync(path.join(base, 'secret.wav'), path.join(base, 'cc', `${U1}.wav`));
-    expect(await rs.checkRecordingPath(`cc/${U1}.wav`, { baseDir: base })).toEqual({ ok: false, reason: 'unsafe' });
+    expect(await st.checkRecordingPath(`cc/${U1}.wav`, { baseDir: base })).toEqual({ ok: false, reason: 'unsafe' });
   });
   it('wav length from the header, or from the size when the header is wrong', () => {
     const w = wav(7);
@@ -210,7 +211,8 @@ describe('finding and storing a recording after hang-up', () => {
     expect(await rs.findAndStoreRecording(CH1, { db: d, baseDir: base, log: quiet })).toEqual({ stored: true, callUuid: U1 });
     const ins = d.mock.calls.find(([s]) => /INSERT INTO call_recordings/.test(s));
     expect(ins[0]).toMatch(/ON CONFLICT \(call_uuid\) DO NOTHING/);
-    expect(ins[1]).toEqual([U1, 'sales@default', `cc/${CH1}.wav`, w.length, 4, crypto.createHash('sha256').update(w).digest('hex')]);
+    expect(ins[1]).toEqual([U1, 'sales@default', `cc/${CH1}.wav`, w.length, 4, crypto.createHash('sha256').update(w).digest('hex'), 'local']);
+    expect(ins[0]).toMatch(/storage, object_key\)\s+VALUES \(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$3\)/);    // CN-8: row remembers storage + key
   });
   it('also finds a file named after the call uuid', async () => {
     const base = await recDir('find2');
@@ -478,7 +480,7 @@ describe('access matrix and the play / download API', () => {
   it('response already gone: the file handle is closed, nothing is piped, no audit line', async () => {
     const { EventEmitter } = await import('node:events');
     const opened = [];
-    const open = async (full) => { const r = await rs.openRecording(full); const c = vi.spyOn(r.fh, 'close'); opened.push(c); return r; };
+    const open = async (full) => { const r = await st.openRecording(full); const c = vi.spyOn(r.fh, 'close'); opened.push(c); return r; };
     const serve = ctl.makeServe('stream', { db, tickets: () => tickets, audit, baseDir: () => base, open });
     const fakeRes = (destroyed) => Object.assign(new EventEmitter(), { destroyed, headers: {}, code: null,
       set(k, v) { this.headers[k] = v; return this; }, status(c) { this.code = c; return this; },
@@ -503,7 +505,7 @@ describe('access matrix and the play / download API', () => {
   });
   it('listener aborts in the middle of a download: the file handle is closed', async () => {
     const closes = [];
-    const open = async (full) => { const r = await rs.openRecording(full); closes.push(vi.spyOn(r.fh, 'close')); return r; };
+    const open = async (full) => { const r = await st.openRecording(full); closes.push(vi.spyOn(r.fh, 'close')); return r; };
     const app2 = express();
     app2.get('/s/:callUuid', asyncHandler(ctl.makeServe('stream', { db, tickets: () => tickets, audit, baseDir: () => base, open })));
     const srv = app2.listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
@@ -545,7 +547,7 @@ function cleanupDb(rows, settings = {}) {
   const fn = vi.fn(async (sql, p) => {
     if (/SELECT value FROM system_settings/.test(sql)) return { rows: p[0] in store ? [{ value: store[p[0]] }] : [] };
     if (/INSERT INTO system_settings/.test(sql)) { store[p[0]] = JSON.parse(p[1]); return { rows: [] }; }
-    if (/SELECT id, call_uuid, rel_path, size_bytes FROM call_recordings/.test(sql)) {
+    if (/SELECT id, call_uuid, rel_path, object_key, size_bytes FROM call_recordings/.test(sql)) {
       const [days, lastId, nowIso] = p;
       const cut = new Date(nowIso).getTime() - days * 86400_000;
       return { rows: rows.filter((r) => !r.deleted_at && !r.legal_hold && r.id > lastId && r.created_at.getTime() < cut)
@@ -881,6 +883,7 @@ describe('settings and supervisor queues', () => {
     await ctl.makeGetRecordingSettings({ db, baseDir: () => base })({}, r);
     expect(r.body).toEqual({ keepDays: 90, keepForever: false, noticeOnMove: true, queuesRecording: ['sales@default'], count: 3, bytes: 4096,
       lastCleanup: { at: '2026-12-12T02:00:00.000Z', deleted: 4, bytes: 100 }, folderReadable: true,
+      storage: { name: 'local', configured: true, location: "this server's disk" },    // CN-8
       serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     const refresh = vi.fn();
     const put = ctl.makePutRecordingSettings({ db, audit, baseDir: () => null, refresh });

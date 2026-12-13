@@ -1,8 +1,7 @@
-import { promises as fsp, constants as FS, createReadStream } from 'node:fs';
 import crypto from 'node:crypto';
-import path from 'node:path';
 import { config } from '../config/index.js';
 import { query } from '../db/pool.js';
+import { REC_SUBDIR, recordingStorageFor } from './recordingStorage.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 call recording — finding, checking and serving recording files.
@@ -19,49 +18,20 @@ import { query } from '../db/pool.js';
 // constraint too) and are resolved and checked to stay inside FS_RECORDING_DIR/cc
 // (no "..", no symlinks, regular .wav files only). They are never sent to a browser.
 // Caller numbers are never logged here.
+//
+// CN-8: no file access in this module. Every look at a recording goes through the
+// storage provider (recordingStorage.js; RECORDING_STORAGE, default local), which
+// keeps the M5 path guard, the no-symlink opening and the sha256 exactly as before.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const REC_SUBDIR = 'cc';
+// The M5 path guard and file helpers live in recordingStorage.js (not re-exported:
+// full paths stay inside that module).
 export const MIN_WAV_BYTES = 44;              // a wav header without any sound
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const REL_PATH_RE = /^cc\/[A-Za-z0-9-]+\.wav$/;
 
 export const isCallUuid = (v) => typeof v === 'string' && UUID_RE.test(v);
 export const relPathFor = (uuid) => `${REC_SUBDIR}/${uuid}.wav`;
 export const getRecordingDir = () => config.recordings?.dir || null;
-
-/**
- * Resolve a database rel_path to a real file inside <baseDir>/cc.
- * @returns {Promise<{ ok: true, full: string, size: number } | { ok: false, reason: 'no_dir'|'unsafe'|'missing' }>}
- */
-export async function checkRecordingPath(relPath, { baseDir = getRecordingDir(), fsImpl = fsp } = {}) {
-  if (!baseDir) return { ok: false, reason: 'no_dir' };
-  if (typeof relPath !== 'string' || !REL_PATH_RE.test(relPath)) return { ok: false, reason: 'unsafe' };
-  const ccDir = path.resolve(baseDir, REC_SUBDIR);
-  const full = path.resolve(baseDir, relPath);
-  if (path.dirname(full) !== ccDir || path.extname(full) !== '.wav') return { ok: false, reason: 'unsafe' };
-  let realCc;
-  try { realCc = await fsImpl.realpath(ccDir); } catch { return { ok: false, reason: 'no_dir' }; }
-  let st;
-  try { st = await fsImpl.lstat(full); } catch (err) {
-    return { ok: false, reason: err?.code === 'ENOENT' ? 'missing' : 'unsafe' };
-  }
-  if (st.isSymbolicLink() || !st.isFile()) return { ok: false, reason: 'unsafe' };
-  let real;
-  try { real = await fsImpl.realpath(full); } catch { return { ok: false, reason: 'missing' }; }
-  if (path.dirname(real) !== realCc || path.extname(real) !== '.wav') return { ok: false, reason: 'unsafe' };
-  return { ok: true, full: real, size: st.size };
-}
-
-/** Open a checked file without following a symlink swapped in after the check. */
-export async function openRecording(full, { fsImpl = fsp } = {}) {
-  const fh = await fsImpl.open(full, FS.O_RDONLY | (FS.O_NOFOLLOW || 0));
-  try {
-    const st = await fh.stat();
-    if (!st.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'EUNSAFE' });
-    return { fh, size: st.size };
-  } catch (err) { await fh.close().catch(() => {}); throw err; }
-}
 
 /**
  * Length in whole seconds from a wav header (byte rate + data chunk), else from the
@@ -91,21 +61,16 @@ export function wavDurationSeconds(header, fileSize) {
   return Math.round(dataBytes / byteRate);
 }
 
-/** sha256 of a file, read as a stream (no whole file in memory). */
-export function sha256File(full) {
-  return new Promise((resolve, reject) => {
-    const h = crypto.createHash('sha256');
-    createReadStream(full).on('error', reject).on('data', (d) => h.update(d)).on('end', () => resolve(h.digest('hex')));
-  });
-}
-
-async function readHeader(full, fsImpl = fsp) {
-  const fh = await fsImpl.open(full, FS.O_RDONLY | (FS.O_NOFOLLOW || 0));
+/** First bytes of a recording (the wav header), read through the storage. */
+async function readHeader(storage, key) {
+  const h = await storage.openRead(key);
+  if (!h.ok) throw Object.assign(new Error(`recording not readable (${h.reason})`), { code: 'EREC' });
   try {
-    const buf = Buffer.alloc(4096);
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    return buf.subarray(0, bytesRead);
-  } finally { await fh.close().catch(() => {}); }
+    if (!(h.size > 0)) return Buffer.alloc(0);
+    const chunks = [];
+    for await (const c of h.createReadStream({ start: 0, end: Math.min(h.size, 4096) - 1 })) chunks.push(c);
+    return Buffer.concat(chunks);
+  } finally { await Promise.resolve().then(() => h.close()).catch(() => {}); }
 }
 
 // ── Recording queues (cache so a hang-up costs nothing while no queue records) ─
@@ -118,10 +83,11 @@ export function getRecordingQueues() { return recordingQueues ? [...recordingQue
  * belongs to and store its row. Never throws.
  * @returns {Promise<{ stored: boolean, reason?: string, callUuid?: string }>}
  */
-export async function findAndStoreRecording(uuid, { db = query, baseDir = getRecordingDir(), fsImpl = fsp, log = console } = {}) {
+export async function findAndStoreRecording(uuid, { db = query, baseDir = getRecordingDir(), fsImpl, storage, log = console } = {}) {
   try {
     if (!isCallUuid(uuid)) return { stored: false, reason: 'bad_uuid' };
-    if (!baseDir) return { stored: false, reason: 'no_dir' };
+    const store = storage || recordingStorageFor({ baseDir, ...(fsImpl ? { fsImpl } : {}) });
+    if (!store.configured) return { stored: false, reason: store.reason || 'no_dir' };
     const { rows } = await db(
       `SELECT c.call_uuid, c.vdn, c.queue_name, COALESCE(q.recording_enabled, false) AS recording_now,
               EXISTS (SELECT 1 FROM call_recordings r WHERE r.call_uuid = c.call_uuid) AS has_row
@@ -136,16 +102,17 @@ export async function findAndStoreRecording(uuid, { db = query, baseDir = getRec
     const names = [...new Set([call.vdn, call.call_uuid].filter(isCallUuid))];
     for (const name of names) {
       const rel = relPathFor(name);
-      const chk = await checkRecordingPath(rel, { baseDir, fsImpl });
-      if (!chk.ok) continue;
-      if (chk.size <= MIN_WAV_BYTES) return { stored: false, reason: 'empty', callUuid: call.call_uuid };
-      const header = await readHeader(chk.full, fsImpl);
-      const durationS = wavDurationSeconds(header, chk.size);
-      const sha = await sha256File(chk.full);
+      const st = await store.stat(rel);
+      if (!st.ok) continue;
+      if (st.size <= MIN_WAV_BYTES) return { stored: false, reason: 'empty', callUuid: call.call_uuid };
+      const header = await readHeader(store, rel);
+      const durationS = wavDurationSeconds(header, st.size);
+      const sha = await store.sha256(rel);
+      // CN-8: the row remembers its storage and key (local: the key is rel_path).
       await db(
-        `INSERT INTO call_recordings (call_uuid, queue_name, rel_path, size_bytes, duration_s, sha256)
-         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (call_uuid) DO NOTHING`,
-        [call.call_uuid, call.queue_name, rel, chk.size, durationS, sha]);
+        `INSERT INTO call_recordings (call_uuid, queue_name, rel_path, size_bytes, duration_s, sha256, storage, object_key)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$3) ON CONFLICT (call_uuid) DO NOTHING`,
+        [call.call_uuid, call.queue_name, rel, st.size, durationS, sha, store.name]);
       return { stored: true, callUuid: call.call_uuid };
     }
     // retry only while the queue records (the file may still be closing); otherwise one look is enough.
@@ -167,10 +134,10 @@ const pending = new Set();
  * nothing else: only a call that is still being recorded from before the switch
  * was turned off leaves such a file, and it gets its row like any other.
  */
-export function noteCallEnded(uuid, { find = findAndStoreRecording, delays = RETRY_DELAYS_MS, timer = setTimeout, fsImpl = fsp } = {}) {
+export function noteCallEnded(uuid, { find = findAndStoreRecording, delays = RETRY_DELAYS_MS, timer = setTimeout, fsImpl, storage } = {}) {
   try {
-    const baseDir = getRecordingDir();
-    if (!isCallUuid(uuid) || !baseDir) return false;
+    const store = storage || recordingStorageFor(fsImpl ? { fsImpl } : {});
+    if (!isCallUuid(uuid) || !store.configured) return false;
     const key = uuid.toLowerCase();
     if (pending.has(key)) return false;
     pending.add(key);
@@ -184,8 +151,8 @@ export function noteCallEnded(uuid, { find = findAndStoreRecording, delays = RET
       t?.unref?.();
     };
     if (recordingQueues && recordingQueues.size === 0) {
-      fsImpl.lstat(path.join(baseDir, REC_SUBDIR, `${key}.wav`))
-        .then((st) => { if (st.isFile()) attempt(0); else pending.delete(key); }, () => pending.delete(key));
+      store.exists(relPathFor(key))
+        .then((yes) => { if (yes) attempt(0); else pending.delete(key); }, () => pending.delete(key));
       return true;
     }
     attempt(0);
@@ -295,7 +262,7 @@ export async function loadRecordingFor(userId, callUuid, { db = query, adminOnly
   if (!user || (user.role !== 'admin' && user.role !== 'supervisor')) return null;
   if (adminOnly && user.role !== 'admin') return null;
   const { rows } = await db(
-    `SELECT r.id, r.call_uuid, COALESCE(r.queue_name, c.queue_name) AS queue_name, r.rel_path, r.size_bytes,
+    `SELECT r.id, r.call_uuid, COALESCE(r.queue_name, c.queue_name) AS queue_name, r.rel_path, r.object_key, r.storage, r.size_bytes,
             r.duration_s, r.sha256, r.legal_hold, r.deleted_at, c.end_time
        FROM call_recordings r JOIN calls c ON c.call_uuid = r.call_uuid
       WHERE r.call_uuid = $1`, [callUuid]);

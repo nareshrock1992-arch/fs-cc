@@ -1,12 +1,11 @@
-import { promises as fsp } from 'node:fs';
-import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { pool, query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import {
-  isCallUuid, loadRecordingFor, checkRecordingPath, openRecording, parseRange,
-  getRecordingTickets, recordingSummary, getRecordingDir, REC_SUBDIR,
+  isCallUuid, loadRecordingFor, parseRange,
+  getRecordingTickets, recordingSummary, getRecordingDir,
 } from '../services/recordingService.js';
+import { recordingStorageFor, recordingKeyOf, openRecording } from '../services/recordingStorage.js';
 import { KEEP_DAYS_KEY, LAST_CLEANUP_KEY, DEFAULT_KEEP_DAYS, keepDaysOf, readSetting } from '../services/recordingCleanup.js';
 import { NOTICE_ON_MOVE_KEY, noticeOnMoveOf, requestRecordingRefresh } from '../services/recordingFileService.js';
 
@@ -27,8 +26,19 @@ import { NOTICE_ON_MOVE_KEY, noticeOnMoveOf, requestRecordingRefresh } from '../
 const NOT_FOUND = { error: 'Recording not found' };
 const notFound = (res) => res.status(404).json(NOT_FOUND);
 
+// CN-8: RECORDING_STORAGE names a storage this server does not have (or the row lives
+// in another storage). Answered only AFTER the access check, so it tells nothing to
+// someone who may not play the call.
+export const STORAGE_UNAVAILABLE = {
+  error: 'This recording cannot be played right now: the recording storage is not set up on the server. Ask your administrator.',
+};
+const storageUnavailable = (res) => res.status(503).json(STORAGE_UNAVAILABLE);
+/** Is this row readable with this storage? */
+const unavailableFor = (storage, rec) => storage.reason === 'not_configured' || Boolean(rec.storage && rec.storage !== storage.name);
+
 /** POST /api/recordings/:callUuid/ticket */
-export function makeIssueTicket({ db = query, tickets = getRecordingTickets } = {}) {
+export function makeIssueTicket({ db = query, tickets = getRecordingTickets, baseDir = getRecordingDir,
+  storage = () => recordingStorageFor({ baseDir: baseDir() }) } = {}) {
   return async function issueTicket(req, res) {
     const { callUuid } = req.params;
     const download = req.body?.download === true;
@@ -36,6 +46,7 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets } = 
     const rec = await loadRecordingFor(req.user?.id, callUuid, { db, adminOnly: download });
     // Played only after the call has ended and while the file is kept.
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
+    if (unavailableFor(storage(), rec)) return storageUnavailable(res);
     const kind = download ? 'download' : 'stream';
     const t = tickets().issue({ callUuid, userId: rec.user.id, kind, durationSec: rec.duration_s });
     res.set('Cache-Control', 'no-store');
@@ -48,26 +59,29 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets } = 
 const gone = (res) => Boolean(res.destroyed || res.closed || res.socket?.destroyed);
 
 export function makeServe(kind, { db = query, tickets = getRecordingTickets, audit = writeAudit, baseDir = getRecordingDir,
-  open = openRecording } = {}) {
+  open = openRecording, storage = () => recordingStorageFor({ baseDir: baseDir(), openFile: open }) } = {}) {
   return async function serve(req, res) {
     const { callUuid } = req.params;
     const entry = tickets().use(String(req.query?.t ?? ''), { callUuid, kind });
     if (!entry) return notFound(res);
     const rec = await loadRecordingFor(entry.userId, callUuid, { db, adminOnly: kind === 'download' });
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
-    const chk = await checkRecordingPath(rec.rel_path, { baseDir: baseDir() });
-    if (!chk.ok) {
-      if (chk.reason === 'unsafe') console.warn(`[recording] recording #${rec.id}: path not allowed, not served`);
+    const store = storage();
+    if (unavailableFor(store, rec)) return storageUnavailable(res);
+    // Opened once through the storage (path guard, no symlinks followed for local files);
+    // `size` is that of the opened file, so Range answers always match the bytes sent.
+    const h = await store.openRead(recordingKeyOf(rec));
+    if (!h.ok) {
+      if (h.reason === 'unsafe') console.warn(`[recording] recording #${rec.id}: path not allowed, not served`);
       return notFound(res);
     }
-    let fh, size;
-    try { ({ fh, size } = await open(chk.full)); } catch { return notFound(res); }
+    const { size } = h;
 
     // The file handle is closed exactly once, whatever happens: the 'close' listener is
     // registered before any further await (audit), a response that is already gone is
     // never piped, and pipeline() closes it when the transfer ends or fails.
     let closed = false;
-    const close = () => { if (!closed) { closed = true; fh.close().catch(() => {}); } };
+    const close = () => { if (!closed) { closed = true; Promise.resolve().then(() => h.close()).catch(() => {}); } };
     res.once('close', close);
     if (gone(res)) { close(); return undefined; }
     try {
@@ -102,7 +116,7 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
       } else res.status(200);
       res.set('Content-Length', String(Math.max(0, end - start + 1)));
       if (size === 0) { close(); return res.end(); }
-      const stream = fh.createReadStream({ start, end, autoClose: false });
+      const stream = h.createReadStream({ start, end });          // autoClose off: close() runs once
       // pipeline: a read error ends the response, an aborted response stops the read;
       // either way the callback closes the handle.
       pipeline(stream, res, close);
@@ -133,24 +147,14 @@ export function makeSetHold({ db = query, audit = writeAudit } = {}) {
 
 // ── Keep period settings ──────────────────────────────────────────────────────
 
-async function folderReadable(baseDir) {
-  if (!baseDir) return false;
-  try {
-    const dir = path.join(baseDir, REC_SUBDIR);
-    if (!(await fsp.stat(dir)).isDirectory()) return false;
-    await fsp.access(dir, fsp.constants?.R_OK ?? 4);
-    return true;
-  } catch { return false; }
-}
-
-export async function recordingSettingsView({ db = query, baseDir = getRecordingDir() } = {}) {
+export async function recordingSettingsView({ db = query, baseDir = getRecordingDir(), storage = recordingStorageFor({ baseDir }) } = {}) {
   const [keep, onMove, last, queues, totals, readable] = await Promise.all([
     readSetting(db, KEEP_DAYS_KEY),
     readSetting(db, NOTICE_ON_MOVE_KEY),
     readSetting(db, LAST_CLEANUP_KEY),
     db(`SELECT name FROM queues WHERE recording_enabled = true AND active = true ORDER BY name`),
     db(`SELECT count(*)::int AS n, COALESCE(sum(size_bytes), 0)::bigint AS bytes FROM call_recordings WHERE deleted_at IS NULL`),
-    folderReadable(baseDir),
+    storage.isReadable(),
   ]);
   const days = keepDaysOf(keep ?? DEFAULT_KEEP_DAYS);
   return {
@@ -162,6 +166,8 @@ export async function recordingSettingsView({ db = query, baseDir = getRecording
     bytes: Number(totals.rows[0]?.bytes ?? 0),
     lastCleanup: last && last.at ? { at: last.at, deleted: Number(last.deleted ?? 0), bytes: Number(last.bytes ?? 0) } : null,
     folderReadable: readable,
+    // CN-8: where recordings are kept (RECORDING_STORAGE). location is plain words, never a secret.
+    storage: storage.describe(),
     // The nightly clean-up runs after 02:00 in this zone (process TZ; Docker images are usually UTC).
     serverTimeZone: serverTimeZone(),
   };

@@ -35,6 +35,7 @@ import recordingsRoutes from './routes/recordings.js';
 import settingsRoutes  from './routes/settings.js';
 import { writeRecordingFiles } from './services/recordingFileService.js';
 import { startRecordingCleanup, stopRecordingCleanup } from './services/recordingCleanup.js';
+import { logRecordingStorage } from './services/recordingStorage.js';
 import { attachWrapupRestore, recordSystemDisconnect } from './services/wrapupService.js';
 import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.js';
 import { writeOverflowFiles } from './services/overflowFileService.js';
@@ -195,6 +196,8 @@ async function start() {
     writeOverflowFiles().catch(() => {});
     // M5: recording notice files for cc_consent.lua + the list of recording queues.
     writeRecordingFiles().catch(() => {});
+    // CN-8: say which recording storage is used; an unknown RECORDING_STORAGE is a clear error line, never a crash.
+    try { logRecordingStorage(); } catch { /* never stops the start */ }
     // M5: nightly clean-up of old recordings (checks hourly, runs once a day after 02:00).
     startRecordingCleanup();
     // Typed queue announcements → wav files through Piper (off without PIPER_URL).
