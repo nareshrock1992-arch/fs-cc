@@ -21,6 +21,14 @@ export function cleanupText(last) {
   return `${when(last.at)} · ${what}`;
 }
 
+/** CN-8: "Stored on" words from GET /api/settings/recording → storage. null = older server (row hidden). */
+export function storageText(s) {
+  if (!s || typeof s.name !== 'string' || !s.name) return null;
+  if (!s.configured && s.name !== 'local') return s.location || 'not set up';
+  return `${s.location || s.name} (${s.name})`;
+}
+const storageMissing = (s) => Boolean(s && s.name && s.name !== 'local' && !s.configured);
+
 function Fact({ label, children }) {
   return (
     <>
@@ -79,10 +87,20 @@ export default function CallRecording() {
   }
 
   const queues = Array.isArray(data?.queuesRecording) ? data.queuesRecording : [];
+  const storedOn = storageText(data?.storage);
 
   return (
     <div className="max-w-3xl space-y-4">
-      {data?.folderReadable === false && (
+      {storageMissing(data?.storage) && (
+        <div role="alert" className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-ink">
+          <p className="font-semibold">Recording storage is not set up</p>
+          <p className="text-ink-dim mt-0.5">
+            RECORDING_STORAGE on the portal server names a storage this server does not have, so recordings are not stored
+            or played. Calls are not affected. Set it to local (or remove it) and restart the portal.
+          </p>
+        </div>
+      )}
+      {data?.folderReadable === false && !storageMissing(data?.storage) && (
         <div role="alert" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-ink">
           <p className="font-semibold">The portal cannot read the recordings folder</p>
           <p className="text-ink-dim mt-0.5">
@@ -136,6 +154,7 @@ export default function CallRecording() {
                 ? <span className="text-ink-dim">— not known</span>
                 : <span className="tabular-nums">{Number(data.count).toLocaleString()} call{Number(data.count) === 1 ? '' : 's'} · {sizeText(data.bytes ?? 0)}</span>}
             </Fact>
+            {storedOn && <Fact label="Stored on">{storedOn}</Fact>}
             <Fact label="Last clean-up">{cleanupText(data?.lastCleanup)}</Fact>
             <Fact label="Disk space"><span className="text-ink-dim">See System health (warns when the disk runs low).</span></Fact>
           </dl>

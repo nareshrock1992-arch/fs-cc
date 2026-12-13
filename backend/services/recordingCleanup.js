@@ -1,7 +1,7 @@
-import { promises as fsp } from 'node:fs';
 import { pool, query } from '../db/pool.js';
 import { writeAudit } from './auditService.js';
-import { checkRecordingPath, getRecordingDir } from './recordingService.js';
+import { getRecordingDir } from './recordingService.js';
+import { recordingStorageFor } from './recordingStorage.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 — nightly clean-up of old recordings (in-process, no cron needed).
@@ -13,10 +13,11 @@ import { checkRecordingPath, getRecordingDir } from './recordingService.js';
 // nothing is deleted). Recordings on legal hold are never deleted.
 //
 // Only regular .wav files inside FS_RECORDING_DIR/cc are deleted (path from the
-// database, checked by checkRecordingPath). A file that is already gone marks the
+// database, checked by the storage provider, recordingStorage.js). A file that is already gone marks the
 // row deleted. Errors on one file do not stop the run. One RECORDINGS_PURGED
 // Activity Log line per run (count + bytes); the last run is kept in
-// system_settings.recording_last_cleanup.
+// system_settings.recording_last_cleanup. CN-8: only rows of the configured storage
+// (RECORDING_STORAGE) are cleaned up; an unknown storage = no run (reason not_configured).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const CLEANUP_LOCK_KEY = 7842924;     // migrations use 7842910
@@ -52,40 +53,44 @@ export async function readSetting(db, key) {
  * Delete expired recordings once. `db(sql, params)` runs on the client holding the lock.
  * @returns {Promise<{ ran: boolean, reason?: string, deleted?: number, bytes?: number, missing?: number, errors?: number }>}
  */
-export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl = fsp, now = new Date(), audit = writeAudit, log = console }) {
+export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl, storage, now = new Date(), audit = writeAudit, log = console }) {
   const keepDays = keepDaysOf(await readSetting(db, KEEP_DAYS_KEY));
   if (keepDays === 0) return { ran: false, reason: 'keep_forever' };
-  if (!baseDir) return { ran: false, reason: 'no_dir' };
+  const store = storage || recordingStorageFor({ baseDir, ...(fsImpl ? { fsImpl } : {}) });
+  if (!store.configured) return { ran: false, reason: store.reason || 'no_dir' };
   let deleted = 0, bytes = 0, missing = 0, errors = 0, lastId = 0;
   for (;;) {
+    // Only rows kept in THIS storage (CN-8): a row of another storage is never touched here.
     const { rows } = await db(
       `SELECT id, call_uuid, rel_path, size_bytes FROM call_recordings
         WHERE deleted_at IS NULL AND legal_hold = false AND id > $2
           AND created_at < $3::timestamptz - make_interval(days => $1)
-        ORDER BY id LIMIT ${BATCH}`, [keepDays, lastId, now.toISOString()]);
+          AND storage = $4
+        ORDER BY id LIMIT ${BATCH}`, [keepDays, lastId, now.toISOString(), store.name]);
     if (!rows.length) break;
     for (const r of rows) {
       lastId = Number(r.id);
       try {
-        const chk = await checkRecordingPath(r.rel_path, { baseDir, fsImpl });
-        if (!chk.ok && chk.reason === 'missing') {
+        const st = await store.stat(r.rel_path);
+        if (!st.ok && st.reason === 'missing') {
           await db(`UPDATE call_recordings SET deleted_at = now(), delete_reason = 'file_missing' WHERE id = $1 AND deleted_at IS NULL AND legal_hold = false`, [r.id]);
           missing += 1;
           continue;
         }
-        if (!chk.ok) { errors += 1; log.warn?.(`[recording-cleanup] recording #${r.id} skipped: path not allowed (${chk.reason})`); continue; }
+        if (!st.ok) { errors += 1; log.warn?.(`[recording-cleanup] recording #${r.id} skipped: path not allowed (${st.reason})`); continue; }
         // Hold set in the meantime? Mark first (row lock), then delete the file.
         const { rows: upd } = await db(
           `UPDATE call_recordings SET deleted_at = now(), delete_reason = 'expired'
             WHERE id = $1 AND deleted_at IS NULL AND legal_hold = false RETURNING id`, [r.id]);
         if (!upd[0]) continue;
-        try { await fsImpl.unlink(chk.full); } catch (err) {
-          if (err?.code !== 'ENOENT') {
-            await db(`UPDATE call_recordings SET deleted_at = NULL, delete_reason = NULL WHERE id = $1`, [r.id]);
-            throw err;
-          }
+        // remove() checks the path again (regular .wav inside cc/ only); already gone counts as deleted.
+        let rm;
+        try { rm = await store.remove(r.rel_path); } catch (err) { rm = { ok: false, err }; }
+        if (!rm.ok) {
+          await db(`UPDATE call_recordings SET deleted_at = NULL, delete_reason = NULL WHERE id = $1`, [r.id]);
+          throw rm.err || new Error(`not deleted (${rm.reason})`);
         }
-        deleted += 1; bytes += Number(chk.size || r.size_bytes || 0);
+        deleted += 1; bytes += Number(st.size || r.size_bytes || 0);
       } catch (err) {
         errors += 1;
         log.error?.(`[recording-cleanup] recording #${r.id}: ${String(err?.message || err).split('\n')[0]}`);
@@ -110,7 +115,7 @@ export function createCleanupJob({
   connect = () => pool.connect(),
   db = query,
   baseDir = () => getRecordingDir(),
-  fsImpl = fsp,
+  fsImpl,
   now = () => new Date(),
   audit = writeAudit,
   log = console,

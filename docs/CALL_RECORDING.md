@@ -130,10 +130,40 @@ still writes `cc/<uuid>.wav` after the switch is turned off. The backend stores 
 every known call whose file exists, whatever the switch says now, so such recordings can be
 played and are cleaned up like the others.
 
+## Storage
+
+Where recordings are kept is a setting (CN-8, brief `FS-ENGINEERING/feature-briefs/cn8-recording-storage.md`).
+
+| `RECORDING_STORAGE` | Meaning |
+|---|---|
+| `local` (default, also when unset) | `<FS_RECORDING_DIR>/cc` on the portal server's disk — exactly M5's behaviour |
+| `s3` | reserved for shared storage (S3 / MinIO); **planned, not available yet** |
+| anything else | an error line in the backend log at start; the backend still starts, calls are not affected, nothing is stored or played; playing answers "This recording cannot be played right now: the recording storage is not set up …" (503); System health "Recording storage" is red |
+
+- All file work happens in one module, `backend/services/recordingStorage.js` (provider
+  interface: `stat`, `openRead`, `sha256`, `remove`, `exists`, `isReadable`, `describe`).
+  Recording service, API, clean-up and System health only use that interface; a test fails if
+  another recording module touches the file system again. The local provider keeps the M5
+  path guard, opens files without following symlinks (`O_NOFOLLOW`) and serves Range requests
+  from the one opened file.
+- Each `call_recordings` row remembers its storage: columns `storage` (default `local`) and
+  `object_key` (migration 025; for local rows `object_key` = `rel_path`). The local provider
+  reads `rel_path`, which the database also checks. The clean-up only touches rows of the
+  configured storage, and a row kept in another storage is never opened with this one, so a
+  later switch does not break or delete old recordings.
+- `GET /api/settings/recording` returns `storage: { name, configured, location }` (`location` is
+  plain words, e.g. "this server's disk", never a path or secret). The Call recording page shows
+  "Stored on: this server's disk (local)".
+
 ## System health
 
 Row "Call recording": off when no queue records; red when queues record but
-`FS_RECORDING_DIR` is not set; amber when `<FS_RECORDING_DIR>/cc` cannot be read, a queue
+`FS_RECORDING_DIR` is not set or the recording storage is not set up; amber when
+`<FS_RECORDING_DIR>/cc` cannot be read, a queue
 records calls but has no notice ("Queue X records calls but callers are not told"), or a typed
 notice has no sound file yet (needs `CC_HOURS_DIR` + voice service). Disk space of the
 recordings folder was already checked.
+
+Row "Recording storage": OK when the storage can be read ("This server's disk (local). The
+recordings folder can be read."); off when `FS_RECORDING_DIR` is not set; amber when the folder
+cannot be read; red when `RECORDING_STORAGE` names a storage this server does not have.

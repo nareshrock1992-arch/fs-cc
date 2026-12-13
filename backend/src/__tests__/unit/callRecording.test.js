@@ -210,7 +210,8 @@ describe('finding and storing a recording after hang-up', () => {
     expect(await rs.findAndStoreRecording(CH1, { db: d, baseDir: base, log: quiet })).toEqual({ stored: true, callUuid: U1 });
     const ins = d.mock.calls.find(([s]) => /INSERT INTO call_recordings/.test(s));
     expect(ins[0]).toMatch(/ON CONFLICT \(call_uuid\) DO NOTHING/);
-    expect(ins[1]).toEqual([U1, 'sales@default', `cc/${CH1}.wav`, w.length, 4, crypto.createHash('sha256').update(w).digest('hex')]);
+    expect(ins[1]).toEqual([U1, 'sales@default', `cc/${CH1}.wav`, w.length, 4, crypto.createHash('sha256').update(w).digest('hex'), 'local']);
+    expect(ins[0]).toMatch(/storage, object_key\)\s+VALUES \(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$3\)/);    // CN-8: row remembers storage + key
   });
   it('also finds a file named after the call uuid', async () => {
     const base = await recDir('find2');
@@ -881,6 +882,7 @@ describe('settings and supervisor queues', () => {
     await ctl.makeGetRecordingSettings({ db, baseDir: () => base })({}, r);
     expect(r.body).toEqual({ keepDays: 90, keepForever: false, noticeOnMove: true, queuesRecording: ['sales@default'], count: 3, bytes: 4096,
       lastCleanup: { at: '2026-12-12T02:00:00.000Z', deleted: 4, bytes: 100 }, folderReadable: true,
+      storage: { name: 'local', configured: true, location: "this server's disk" },    // CN-8
       serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     const refresh = vi.fn();
     const put = ctl.makePutRecordingSettings({ db, audit, baseDir: () => null, refresh });

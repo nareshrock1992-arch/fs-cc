@@ -84,6 +84,10 @@ export const config = {
   // <dir>/cc/. Unset → recordings are not looked for, played or cleaned up.
   recordings: {
     dir: (process.env.FS_RECORDING_DIR || '').trim() || null,
+    // CN-8: where recordings are kept. local (default) = <dir>/cc on this server's disk.
+    // s3 is reserved (planned). Any other value: logged at start, storage "not configured",
+    // calls unaffected (recordingStorage.js).
+    storage: (process.env.RECORDING_STORAGE || '').trim().toLowerCase() || 'local',
   },
 
   // M4c — read-only internal API for fs-enrs (/internal/v1, header X-Internal-Key).
