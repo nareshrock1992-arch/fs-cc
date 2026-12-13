@@ -22,6 +22,10 @@ vi.mock('../../../db/pool.js', () => {
     if (/FROM calls c\s+LEFT JOIN agents a/.test(sql)) return { rows: db.calls[p[0]] ? [db.calls[p[0]]] : [] };
     if (/count\(\*\)::int AS (n|total) FROM qm_evaluations/.test(sql)) return { rows: [{ n: 0, total: 0 }] };
     if (/FROM qm_evaluations e\s+JOIN qm_forms f[\s\S]*WHERE e\.id = \$1/.test(sql)) return { rows: db.evals[p[0]] ? [db.evals[p[0]]] : [] };
+    if (/FROM qm_evaluations e\s+JOIN qm_forms f[\s\S]*WHERE e\.id = \$2 AND e\.agent_id = \$1/.test(sql)) {
+      const e = db.evals[p[1]]; return { rows: e && e.agent_id === p[0] ? [e] : [] };
+    }
+    if (/SELECT ani, cid_name FROM calls WHERE call_uuid = \$1/.test(sql)) return { rows: [{ ani: '+919812345412', cid_name: 'R Kumar' }] };
     if (/FROM qm_disputes WHERE evaluation_id = \$1 FOR UPDATE/.test(sql)) return { rows: [{ evaluation_id: p[0], reason: 'x', replied_at: null }] };
     return { rows: [] };
   };
@@ -35,7 +39,7 @@ vi.mock('../../../services/auditService.js', () => ({ writeAudit: vi.fn(async ()
 const { requireAuth, JWT_SECRET } = await import('../../../middleware/auth.js');
 const qualityRoutes = (await import('../../../routes/quality.js')).default;
 const agentDeskRoutes = (await import('../../../routes/agentDesk.js')).default;
-const { callHistoryQuality, updateForm, createForm, QM_FORM_ASSIGN_LOCK } = await import('../../../services/qmService.js');
+const { callHistoryQuality, updateForm, createForm, QM_FORM_ASSIGN_LOCK, maskCallerNumber } = await import('../../../services/qmService.js');
 const { writeAudit } = await import('../../../services/auditService.js');
 
 const CALL_SALES = '0b6f8c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f';
@@ -293,5 +297,31 @@ describe('form assignment changes (security review: no deadlock)', () => {
     const tx = async () => { throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); };
     const e = await updateForm(admin, 5, { isDefault: true }, { tx, audit: async () => 1, db: noDb }).catch((x) => x);
     expect(e).toMatchObject({ status: 409, code: 'FORMS_BUSY', message: 'Someone else changed the forms, try again' });
+  });
+});
+
+describe('agent desk caller number (masked on the server)', () => {
+  it('mockup format: country code + first 2 + last 3 digits', () => {
+    expect(maskCallerNumber('+919812345412')).toBe('+91 98•• ••• 412');
+    expect(maskCallerNumber('+91 98123 45412')).toBe('+91 98•• ••• 412');
+    expect(maskCallerNumber('+14155550123')).toBe('+1 41•• ••• 123');
+    expect(maskCallerNumber('+971501234567')).toBe('+971 50•• •• 567');
+    expect(maskCallerNumber('09812345412')).toBe('09•• •••• 412');
+    expect(maskCallerNumber('1001')).toBe('••••');
+    expect(maskCallerNumber('anonymous')).toBe('•••');
+    expect(maskCallerNumber(null)).toBeNull();
+    expect(maskCallerNumber('')).toBeNull();
+  });
+  it('desk detail returns the masked number (never the full one) and disputedAt', async () => {
+    db.evals['8'] = { id: '8', call_uuid: CALL_SALES, agent_id: 'agent_1001', queue_name: 'sales', status: 'disputed',
+      evaluator_id: 2, evaluator_name: 'sup1', submitted_at: '2026-12-01T10:00:00Z', disputed_at: '2026-12-02T09:30:00Z',
+      score: '64.00', raw_score: '64.00', critical_fail: false, overall_comment: 'ok', form_id: 1, form_version_id: 1,
+      form_name: 'F', version: 1, definition: { sections: [] } };
+    const r = await call('GET', '/api/agent-desk/evaluations/8', agentTok('agent_1001'));
+    expect(r.status).toBe(200);
+    expect(r.body.ani).toBe('+91 98•• ••• 412');
+    expect(JSON.stringify(r.body)).not.toContain('9812345412');
+    expect(r.body.disputedAt).toBe('2026-12-02T09:30:00.000Z');
+    expect(r.body.callerName).toBe('R Kumar');
   });
 });
