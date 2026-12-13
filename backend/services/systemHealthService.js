@@ -173,7 +173,7 @@ const off  = (id, group, title, text, extra = {}) => ({ id, group, title, status
  * @returns {Promise<{ checkedAt, server, freeswitch, checks, summary }>}
  */
 export async function runChecks(deps) {
-  const { config, query, eslApi, isConnected, checkQueueDrift, phoneStatusOf, getPhonePresence, fetchUrl, readFile = fsp.readFile, env = process.env, fsImpl = fsp } = deps;
+  const { config, query, eslApi, isConnected, checkQueueDrift, phoneStatusOf, getPhonePresence, fetchUrl, readFile = fsp.readFile, env = process.env, fsImpl = fsp, getTtsStatus = null } = deps;
   const checks = [];
   // Checks run in parallel (each under its own time limit); rows keep their order.
   const pending = [];
@@ -280,6 +280,9 @@ export async function runChecks(deps) {
     return r.ok ? ok('svc-voice', 'services', 'Text-to-speech voice', `Running (${hostPort(u)}). Typed queue announcements can be spoken.`)
       : warn('svc-voice', 'services', 'Text-to-speech voice', r.status ? `Answered with an error (${r.status}).` : 'Did not answer.', 'Restart the voice service. Recorded announcements still play.');
   });
+  // Typed texts whose wav file is not made yet (shown only while some are missing).
+  const tts = config.piper?.url && typeof getTtsStatus === 'function' ? ttsPendingRow(getTtsStatus()) : null;
+  if (tts) pending.push(Promise.resolve(tts));
 
   // Data
   guard('db', 'data', 'Database', async () => {
@@ -331,6 +334,22 @@ export async function runChecks(deps) {
   return { checkedAt: new Date().toISOString(), server, freeswitch, checks, summary };
 }
 
+/** getTtsStatus() → warning row while typed messages still wait for their sound file, else null. */
+export function ttsPendingRow(st, now = Date.now()) {
+  const n = Number(st?.pending) || 0;
+  if (!st?.enabled || n <= 0) return null;
+  let when = 'It tries again by itself.';
+  const at = st.next_retry_at ? Date.parse(st.next_retry_at) : NaN;
+  if (Number.isFinite(at)) {
+    const sec = Math.max(0, Math.round((at - now) / 1000));
+    when = `Next try in ${sec < 60 ? plural(sec, 'second') : plural(Math.round(sec / 60), 'minute')}.`;
+  }
+  return warn('tts-pending', 'services', 'Spoken messages',
+    `${n === 1 ? '1 spoken message is' : `${n} spoken messages are`} still being made (voice service is slow). ${when}`,
+    'Nothing to do if it goes away within a few minutes; until then those messages are not played (calls go on). If it stays, check that the voice service runs and is not overloaded.',
+    { badge: `${n} waiting` });
+}
+
 // ── M5 call recording ────────────────────────────────────────────────────────
 /**
  * Recording queues whose notice cannot be made/played, and a recordings folder the
@@ -359,18 +378,20 @@ export async function checkRecording({ config, query, env = process.env, fsImpl 
     problems.push(`${silent.length === 1 ? 'Queue' : 'Queues'} ${names(silent)} record${silent.length === 1 ? 's' : ''} calls but callers are not told (no recording notice)`);
   }
   const hoursDir = config.hours?.dir || null;
-  const bad1 = [];
+  const bad1 = []; const notMade = [];
   for (const q of qs) {
     if (!q.recording_notice_text && !q.recording_notice_file) continue;
     if (!hoursDir) { bad1.push(q); continue; }
     if (q.recording_notice_text) {
       if (!config.piper?.url) { bad1.push(q); continue; }
+      // Same name the .rec file names (recordingFileService.noticeSound): the sound file is simply not made yet.
       const { ttsFileName } = await import('./ttsService.js');
       const f = path.join(hoursDir, 'sounds', ttsFileName(q.recording_notice_text, { voice: config.piper?.voice, sampleRate: config.piper?.sampleRate }));
-      try { await fsImpl.access(f, 4); } catch { bad1.push(q); }
+      try { await fsImpl.access(f, 4); } catch { notMade.push(q); }
     }
   }
   if (bad1.length) problems.push(`${names(bad1)}: the recording notice cannot be played yet (typed text needs the voice service and CC_HOURS_DIR; it is made a few seconds after saving)`);
+  if (notMade.length) problems.push(`the notice sound for ${notMade.length === 1 ? 'queue' : 'queues'} ${names(notMade)} is not ready yet (the voice service is still making it, callers hear no notice until then)`);
   if (problems.length) {
     return warn(id, group, t, `${problems.join('; ')}.`.replace(/^the /, 'The '),
       `${silent.length ? 'Add a notice in Queues → Edit queue → Recording (typed text or a recording). ' : ''}Check FS_RECORDING_DIR and CC_HOURS_DIR in the portal settings and that the voice service runs. Calls still go to the queue.`);
