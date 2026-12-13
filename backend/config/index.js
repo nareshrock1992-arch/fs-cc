@@ -96,6 +96,21 @@ export const config = {
     key: (process.env.FSCC_INTERNAL_API_KEY || '').trim() || null,
   },
 
+  // CN-4 monitoring (docs/OBSERVABILITY.md).
+  //   LOG_FORMAT      text (default, readable lines) | json (one JSON object per line for Loki/ELK/Datadog)
+  //   METRICS_ENABLED true → GET /metrics (Prometheus). Default off → 404.
+  //   METRICS_ALLOW   source addresses allowed to read /metrics (CIDR list, "none" = token only).
+  //                   Unset → loopback + private ranges.
+  //   METRICS_TOKEN   optional bearer token that also allows /metrics. Never logged.
+  observability: {
+    logFormat: (process.env.LOG_FORMAT || 'text').trim().toLowerCase(),
+    metrics: {
+      enabled: /^(true|1|yes|on)$/i.test((process.env.METRICS_ENABLED || '').trim()),
+      allow: (process.env.METRICS_ALLOW || '').trim() || undefined,
+      token: (process.env.METRICS_TOKEN || '').trim() || null,
+    },
+  },
+
   // Business/reporting timezone — the ONLY thing that defines business-day
   // (calendar) boundaries for reports, dashboards and history. It is deliberately
   // decoupled from the container tz, the Node process tz, the PostgreSQL session
