@@ -61,14 +61,12 @@ export function formatOffset(sec) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 
-/** Caller number shortened as in the mockup: "+91 90•• ••• 227". Short numbers stay as they are. */
-export function maskNumber(n) {
-  if (!n) return null;
-  const s = String(n);
-  const digits = s.replace(/\D/g, '');
-  if (digits.length < 7) return s;
-  const plus = s.trim().startsWith('+') ? '+' : '';
-  return `${plus}${digits.slice(0, 4)}•• ••• ${digits.slice(-3)}`;
+// The caller number (`ani`) arrives already masked by the server ("+91 98•• ••• 412");
+// the desk shows it exactly as given and never masks it again.
+
+/** When the agent disputed: `disputedAt` from the server, else the dispute's own time. */
+export function disputeTime(ev) {
+  return ev?.disputedAt || ev?.dispute?.createdAt || null;
 }
 
 /** "12 Dec 09:58" in the browser's locale/time zone. */

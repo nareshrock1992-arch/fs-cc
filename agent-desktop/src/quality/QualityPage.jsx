@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import { Badge, Button, EmptyState } from '../ui/primitives.jsx';
 import {
   REASON_MAX, statusInfo, scoreInfo, formatPct, answerLabel, answerLostMarks, formatOffset,
-  maskNumber, shortWhen, disputeReasonError, disputeOutcomeLabel, mergeRow,
+  disputeTime, shortWhen, disputeReasonError, disputeOutcomeLabel, mergeRow,
 } from './quality.js';
 
 /**
@@ -210,7 +210,7 @@ function EvaluationDetail({ ev, headingRef, onChanged }) {
   const reasonRef = useRef(null);
   const sc = scoreInfo(ev.score, ev.criticalFail);
   const st = statusInfo(ev.status);
-  const caller = maskNumber(ev.ani);
+  const caller = ev.ani || null;   // already masked by the server; shown as given
   const title = [shortWhen(ev.callStartedAt), ev.queue, caller && `caller ${caller}`].filter(Boolean).join(' · ');
   const canAct = ev.canAcknowledge || ev.canDispute;
 
@@ -356,10 +356,11 @@ function DisputeSummary({ ev }) {
   const d = ev.dispute;
   if (!d) return null;
   const outcome = disputeOutcomeLabel(d);
+  const when = disputeTime(ev);
   return (
     <div className="rounded-md border border-panel-border bg-panel-raised p-3 space-y-2 text-sm">
       <div>
-        <p className="text-xs font-semibold text-ink-dim">Your dispute{d.createdAt ? ` · ${shortWhen(d.createdAt)}` : ''}</p>
+        <p className="text-xs font-semibold text-ink-dim">Your dispute{when ? ` · ${shortWhen(when)}` : ''}</p>
         <p className="text-ink whitespace-pre-wrap break-words">{d.reason}</p>
       </div>
       {d.reply ? (

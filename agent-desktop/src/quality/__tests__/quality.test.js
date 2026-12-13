@@ -51,7 +51,7 @@ const LIST = { data: ROWS, page: 1, limit: 20, total: 4, newCount: 1, average30d
 
 function detailOf(row, extra = {}) {
   return {
-    ...row, ani: '+919012345227', callerName: null, wouldHaveBeen: row.criticalFail ? 74 : null,
+    ...row, ani: '+91 98•• ••• 412', callerName: null, wouldHaveBeen: row.criticalFail ? 74 : null,
     overallComment: 'Solved the issue, but the first transaction code was wrong.',
     acknowledgedAt: row.status === 'acknowledged' ? '2026-12-11T08:00:00Z' : null,
     sections: [
@@ -107,8 +107,10 @@ describe('helpers', () => {
     expect(h.formatOffset(130)).toBe('2:10');
     expect(h.formatOffset(3725)).toBe('1:02:05');
     expect(h.formatOffset(null)).toBeNull();
-    expect(h.maskNumber('+919012345227')).toBe('+9190•• ••• 227');
-    expect(h.maskNumber('1009')).toBe('1009');
+    expect(h.maskNumber).toBeUndefined();   // the server masks; the desk never masks again
+    expect(h.disputeTime({ disputedAt: '2026-12-13T08:00:00Z', dispute: { createdAt: '2026-12-01T08:00:00Z' } })).toBe('2026-12-13T08:00:00Z');
+    expect(h.disputeTime({ disputedAt: null, dispute: { createdAt: '2026-12-01T08:00:00Z' } })).toBe('2026-12-01T08:00:00Z');
+    expect(h.disputeTime({ dispute: null })).toBeNull();
     expect(h.disputeReasonError('')).toMatch(/reason is required/);
     expect(h.disputeReasonError('   ')).toMatch(/reason is required/);
     expect(h.disputeReasonError('x'.repeat(2001))).toMatch(/2000/);
@@ -141,8 +143,8 @@ describe('QualityPage list and detail', () => {
     expect(host.textContent).toContain('Scored by priya');
     expect(host.textContent).toContain('Service call standard v2');
     expect(host.textContent).toContain('Solved the issue');
-    expect(host.textContent).toContain('caller +9190•• ••• 227');
-    expect(host.textContent).not.toContain('+919012345227');
+    // shown exactly as the server sent it (already masked), not masked a second time
+    expect(host.textContent).toContain('caller +91 98•• ••• 412');
     expect(host.textContent).toContain('5 of 10');
     expect(host.textContent).toContain('at 2:10');
     expect(host.textContent).toContain('4 of 5');
@@ -167,12 +169,14 @@ describe('QualityPage list and detail', () => {
 
   it('shows an answered dispute with its outcome', async () => {
     api.myEvaluation = vi.fn(async () => detailOf(ROWS[2], {
-      dispute: { reason: 'Should be N/A', createdAt: '2026-12-06T13:00:00Z', reply: 'Checked the call, agreed.',
+      disputedAt: '2026-12-06T13:30:00Z',
+      dispute: { reason: 'Should be N/A', createdAt: '2026-12-01T13:00:00Z', reply: 'Checked the call, agreed.',
         outcome: 'change_score', repliedAt: '2026-12-07T09:00:00Z', oldScore: 0, newScore: 80 },
     }));
     api.myEvaluations = vi.fn(async () => ({ ...LIST, data: [ROWS[2]], total: 1, newCount: 0 }));
     await render(createElement(QualityPage, {}));
     await flush();
+    expect(host.textContent).toContain(`Your dispute · ${h.shortWhen('2026-12-06T13:30:00Z')}`);   // disputedAt wins
     expect(host.textContent).toContain('Should be N/A');
     expect(host.textContent).toContain('Checked the call, agreed.');
     expect(host.textContent).toContain('Score changed from 0 % to 80 %');
@@ -243,6 +247,8 @@ describe('Acknowledge and dispute', () => {
     expect(api.disputeEvaluation).toHaveBeenCalledWith(41, 'The category was not in SAP yet, so this should be N/A.');
     expect($('[data-evaluation-row="41"]').textContent).toContain('Disputed');
     expect(host.textContent).toContain("Waiting for a supervisor's reply");
+    // no disputedAt in this answer: falls back to the dispute's own time
+    expect(host.textContent).toContain(`Your dispute · ${h.shortWhen('2026-12-13T08:00:00Z')}`);
     expect(btn('Dispute')).toBeUndefined();   // only once
     expect($('textarea')).toBeNull();
     expect(onNewCount).toHaveBeenLastCalledWith(0);
