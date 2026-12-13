@@ -30,9 +30,20 @@ export const PAGE_META = {
   '/disposition-codes':      { title: 'Call Outcomes',   description: 'Wrap-up outcomes agents choose after a call' },
   '/users':                  { title: 'User Management', description: 'Admin and supervisor accounts' },
   '/activity-log':           { title: 'Activity Log',    description: 'Who changed what, and when' },
+  '/quality-forms':          { title: 'Quality forms',   description: 'The questions supervisors answer when they score a call' },
+  '/reports/quality':        { title: 'Quality',         description: 'Call scores by agent, queue, week and question' },
 };
+
+// Pages with an id in the path (QM1): matched by prefix.
+const PREFIX_META = [
+  ['/quality-forms/',        { title: 'Quality form',    description: 'Sections, questions and weights; publish to start scoring' }],
+  ['/quality/calls/',        { title: 'Evaluate call',   description: 'Listen and score the call with the quality form' }],
+  ['/quality/evaluations/',  { title: 'Evaluation',      description: 'Score, answers, history and dispute' }],
+];
 
 /** Resolve meta for a pathname, with a safe generic fallback (no more "Switchboard"). */
 export function pageMetaFor(pathname) {
-  return PAGE_META[pathname] || { title: 'Contact Center', description: '' };
+  return PAGE_META[pathname]
+    || PREFIX_META.find(([p]) => pathname?.startsWith(p))?.[1]
+    || { title: 'Contact Center', description: '' };
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Routes, Route } from 'react-router-dom';
 // PERF-1: pages are loaded on demand (code splitting); Login and Layout stay in the main bundle.
 import { useAuth } from './hooks/useAuth.js';
+import { canOpenQuality } from './lib/quality.js';
 
 import Layout from './components/layout/Layout.jsx';
 import Login from './pages/Login.jsx';
@@ -25,6 +26,11 @@ const CallHistoryReport = lazy(() => import('./pages/reports/CallHistoryReport.j
 const Callbacks = lazy(() => import('./pages/Callbacks.jsx'));
 const SystemHealth = lazy(() => import('./pages/SystemHealth.jsx'));
 const CallRecording = lazy(() => import('./pages/CallRecording.jsx'));
+const QualityForms = lazy(() => import('./pages/quality/QualityForms.jsx'));
+const QualityFormBuilder = lazy(() => import('./pages/quality/QualityFormBuilder.jsx'));
+const EvaluateCall = lazy(() => import('./pages/quality/EvaluateCall.jsx'));
+const EvaluationDetail = lazy(() => import('./pages/quality/EvaluationDetail.jsx'));
+const QualityReport = lazy(() => import('./pages/quality/QualityReport.jsx'));
 
 function ProtectedRoute({ children }) {
   const { isAuth } = useAuth();
@@ -85,6 +91,15 @@ function ActivityRoute({ children }) {
     user?.role === 'admin' ||
     (Array.isArray(user?.permissions) && user.permissions.includes('view_activity_log'));
   if (!canView) return <Navigate to="/" replace />;
+  return children;
+}
+
+// QM1: scoring a call / an evaluation — admins, "Evaluate calls" or "View reports" (the server
+// checks queues and answers 404 outside them).
+export function QualityRoute({ children }) {
+  const { user, isAuth } = useAuth();
+  if (!isAuth) return <Navigate to="/login" replace />;
+  if (!canOpenQuality(user)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -190,6 +205,12 @@ export default function App() {
         />
         <Route path="system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
         <Route path="call-recording" element={<AdminRoute><CallRecording /></AdminRoute>} />
+        {/* QM1 quality scoring */}
+        <Route path="quality-forms" element={<AdminRoute><QualityForms /></AdminRoute>} />
+        <Route path="quality-forms/:id" element={<AdminRoute><QualityFormBuilder /></AdminRoute>} />
+        <Route path="reports/quality" element={<ReportsRoute><QualityReport /></ReportsRoute>} />
+        <Route path="quality/calls/:callUuid" element={<QualityRoute><EvaluateCall /></QualityRoute>} />
+        <Route path="quality/evaluations/:id" element={<QualityRoute><EvaluationDetail /></QualityRoute>} />
         <Route
           path="users"
           element={

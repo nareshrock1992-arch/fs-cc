@@ -48,6 +48,12 @@ const ALL_PERMISSIONS = [
     description: 'See who changed settings or acted on calls, and when',
   },
   {
+    key:         'evaluate_calls',
+    group:       'Quality',
+    label:       'Evaluate calls',
+    description: 'Score recorded calls in the queues this supervisor manages (never their own calls) and answer disputes. Needs View Reports to open Call History.',
+  },
+  {
     key:         'view_caller_id',
     group:       'Operations',
     label:       'View Full Caller ID',

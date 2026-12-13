@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, PhoneCall, Users, Layers,
   Activity, BarChart3, Radio, ShieldCheck, Coffee, History, Headphones, Gauge, X, ClipboardCheck, ScrollText, Tv,
-  PhoneForwarded, Clock, HeartPulse, FileAudio,
+  PhoneForwarded, Clock, HeartPulse, FileAudio, ListChecks, Star,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth.js';
 
@@ -19,7 +19,7 @@ const BASE_NAV = [
   { to: '/queues',         label: 'Queues',          icon: Layers },
 ];
 
-const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/call-recording', '/system-health'];
+const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/call-recording', '/system-health', '/reports/quality', '/quality-forms'];
 
 const REPORTS_ITEM       = { to: '/reports',                label: 'Reports',         icon: BarChart3 };
 const AGENT_PERF_ITEM    = { to: '/agent-performance',      label: 'Agent Performance', icon: Gauge };
@@ -33,6 +33,9 @@ const USERS_ITEM         = { to: '/users',                  label: 'User Managem
 const HEALTH_ITEM        = { to: '/system-health',          label: 'System health',   icon: HeartPulse };
 const RECORDING_ITEM     = { to: '/call-recording',         label: 'Call recording',  icon: FileAudio };
 const CALLBACKS_ITEM     = { to: '/callbacks',              label: 'Callbacks',       icon: PhoneForwarded };
+// QM1 quality scoring
+const QUALITY_REPORT_ITEM = { to: '/reports/quality',      label: 'Quality',         icon: Star };
+const QUALITY_FORMS_ITEM = { to: '/quality-forms',         label: 'Quality forms',   icon: ListChecks };
 
 // ── Navigation item styling (semantic tokens, theme-aware) ───────────────────
 // Light visual weight: quiet inactive items, one unmistakable active state
@@ -129,12 +132,12 @@ function SidebarContent({ onNavigate }) {
   const navItems = [
     ...BASE_NAV,
     ...(canSeeCallbacks ? [CALLBACKS_ITEM] : []),
-    ...(canViewReports  ? [REPORTS_ITEM, AGENT_PERF_ITEM, BREAK_HISTORY_ITEM, CALL_HISTORY_ITEM] : []),
+    ...(canViewReports  ? [REPORTS_ITEM, AGENT_PERF_ITEM, BREAK_HISTORY_ITEM, CALL_HISTORY_ITEM, QUALITY_REPORT_ITEM] : []),
     ...(canManageBreaks ? [BREAK_CODES_ITEM] : []),
     ...(canManageHours  ? [HOURS_ITEM] : []),
     ...(canManageOutcomes ? [OUTCOMES_ITEM] : []),
     ...(canViewActivity ? [ACTIVITY_ITEM] : []),
-    ...(isAdmin         ? [USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM] : []),
+    ...(isAdmin         ? [QUALITY_FORMS_ITEM, USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM] : []),
   ];
 
   const operationsItems = navItems.filter(({ to }) => !MANAGEMENT_PATHS.includes(to));
