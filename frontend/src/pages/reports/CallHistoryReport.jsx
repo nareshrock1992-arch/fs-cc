@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
+import { Link } from 'react-router-dom';
 import { PhoneCall, PhoneIncoming, PhoneOutgoing, PhoneMissed, ChevronLeft, ChevronRight, Search, Play, X, FileAudio } from 'lucide-react';
 import { Reports, Agents } from '../../api/client.js';
 import EmptyState from '../../components/EmptyState.jsx';
@@ -6,6 +7,8 @@ import LoadingState from '../../components/LoadingState.jsx';
 import RecordingPlayer from '../../components/reports/RecordingPlayer.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 import { canPlay, noRecordingReason } from '../../lib/recording.js';
+import { ScoreBadge, StatusTag } from '../../components/quality/Scoring.jsx';
+import { reasonWord, scoreLabel } from '../../lib/quality.js';
 
 const LIMIT = 25;
 
@@ -16,6 +19,51 @@ function fmtDur(s) {
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 }
 function fmtDT(iso) { return iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
+
+// QM1: the Score cell. "Evaluate" only where the server says this user may score the call.
+export function QualityCell({ c, playable }) {
+  const q = c.quality;
+  if (!q) return <span className="text-ink-faint">—</span>;
+  const ev = q.evaluation;
+  const callPath = `/quality/calls/${encodeURIComponent(c.call_uuid)}`;
+  if (ev && ev.status !== 'draft') {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <Link to={`/quality/evaluations/${ev.id}`} className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+          aria-label={`Score ${scoreLabel(ev.score, ev.criticalFail)}, open the evaluation`}>
+          <ScoreBadge score={ev.score} criticalFail={ev.criticalFail} />
+        </Link>
+        {ev.status === 'disputed' ? <StatusTag status="disputed" />
+          : ev.evaluatorName ? <span className="text-xs text-ink-faint">{ev.evaluatorName}</span> : null}
+      </span>
+    );
+  }
+  if (ev && ev.mine && q.canEvaluate) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <StatusTag status="draft" />
+        <Link to={`${callPath}?evaluation=${ev.id}`} className="text-xs text-primary hover:underline">Continue</Link>
+      </span>
+    );
+  }
+  if (q.canEvaluate) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <Link to={callPath} className={`${playable ? 'btn-primary' : 'btn-secondary'} px-2.5 py-1 text-xs`}>Evaluate</Link>
+        {!playable && <span className="text-xs text-ink-faint">no recording</span>}
+      </span>
+    );
+  }
+  if (ev) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <StatusTag status="draft" />
+        <span className="text-xs text-ink-faint">{ev.evaluatorName ? `${ev.evaluatorName} is scoring it` : reasonWord(q.reason)}</span>
+      </span>
+    );
+  }
+  return <span className="text-xs text-ink-faint">— {reasonWord(q.reason)}</span>;
+}
 
 function Dir({ c }) {
   if (c.missed || c.abandoned) return <span className="inline-flex items-center gap-1 text-lamp-alert"><PhoneMissed size={14} /><span className="text-xs">Missed</span></span>;
@@ -39,6 +87,8 @@ export default function CallHistoryReport() {
   const [error, setError]   = useState(null);
   // M5: "Has recording" filter and the one open player ({ uuid, n } — n makes a re-open a fresh mount = fresh ticket).
   const [hasRec, setHasRec] = useState(false);
+  // QM1: Score filter — '' (any) | 'scored' | 'unscored'.
+  const [scored, setScored] = useState('');
   const [open, setOpen]     = useState(null);
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -52,12 +102,13 @@ export default function CallHistoryReport() {
         page, limit: LIMIT, agent: agent || undefined, direction: dir || undefined,
         start_date: from || undefined, end_date: to || undefined, search: search || undefined,
         hasRecording: hasRec ? 1 : undefined,
+        evaluation: scored || undefined,
       });
       setRows(res.data || []); setTotal(res.total || 0);
     } catch (e) {
       setError(e.response?.data?.error || e.message || 'Failed to load call history');
     } finally { setLoading(false); }
-  }, [page, agent, dir, from, to, search, hasRec]);
+  }, [page, agent, dir, from, to, search, hasRec, scored]);
 
   useEffect(() => { load(); }, [load]);
   const totalPages = Math.max(1, Math.ceil(total / LIMIT));
@@ -71,7 +122,7 @@ export default function CallHistoryReport() {
   const setHold = (uuid, legalHold) =>
     setRows((rs) => rs.map((r) => (r.call_uuid === uuid && r.recording ? { ...r, recording: { ...r.recording, legalHold } } : r)));
   const callerOf = (c) => (c.direction === 'outbound' ? c.dnis : (c.caller_name || c.ani || 'anonymous caller'));
-  const COLS = 9;
+  const COLS = 10;
 
   return (
     <div className="max-w-6xl">
@@ -96,6 +147,11 @@ export default function CallHistoryReport() {
           <input className="field-input w-48 pl-8" placeholder="Search number…" aria-label="Search caller or number"
             value={searchInput} onChange={e => setSearchInput(e.target.value)} />
         </form>
+        <select className="field-input w-auto" value={scored} onChange={reset(setScored)} aria-label="Score">
+          <option value="">Score: any</option>
+          <option value="scored">Scored</option>
+          <option value="unscored">Not scored</option>
+        </select>
         <button type="button" aria-pressed={hasRec}
           className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm transition-colors
             focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50
@@ -115,7 +171,9 @@ export default function CallHistoryReport() {
           </div>
         ) : rows.length === 0 ? (
           <EmptyState icon={PhoneCall} title="No calls"
-            body={hasRec ? 'No calls with a recording match the selected filters.' : 'No calls match the selected filters.'} />
+            body={scored === 'scored' ? 'No scored calls match the selected filters.'
+              : scored === 'unscored' ? 'No unscored calls match the selected filters.'
+              : hasRec ? 'No calls with a recording match the selected filters.' : 'No calls match the selected filters.'} />
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -130,6 +188,7 @@ export default function CallHistoryReport() {
                   <th className="th">Wait</th>
                   <th className="th">Talk</th>
                   <th className="th">Disposition</th>
+                  <th className="th">Score</th>
                 </tr>
               </thead>
               <tbody>
@@ -162,6 +221,7 @@ export default function CallHistoryReport() {
                     <td className="td text-ink-dim dark:text-ink-faint tabular-nums">{fmtDur(c.wait_seconds)}</td>
                     <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(c.talk_seconds)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.disposition || '—'}</td>
+                    <td className="td whitespace-nowrap"><QualityCell c={c} playable={playable} /></td>
                   </tr>
                   {isOpen && (
                     <tr className="border-b border-border">
@@ -178,6 +238,7 @@ export default function CallHistoryReport() {
             </table>
             <p className="px-4 py-2 text-xs text-ink-dim border-t border-border">
               “—” in the first column = no recording: the queue does not record, nobody answered, or the recording is past the keep period.
+              Score: 85 % and above green, 70–84 % plain, below 70 % amber, critical fail red. Only answered queue calls with an agent can be scored, never your own.
             </p>
           </div>
         )}

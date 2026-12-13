@@ -1,6 +1,8 @@
 // Activity log (M2 Part B): one plain-language sentence per recorded change.
 // Admin's words, not field names (TASTE). Unknown actions fall back to a readable form.
 
+import { QUALITY_SENTENCES } from './quality.js';
+
 const q = (v) => (v == null || v === '' ? '' : `"${v}"`);
 const list = (arr) => (Array.isArray(arr) && arr.length ? arr.join(', ') : 'none');
 const onOff = (b) => (b ? 'on' : 'off');
@@ -13,6 +15,7 @@ const PERMISSION_WORDS = {
   manage_business_hours: 'manage business hours',
   view_caller_id: 'see full caller ID',
   view_activity_log: 'view activity log',
+  evaluate_calls: 'evaluate calls',
 };
 const perms = (arr) => list((arr || []).map((p) => PERMISSION_WORDS[p] || p));
 
@@ -103,6 +106,8 @@ const SENTENCES = {
   monitor_barge:   (r) => `Joined (barged into) a call${ofAgent(r)}${failed(r)}`,
   monitor_stop:    (r) => `${r.result === 'phone leg ended' ? 'Listening ended (phone hung up or call over)' : 'Stopped listening'} — call${ofAgent(r)}${failed(r)}`,
   monitor_refused: (r) => `Listening refused${ofAgent(r)}: ${r.result || 'no reason given'}`,
+  // QM1 quality scoring (forms, evaluations, disputes)
+  ...QUALITY_SENTENCES,
   force_hangup:         (r) => `Ended a call${r.new_value?.agent_id ? ` of agent ${r.new_value.agent_id}` : ''} (force hang-up)${r.result && r.result !== 'ok' ? ` — ${r.result}` : ''}`,
 };
 

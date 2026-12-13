@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 
 const m = vi.hoisted(() => ({
   role: 'admin',
@@ -44,7 +45,8 @@ const setValue = (el, v) => act(async () => {
   el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 });
 async function render(Comp, props = {}) {
-  await act(async () => root.render(createElement(Comp, props)));
+  // MemoryRouter: Call History links to the quality pages (QM1).
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(Comp, props))));
   await flush();
 }
 
