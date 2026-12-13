@@ -256,6 +256,43 @@ describe('own call: no change of the score after it exists (security review)', (
   });
 });
 
+describe('evaluation summary "mine" and audit call context (QM1 finishing round)', () => {
+  const ev = (o = {}) => ({ id: '7', call_uuid: CALL_SALES, call_started_at: '2026-12-12T09:58:00Z', agent_id: 'agent_1001',
+    agent_name: 'Vikram N', queue_name: 'sales', status: 'disputed', evaluator_id: 2, evaluator_name: 'sup1',
+    submitted_at: '2026-12-12T11:00:00Z', score: '66.00', raw_score: '66.00', critical_fail: false, overall_comment: 'ok',
+    form_id: 1, form_version_id: 1, form_name: 'F', version: 1, definition: { sections: [] }, ...o });
+  const context = { call_uuid: CALL_SALES, call_started_at: '2026-12-12T09:58:00.000Z', agent_id: 'agent_1001', agent_name: 'Vikram N', queue: 'sales' };
+  it('mine is true only for the evaluator (by user id, not by name)', async () => {
+    db.evals['7'] = ev();
+    expect((await call('GET', '/api/quality/evaluations/7', staff(2))).body.mine).toBe(true);
+    expect((await call('GET', '/api/quality/evaluations/7', staff(1))).body.mine).toBe(false);
+    db.evals['7'] = ev({ evaluator_name: 'admin' });                    // same name as user 1, other evaluator id
+    expect((await call('GET', '/api/quality/evaluations/7', staff(1))).body.mine).toBe(false);
+  });
+  it('dispute answer audit names the call (start time, agent name and id, queue); no reply text', async () => {
+    db.evals['7'] = ev();
+    await call('POST', '/api/quality/evaluations/7/dispute-reply', staff(1), { reply: 'Score stays, sorry', outcome: 'score_stays' });
+    const a = vi.mocked(writeAudit).mock.calls.at(-1)[0];
+    expect(a.action).toBe('QM_DISPUTE_ANSWERED');
+    expect(a.newValue).toMatchObject(context);
+    expect(JSON.stringify(a)).not.toContain('Score stays, sorry');
+  });
+  it('agent dispute audit names the call; the dispute reason stays out of the log', async () => {
+    db.evals['7'] = ev({ status: 'submitted' });
+    const r = await call('POST', '/api/agent-desk/evaluations/7/dispute', agentTok('agent_1001'), { reason: 'Not fair at all' });
+    expect(r.status).toBe(200);
+    const a = vi.mocked(writeAudit).mock.calls.at(-1)[0];
+    expect(a).toMatchObject({ action: 'QM_EVALUATION_DISPUTED', newValue: { ...context, status: 'disputed', score: 66 } });
+    expect(JSON.stringify(a)).not.toContain('Not fair');
+  });
+  it('agent acknowledge returns the call columns it logs', async () => {
+    db.evals['7'] = ev({ status: 'submitted' });
+    await call('POST', '/api/agent-desk/evaluations/7/acknowledge', agentTok('agent_1001'));
+    const upd = db.log.find((x) => /UPDATE qm_evaluations e SET status = 'acknowledged'/.test(x));
+    expect(upd).toMatch(/RETURNING e\.id, e\.score, e\.call_uuid, e\.call_started_at, e\.agent_id, e\.queue_name,[\s\S]*AS agent_name/);
+  });
+});
+
 describe('report export view (security review)', () => {
   it('prototype keys and repeated view params are 400 INVALID, not 500', async () => {
     for (const v of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {

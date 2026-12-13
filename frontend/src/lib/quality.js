@@ -213,6 +213,26 @@ const callOf = (v) => {
   const bits = [v?.queue, v?.agent_id ? `agent ${v.agent_id}` : null].filter(Boolean);
   return bits.length ? ` (${bits.join(', ')})` : '';
 };
+/** "09:58" — or "12 Dec 09:58" when the call was on another day than the log entry. */
+export function callClock(iso, at) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return null;
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const ref = at ? new Date(at) : null;
+  const sameDay = ref && !Number.isNaN(ref.getTime()) && ref.toDateString() === d.toDateString();
+  return sameDay ? hm : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hm}`;
+}
+/**
+ * "evaluation of call 09:58 (SAPAPPS, Vikram N)" when the entry carries the call start time;
+ * older entries (no call_started_at) keep "evaluation #41" plus whatever they carry.
+ */
+const evaluationOf = (r, v, { legacyCall = false } = {}) => {
+  const clock = callClock(v?.call_started_at, r.at ?? r.created_at);
+  if (!clock) return `evaluation #${r.entity_id}${legacyCall ? ` of a call${callOf(v)}` : ''}`;
+  const who = v.agent_name || (v.agent_id ? `agent ${v.agent_id}` : null);
+  const bits = [v.queue, who].filter(Boolean);
+  return `evaluation of call ${clock}${bits.length ? ` (${bits.join(', ')})` : ''}`;
+};
 const formName = (r) => r.new_value?.name || r.old_value?.name;
 const formRef = (r) => (formName(r) ? `"${formName(r)}"` : `#${r.entity_id}`);
 const yesNo = (b) => (b ? 'yes' : 'no');
@@ -236,12 +256,12 @@ export const QUALITY_SENTENCES = {
   },
   QM_FORM_RETIRED:   (r) => `Retired quality form ${formRef(r)} (scored calls keep it; queues using it now use the default form)`,
   QM_FORM_DELETED:   (r) => `Quality form ${formRef(r)} removed (never published)`,
-  QM_EVALUATION_SUBMITTED: (r) => `Submitted evaluation #${r.entity_id} of a call${callOf(r.new_value)} · ${scoreOf(r.new_value)}`,
-  QM_EVALUATION_EDITED: (r) => `Edited evaluation #${r.entity_id} · ${historyText({ action: 'QM_EVALUATION_EDITED', oldValue: r.old_value, newValue: r.new_value }).replace(/^edited · /, '')}`,
-  QM_EVALUATION_DELETED: (r) => `Deleted evaluation #${r.entity_id}${callOf(r.old_value)} · was ${pct(r.old_value?.score)}${r.new_value?.reason ? ` · reason: ${r.new_value.reason}` : ''}`,
-  QM_EVALUATION_ACKNOWLEDGED: (r) => `Acknowledged evaluation #${r.entity_id} · ${pct(r.new_value?.score)}`,
-  QM_EVALUATION_DISPUTED: (r) => `Disputed evaluation #${r.entity_id} · ${pct(r.new_value?.score)}`,
-  QM_DISPUTE_ANSWERED: (r) => `Answered the dispute on evaluation #${r.entity_id} · ${historyText({ action: 'QM_DISPUTE_ANSWERED', oldValue: r.old_value, newValue: r.new_value }).replace(/^answered the dispute · /, '')}`,
+  QM_EVALUATION_SUBMITTED: (r) => `Submitted ${evaluationOf(r, r.new_value, { legacyCall: true })} · ${scoreOf(r.new_value)}`,
+  QM_EVALUATION_EDITED: (r) => `Edited ${evaluationOf(r, r.new_value)} · ${historyText({ action: 'QM_EVALUATION_EDITED', oldValue: r.old_value, newValue: r.new_value }).replace(/^edited · /, '')}`,
+  QM_EVALUATION_DELETED: (r) => `Deleted ${r.old_value?.call_started_at ? evaluationOf(r, r.old_value) : `evaluation #${r.entity_id}${callOf(r.old_value)}`} · was ${pct(r.old_value?.score)}${r.new_value?.reason ? ` · reason: ${r.new_value.reason}` : ''}`,
+  QM_EVALUATION_ACKNOWLEDGED: (r) => `Acknowledged ${evaluationOf(r, r.new_value)} · ${pct(r.new_value?.score)}`,
+  QM_EVALUATION_DISPUTED: (r) => `Disputed ${evaluationOf(r, r.new_value)} · ${pct(r.new_value?.score)}`,
+  QM_DISPUTE_ANSWERED: (r) => `Answered the dispute on ${r.new_value?.call_started_at ? 'the ' : ''}${evaluationOf(r, r.new_value)} · ${historyText({ action: 'QM_DISPUTE_ANSWERED', oldValue: r.old_value, newValue: r.new_value }).replace(/^answered the dispute · /, '')}`,
 };
 
 // ── Form builder helpers ─────────────────────────────────────────────────────

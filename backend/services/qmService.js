@@ -468,14 +468,21 @@ const EV_SELECT = `
     JOIN qm_form_versions v ON v.id = e.form_version_id
     LEFT JOIN agents a ON a.agent_id = e.agent_id`;
 
-function evSummary(e) {
+/** `mine` = the current user is the evaluator (the portal uses it to find "my draft"). */
+function evSummary(e, userId) {
   return {
     id: Number(e.id), callUuid: e.call_uuid, agentId: e.agent_id, agentName: e.agent_name ?? null, queue: e.queue_name,
     callStartedAt: iso(e.call_started_at), formId: e.form_id, formName: e.form_name, version: e.version,
-    evaluatorName: e.evaluator_name, status: e.status, score: num(e.score), criticalFail: Boolean(e.critical_fail),
+    evaluatorName: e.evaluator_name, mine: userId != null && Number(e.evaluator_id) === Number(userId),
+    status: e.status, score: num(e.score), criticalFail: Boolean(e.critical_fail),
     submittedAt: iso(e.submitted_at), disputeOpen: Boolean(e.dispute_open),
   };
 }
+
+/** Which call an evaluation is about, in every QM_EVALUATION_* / QM_DISPUTE_ANSWERED audit payload
+ *  (Activity Log: "Submitted evaluation of call 09:58 (SAPAPPS, Vikram N) · 66 %"). No comment texts. */
+const callContext = (e) => ({ call_uuid: e.call_uuid, call_started_at: iso(e.call_started_at), agent_id: e.agent_id,
+  agent_name: e.agent_name ?? null, queue: e.queue_name });
 
 export async function callForScoring(user, callUuid, db = query) {
   if (!user?.canView) throw noPermission();
@@ -502,7 +509,7 @@ export async function callForScoring(user, callUuid, db = query) {
     canEvaluate: reason === null, reason,
     suggestedForm: suggested,
     forms: await publishedForms(db),
-    evaluations: evs.map(evSummary),
+    evaluations: evs.map((e) => evSummary(e, user.id)),
   };
 }
 
@@ -621,7 +628,7 @@ export async function createEvaluation(user, body, { tx = withTransaction, audit
   }
   if (submit) {
     await audit({ ...actorOf(user), action: 'QM_EVALUATION_SUBMITTED', entityType: 'qm_evaluation', entityId: evId,
-      newValue: { call_uuid: call.call_uuid, agent_id: call.agent_id, queue: call.queue_name, form: form.name,
+      newValue: { ...callContext({ ...call, call_started_at: call.start_time }), form: form.name,
         version: form.version, score: sc.score, critical_fail: sc.criticalFail } });
   }
   return getEvaluation(user, evId, db);
@@ -671,7 +678,7 @@ export async function getEvaluation(user, id, db = query) {
   const dispute = disputes[0] || null;
   const own = isOwnCall(user, e.agent_id);
   return {
-    ...evSummary(e),
+    ...evSummary(e, user.id),
     form: { id: e.form_id, name: e.form_name, versionId: e.form_version_id, version: e.version, currentVersion: e.current_version },
     evaluator: { id: e.evaluator_id, name: e.evaluator_name },
     wouldHaveBeen: e.critical_fail ? num(e.raw_score) : null,
@@ -735,12 +742,12 @@ export async function updateEvaluation(user, id, body, { tx = withTransaction, a
   const { e, sc } = res;
   if (res.submitting) {
     await audit({ ...actorOf(user), action: 'QM_EVALUATION_SUBMITTED', entityType: 'qm_evaluation', entityId: e.id,
-      newValue: { call_uuid: e.call_uuid, agent_id: e.agent_id, queue: e.queue_name, form: e.form_name,
+      newValue: { ...callContext(e), form: e.form_name,
         version: e.version, score: sc.score, critical_fail: sc.criticalFail } });
   } else if (!res.wasDraft) {
     await audit({ ...actorOf(user), action: 'QM_EVALUATION_EDITED', entityType: 'qm_evaluation', entityId: e.id,
       oldValue: { score: num(e.score), critical_fail: Boolean(e.critical_fail), answers: res.changes.map((c) => ({ question: c.question, value: c.old })) },
-      newValue: { score: sc.score, critical_fail: sc.criticalFail, answers: res.changes.map((c) => ({ question: c.question, value: c.new, ...(c.comment_changed ? { comment_changed: true } : {}) })),
+      newValue: { ...callContext(e), score: sc.score, critical_fail: sc.criticalFail, answers: res.changes.map((c) => ({ question: c.question, value: c.new, ...(c.comment_changed ? { comment_changed: true } : {}) })),
         ...(res.commentChanged ? { overall_comment_changed: true } : {}), ...(reason ? { reason } : {}) } });
   }
   return getEvaluation(user, e.id, db);
@@ -766,7 +773,7 @@ export async function deleteEvaluation(user, id, body, { tx = withTransaction, a
   });
   if (!r.hard) {
     await audit({ ...actorOf(user), action: 'QM_EVALUATION_DELETED', entityType: 'qm_evaluation', entityId: r.e.id,
-      oldValue: { status: r.e.status, score: num(r.e.score), agent_id: r.e.agent_id, queue: r.e.queue_name, call_uuid: r.e.call_uuid },
+      oldValue: { ...callContext(r.e), status: r.e.status, score: num(r.e.score) },
       newValue: { deleted: true, reason } });
   }
 }
@@ -797,7 +804,7 @@ export async function listEvaluations(user, q = {}, db = query) {
   const { rows } = await db(`${EV_SELECT} ${where}
      ORDER BY COALESCE(e.submitted_at, e.created_at) DESC, e.id DESC
      LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
-  return { data: rows.map(evSummary), page, limit, total: t[0].total };
+  return { data: rows.map((e) => evSummary(e, user.id)), page, limit, total: t[0].total };
 }
 
 export async function replyDispute(user, id, body, { tx = withTransaction, audit = writeAudit, db = query } = {}) {
@@ -841,7 +848,7 @@ export async function replyDispute(user, id, body, { tx = withTransaction, audit
   });
   await audit({ ...actorOf(user), action: 'QM_DISPUTE_ANSWERED', entityType: 'qm_evaluation', entityId: r.e.id,
     oldValue: { status: 'disputed', score: r.oldScore, ...(r.changes.length ? { answers: r.changes.map((c) => ({ question: c.question, value: c.old })) } : {}) },
-    newValue: { status: 'dispute_answered', outcome: r.outcome, score: r.newScore,
+    newValue: { ...callContext(r.e), status: 'dispute_answered', outcome: r.outcome, score: r.newScore,
       ...(r.changes.length ? { answers: r.changes.map((c) => ({ question: c.question, value: c.new })) } : {}) } });
   return getEvaluation(user, r.e.id, db);
 }
@@ -948,13 +955,15 @@ export async function deskAcknowledge(agentId, id, { db = query, audit = writeAu
   if (!isId(id) || !agentId) throw notFound();
   const { rows } = await db(
     `UPDATE qm_evaluations e SET status = 'acknowledged', acknowledged_at = now()
-      WHERE e.id = $2 AND ${DESK_WHERE} AND e.status = 'submitted' RETURNING e.id, e.score`, [agentId, String(id)]);
+      WHERE e.id = $2 AND ${DESK_WHERE} AND e.status = 'submitted'
+      RETURNING e.id, e.score, e.call_uuid, e.call_started_at, e.agent_id, e.queue_name,
+                (SELECT a.full_name FROM agents a WHERE a.agent_id = e.agent_id) AS agent_name`, [agentId, String(id)]);
   if (!rows[0]) {
     if (!(await deskRow(db, agentId, id))) throw notFound();
     throw new QmError(409, 'This evaluation was already acknowledged or disputed', 'BAD_STATUS');
   }
   await audit({ ...agentActor(agentId), action: 'QM_EVALUATION_ACKNOWLEDGED', entityType: 'qm_evaluation', entityId: rows[0].id,
-    oldValue: { status: 'submitted' }, newValue: { status: 'acknowledged', score: num(rows[0].score) } });
+    oldValue: { status: 'submitted' }, newValue: { ...callContext(rows[0]), status: 'acknowledged', score: num(rows[0].score) } });
   return deskDetail(agentId, id, db);
 }
 
@@ -973,7 +982,7 @@ export async function deskDispute(agentId, id, body, { tx = withTransaction, db 
     return row;
   });
   await audit({ ...agentActor(agentId), action: 'QM_EVALUATION_DISPUTED', entityType: 'qm_evaluation', entityId: e.id,
-    oldValue: { status: 'submitted' }, newValue: { status: 'disputed', score: num(e.score) } });
+    oldValue: { status: 'submitted' }, newValue: { ...callContext(e), status: 'disputed', score: num(e.score) } });
   return deskDetail(agentId, id, db);
 }
 

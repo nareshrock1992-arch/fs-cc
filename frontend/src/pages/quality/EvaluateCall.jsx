@@ -74,7 +74,7 @@ export default function EvaluateCall() {
       const d = await Quality.call(callUuid);
       setData(d);
       // An evaluation to continue: the one in the link, else my own draft on this call.
-      const mineDraft = (d.evaluations || []).find((e) => e.status === 'draft' && e.evaluatorName === user?.username);
+      const mineDraft = (d.evaluations || []).find((e) => e.status === 'draft' && e.mine === true);
       const evId = evalParam || mineDraft?.id;
       if (evId) {
         takeEvaluation(await Quality.evaluation(evId));
@@ -86,7 +86,7 @@ export default function EvaluateCall() {
     } catch (err) {
       setLoadError(apiError(err, 'The call could not be loaded. Try again.'));
     } finally { setLoading(false); }
-  }, [callUuid, evalParam, user?.username, takeEvaluation]);
+  }, [callUuid, evalParam, takeEvaluation]);
   useEffect(() => { load(); }, [load]);
 
   async function pickForm(id) {

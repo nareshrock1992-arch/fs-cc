@@ -155,7 +155,8 @@ d('QM1 quality scoring on a real database', () => {
     await expectErr(qm.createEvaluation(U.sup, { callUuid: CALL(1), answers: [] }), 409, 'ALREADY_SCORED');
     const log = await audits(ids.e1);
     expect(log).toHaveLength(1);
-    expect(log[0]).toMatchObject({ action: 'QM_EVALUATION_SUBMITTED', actor: 'qmt_sup', actor_role: 'supervisor', new_value: { score: 86.5, critical_fail: false } });
+    expect(log[0]).toMatchObject({ action: 'QM_EVALUATION_SUBMITTED', actor: 'qmt_sup', actor_role: 'supervisor', new_value: { score: 86.5, critical_fail: false,
+      agent_id: 'qmt_a1', agent_name: 'Anil K', queue: Q1, call_started_at: ev.callStartedAt } });
     expect(JSON.stringify(log)).not.toContain('Good call');                       // comments stay out of the log
     // critical fail on call 2 (draft first, then submit)
     const dr = await qm.createEvaluation(U.sup, { callUuid: CALL(2), answers: [{ questionId: 'g1', value: 'yes' }] });

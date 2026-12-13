@@ -430,6 +430,20 @@ describe('Evaluate call', () => {
     expect(where()).toBe('/quality/evaluations/12');
   });
 
+  it('opens my own draft by the server "mine" flag, not by matching the evaluator name', async () => {
+    m.evaluation.mockResolvedValue({ ...EV_BASE, id: 12, status: 'draft', overallComment: 'Fine',
+      answers: MOCK_ANSWERS.map((a) => ({ ...a, comment: null, timestampSec: null })) });
+    // Same name as the user but not mine (e.g. a renamed account): not opened.
+    m.call.mockResolvedValue({ ...CALL, evaluations: [{ id: 12, status: 'draft', evaluatorName: 'admin', mine: false }] });
+    await evalAt();
+    expect(m.evaluation).not.toHaveBeenCalled();
+    // mine: true opens it, whatever the name (fresh page).
+    act(() => root.unmount()); root = createRoot(host);
+    m.call.mockResolvedValue({ ...CALL, evaluations: [{ id: 12, status: 'draft', evaluatorName: 'someone', mine: true }] });
+    await evalAt('/quality/calls/u-2');
+    expect(m.evaluation).toHaveBeenCalledWith(12);
+  });
+
   it('admin edit after the lock needs a reason', async () => {
     m.call.mockResolvedValue({ ...CALL, canEvaluate: false, reason: 'already_scored' });
     m.evaluation.mockResolvedValue({ ...EV_BASE, status: 'acknowledged', score: 70, overallComment: 'Ok',

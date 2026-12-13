@@ -125,6 +125,30 @@ describe('history and Activity Log wording (mockup)', () => {
       .toBe('Quality form #3 changed (default form: no → yes)');
     expect(describeActivity({ action: 'QM_EVALUATION_DELETED', entity_id: '9', old_value: { queue: 'Q', agent_id: '1', score: 50 }, new_value: { reason: 'wrong call' } }))
       .toBe('Deleted evaluation #9 (Q, agent 1) · was 50 % · reason: wrong call');
+  });
+  it('Activity Log names the call by start time, queue and agent when the entry carries them', () => {
+    const at = '2026-12-12T09:58:00';
+    const call = { call_started_at: new Date('2026-12-12T09:58:30').toISOString(), queue: 'SAPAPPS', agent_id: '1009', agent_name: 'Vikram N' };
+    expect(describeActivity({ action: 'QM_EVALUATION_SUBMITTED', entity_id: '41', at: '2026-12-12T11:05:00',
+      new_value: { ...call, score: 66, critical_fail: false } }))
+      .toBe('Submitted evaluation of call 09:58 (SAPAPPS, Vikram N) · 66 %');
+    expect(describeActivity({ action: 'QM_EVALUATION_EDITED', entity_id: '41', at, old_value: edited.oldValue, new_value: { ...call, ...edited.newValue } }))
+      .toBe('Edited evaluation of call 09:58 (SAPAPPS, Vikram N) · "Gave correct information" 6 → 5 · total 66 % → 64 %');
+    expect(describeActivity({ action: 'QM_EVALUATION_ACKNOWLEDGED', entity_id: '41', at, new_value: { ...call, score: 64 } }))
+      .toBe('Acknowledged evaluation of call 09:58 (SAPAPPS, Vikram N) · 64 %');
+    expect(describeActivity({ action: 'QM_EVALUATION_DISPUTED', entity_id: '41', at, new_value: { ...call, status: 'disputed', score: 64 } }))
+      .toBe('Disputed evaluation of call 09:58 (SAPAPPS, Vikram N) · 64 %');
+    expect(describeActivity({ action: 'QM_DISPUTE_ANSWERED', entity_id: '41', at, old_value: { score: 64 },
+      new_value: { ...call, outcome: 'score_stays', score: 64 } }))
+      .toBe('Answered the dispute on the evaluation of call 09:58 (SAPAPPS, Vikram N) · score stays (64 %)');
+    expect(describeActivity({ action: 'QM_EVALUATION_DELETED', entity_id: '9', at,
+      old_value: { ...call, agent_name: null, score: 50 }, new_value: { reason: 'wrong call' } }))
+      .toBe('Deleted evaluation of call 09:58 (SAPAPPS, agent 1009) · was 50 % · reason: wrong call');
+    // A call on another day than the log entry shows its date too.
+    expect(describeActivity({ action: 'QM_EVALUATION_SUBMITTED', entity_id: '41', at: '2026-12-14T08:00:00', new_value: { ...call, score: 66 } }))
+      .toMatch(/^Submitted evaluation of call (12 Dec|Dec 12) 09:58 \(SAPAPPS, Vikram N\) · 66 %$/);
+    // Older entries without the call start time keep the previous wording.
+    expect(describeActivity({ action: 'QM_EVALUATION_ACKNOWLEDGED', entity_id: '41', new_value: { score: 64 } })).toBe('Acknowledged evaluation #41 · 64 %');
     expect(describeActivity({ action: 'USER_PERMISSIONS_SET', entity_id: 'sup1', new_value: { permissions: ['evaluate_calls'] } }))
       .toBe('User sup1 may now: evaluate calls');
   });
