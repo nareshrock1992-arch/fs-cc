@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import CurrentBreakPanel from '../components/CurrentBreakPanel.jsx';
 import CallHistory from '../components/CallHistory.jsx';
@@ -26,9 +26,13 @@ import { shortcutFor, allowedActions } from '../shortcuts/shortcuts.js';
 import { startRingAlert } from '../alerts/ringAlert.js';
 import RingAlertOffer from '../alerts/RingAlertOffer.jsx';
 import { api } from '../api/client.js';
+import { useNewEvaluationCount } from '../quality/useNewEvaluationCount.js';
 import {
   CustomerPanel, QueueSummary, ActivityStrip, NotReachableBanner,
 } from './ContextPanels.jsx';
+
+// QM1 "My evaluations": its own chunk, loaded only when the agent opens Quality.
+const QualityPage = lazy(() => import('../quality/QualityPage.jsx'));
 
 /**
  * Desk — the whole Agent Desktop layout (presentation only).
@@ -65,6 +69,11 @@ export default function Desk({ phone, data, actions, theme, nav }) {
     sip: phone?.state?.call || null,
     phoneSignedIn: phone?.state?.registration === 'registered',
   });
+  // QM1 rail count: asked on desk load and when idle again; never during a call.
+  const qualityCount = useNewEvaluationCount({ busy: Boolean(result.interaction) || callOnPhone });
+  const railNav = nav.map((n) => (n.key === 'quality'
+    ? { ...n, badge: qualityCount.count ?? 0, badgeLabel: (c) => `${c} new evaluation${c === 1 ? '' : 's'}` }
+    : n));
   // Desk-phone agents (EXTERNAL_PBX, gateway, not enabled) get no phone lamp at all.
   const phoneLamp = usesBrowserPhone && presence.key !== PHONE.HIDDEN
     ? { level: presence.level, label: presence.detail }
@@ -149,7 +158,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
       lamps={lamps}
       theme={theme}
       onLogout={onLogout}
-      nav={nav}
+      nav={railNav}
       activeView={view}
       onNavigate={setView}
       aside={context}
@@ -251,6 +260,11 @@ export default function Desk({ phone, data, actions, theme, nav }) {
 
       {view === 'calls' && <CallHistory />}
       {view === 'breaks' && <BreakHistory breakCodes={breakCodes} />}
+      {view === 'quality' && (
+        <Suspense fallback={<p role="status" className="text-sm text-ink-dim p-4">Loading your evaluations…</p>}>
+          <QualityPage onNewCount={qualityCount.set} />
+        </Suspense>
+      )}
 
       <p className="text-[0.6875rem] text-ink-faint text-center pt-2">
         <button type="button" className="underline-offset-2 hover:underline hover:text-ink-dim" onClick={() => setHelpOpen(true)}>Keyboard shortcuts (?)</button>
