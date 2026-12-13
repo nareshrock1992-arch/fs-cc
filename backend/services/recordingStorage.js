@@ -29,8 +29,9 @@ import { config } from '../config/index.js';
 //   isReadable()     → boolean (the storage can be read at all)
 //   describe()       → { name, configured, location }   location = plain words, never a secret
 //
-// Local keys are the rel_path of a call_recordings row ("cc/<uuid>.wav", also checked
-// by a database CHECK constraint). A key is resolved and checked to stay inside
+// A row's key is its stored object_key (rel_path for rows from before CN-8): callers
+// use recordingKeyOf(row), never rel_path directly. Local keys look like "cc/<uuid>.wav"
+// (rel_path is also checked by a database CHECK constraint; object_key is checked here). A key is resolved and checked to stay inside
 // <FS_RECORDING_DIR>/cc (no "..", no symlinks, regular .wav files only) and opened
 // with O_NOFOLLOW, exactly as M5 did. Full paths never leave this module except
 // through checkRecordingPath (kept for the M5 tests and callers).
@@ -41,6 +42,9 @@ export const DEFAULT_STORAGE = 'local';
 export const KNOWN_STORAGES = ['local'];
 export const PLANNED_STORAGES = ['s3'];
 const REL_PATH_RE = /^cc\/[A-Za-z0-9-]+\.wav$/;
+
+/** The storage key of a call_recordings row: object_key, or rel_path for older rows. */
+export const recordingKeyOf = (rec) => rec?.object_key ?? rec?.rel_path ?? null;
 
 /** RECORDING_STORAGE value → provider name ('' / unset = local). Lower case, trimmed. */
 export function storageNameOf(value) {

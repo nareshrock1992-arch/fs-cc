@@ -142,18 +142,37 @@ Where recordings are kept is a setting (CN-8, brief `FS-ENGINEERING/feature-brie
 
 - All file work happens in one module, `backend/services/recordingStorage.js` (provider
   interface: `stat`, `openRead`, `sha256`, `remove`, `exists`, `isReadable`, `describe`).
-  Recording service, API, clean-up and System health only use that interface; a test fails if
-  another recording module touches the file system again. The local provider keeps the M5
+  Recording service, API, clean-up and System health only use that interface; a source-scan
+  test fails if any backend file other than `recordingStorage.js` hands a recording path to the
+  file system. `recordingService.js` does not re-export the full-path helpers. The local provider keeps the M5
   path guard, opens files without following symlinks (`O_NOFOLLOW`) and serves Range requests
   from the one opened file.
 - Each `call_recordings` row remembers its storage: columns `storage` (default `local`) and
-  `object_key` (migration 025; for local rows `object_key` = `rel_path`). The local provider
-  reads `rel_path`, which the database also checks. The clean-up only touches rows of the
+  `object_key` (migration 025; for local rows `object_key` = `rel_path`). Playing and the
+  clean-up ask the storage for the row's stored key (`object_key`, or `rel_path` for older rows
+  without one). The local provider checks that key exactly like `rel_path` (`cc/<name>.wav`,
+  resolved with realpath inside `<FS_RECORDING_DIR>/cc`, no symlinks); a bad key is refused
+  (not played, not deleted). The clean-up only touches rows of the
   configured storage, and a row kept in another storage is never opened with this one, so a
   later switch does not break or delete old recordings.
+- Files FreeSWITCH writes while the storage is **not** set up (unknown `RECORDING_STORAGE`) get no
+  `call_recordings` row: they are not listed, not played and not cleaned up, and they stay on the
+  disk in `<FS_RECORDING_DIR>/cc` until the storage is fixed. Rows are not created for them
+  afterwards; remove such files by hand if they are not needed (watch the disk in System health).
 - `GET /api/settings/recording` returns `storage: { name, configured, location }` (`location` is
   plain words, e.g. "this server's disk", never a path or secret). The Call recording page shows
   "Stored on: this server's disk (local)".
+
+### Step 2 (S3) design notes
+
+- The provider is chosen **per row** by `row.storage`, not only by the current setting: a row
+  with `storage = 'local'` is read by the local provider, a row with `storage = 's3'` by the S3
+  provider. Step 1 only has the local provider and answers 503 for rows of another storage.
+- The S3 provider reads `object_key` only, and validates it (fixed prefix and file-name pattern,
+  no `..`, no absolute keys) before any call; bucket and credentials come from env, never the row.
+- After a switch to S3, local rows keep working: they are still played from the local disk and
+  cleaned up by the local provider, as long as `FS_RECORDING_DIR` stays mounted. No copy or
+  migration of old files is needed for the switch.
 
 ## System health
 

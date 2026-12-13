@@ -2,10 +2,10 @@ import { pipeline } from 'node:stream';
 import { pool, query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import {
-  isCallUuid, loadRecordingFor, openRecording, parseRange,
+  isCallUuid, loadRecordingFor, parseRange,
   getRecordingTickets, recordingSummary, getRecordingDir,
 } from '../services/recordingService.js';
-import { recordingStorageFor } from '../services/recordingStorage.js';
+import { recordingStorageFor, recordingKeyOf, openRecording } from '../services/recordingStorage.js';
 import { KEEP_DAYS_KEY, LAST_CLEANUP_KEY, DEFAULT_KEEP_DAYS, keepDaysOf, readSetting } from '../services/recordingCleanup.js';
 import { NOTICE_ON_MOVE_KEY, noticeOnMoveOf, requestRecordingRefresh } from '../services/recordingFileService.js';
 
@@ -70,7 +70,7 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
     if (unavailableFor(store, rec)) return storageUnavailable(res);
     // Opened once through the storage (path guard, no symlinks followed for local files);
     // `size` is that of the opened file, so Range answers always match the bytes sent.
-    const h = await store.openRead(rec.rel_path);
+    const h = await store.openRead(recordingKeyOf(rec));
     if (!h.ok) {
       if (h.reason === 'unsafe') console.warn(`[recording] recording #${rec.id}: path not allowed, not served`);
       return notFound(res);

@@ -1,7 +1,7 @@
 import { pool, query } from '../db/pool.js';
 import { writeAudit } from './auditService.js';
 import { getRecordingDir } from './recordingService.js';
-import { recordingStorageFor } from './recordingStorage.js';
+import { recordingStorageFor, recordingKeyOf } from './recordingStorage.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 — nightly clean-up of old recordings (in-process, no cron needed).
@@ -62,7 +62,7 @@ export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl, st
   for (;;) {
     // Only rows kept in THIS storage (CN-8): a row of another storage is never touched here.
     const { rows } = await db(
-      `SELECT id, call_uuid, rel_path, size_bytes FROM call_recordings
+      `SELECT id, call_uuid, rel_path, object_key, size_bytes FROM call_recordings
         WHERE deleted_at IS NULL AND legal_hold = false AND id > $2
           AND created_at < $3::timestamptz - make_interval(days => $1)
           AND storage = $4
@@ -71,7 +71,7 @@ export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl, st
     for (const r of rows) {
       lastId = Number(r.id);
       try {
-        const st = await store.stat(r.rel_path);
+        const st = await store.stat(recordingKeyOf(r));
         if (!st.ok && st.reason === 'missing') {
           await db(`UPDATE call_recordings SET deleted_at = now(), delete_reason = 'file_missing' WHERE id = $1 AND deleted_at IS NULL AND legal_hold = false`, [r.id]);
           missing += 1;
@@ -85,7 +85,7 @@ export async function purgeExpired({ db, baseDir = getRecordingDir(), fsImpl, st
         if (!upd[0]) continue;
         // remove() checks the path again (regular .wav inside cc/ only); already gone counts as deleted.
         let rm;
-        try { rm = await store.remove(r.rel_path); } catch (err) { rm = { ok: false, err }; }
+        try { rm = await store.remove(recordingKeyOf(r)); } catch (err) { rm = { ok: false, err }; }
         if (!rm.ok) {
           await db(`UPDATE call_recordings SET deleted_at = NULL, delete_reason = NULL WHERE id = $1`, [r.id]);
           throw rm.err || new Error(`not deleted (${rm.reason})`);

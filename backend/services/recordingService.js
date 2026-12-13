@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config/index.js';
 import { query } from '../db/pool.js';
-import { REC_SUBDIR, checkRecordingPath, openRecording, sha256File, recordingStorageFor } from './recordingStorage.js';
+import { REC_SUBDIR, recordingStorageFor } from './recordingStorage.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // M5 call recording — finding, checking and serving recording files.
@@ -24,8 +24,8 @@ import { REC_SUBDIR, checkRecordingPath, openRecording, sha256File, recordingSto
 // keeps the M5 path guard, the no-symlink opening and the sha256 exactly as before.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The M5 path guard and file helpers live in recordingStorage.js (re-exported for callers and tests).
-export { REC_SUBDIR, checkRecordingPath, openRecording, sha256File };
+// The M5 path guard and file helpers live in recordingStorage.js (not re-exported:
+// full paths stay inside that module).
 export const MIN_WAV_BYTES = 44;              // a wav header without any sound
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -262,7 +262,7 @@ export async function loadRecordingFor(userId, callUuid, { db = query, adminOnly
   if (!user || (user.role !== 'admin' && user.role !== 'supervisor')) return null;
   if (adminOnly && user.role !== 'admin') return null;
   const { rows } = await db(
-    `SELECT r.id, r.call_uuid, COALESCE(r.queue_name, c.queue_name) AS queue_name, r.rel_path, r.storage, r.size_bytes,
+    `SELECT r.id, r.call_uuid, COALESCE(r.queue_name, c.queue_name) AS queue_name, r.rel_path, r.object_key, r.storage, r.size_bytes,
             r.duration_s, r.sha256, r.legal_hold, r.deleted_at, c.end_time
        FROM call_recordings r JOIN calls c ON c.call_uuid = r.call_uuid
       WHERE r.call_uuid = $1`, [callUuid]);

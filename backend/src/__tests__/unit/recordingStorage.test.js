@@ -8,7 +8,7 @@
  * Run: cd backend && npx vitest run src/__tests__/unit/recordingStorage.test.js
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import { promises as fsp, readFileSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from 'node:fs';
+import { promises as fsp, readFileSync, readdirSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -51,6 +51,70 @@ describe('source scan: file access to recordings only in recordingStorage.js', (
       expect(s.match(FS_CALL) || [], `${rel} calls the file system`).toEqual([]);
       expect(s, `${rel} opens files itself`).not.toMatch(/\bfh\.(createReadStream|read|close)\b|O_NOFOLLOW/);
     });
+
+  // Whole backend: no file outside recordingStorage.js hands a recording path to the file system.
+  // A "recording path" = an fs call whose arguments mention the recordings folder or a row key
+  // (unrelated fs use, e.g. the .rec notice files in CC_HOURS_DIR, is not flagged).
+  const FS_ANY = /\b(?:fsp|fsImpl|fs|fsPromises|promises)\.[A-Za-z]+\s*\(|\b(?:readFileSync|writeFileSync|existsSync|statSync|lstatSync|unlinkSync|rmSync|openSync|createReadStream|createWriteStream|realpathSync|readdirSync|accessSync)\s*\(/g;
+  const REC_REF = /recDir|ccDir|getRecordingDir|recordings\??\.dir|FS_RECORDING_DIR|REC_SUBDIR|rel_?[Pp]ath|object_?[Kk]ey|relPathFor|recordingKeyOf|['"`]cc\//;
+  /** fs calls in source text whose argument list (up to the matching parenthesis) mentions a recording path. */
+  const recordingFsCalls = (text) => {
+    const hits = [];
+    for (const m of text.matchAll(FS_ANY)) {
+      let depth = 1, i = m.index + m[0].length;
+      for (; i < text.length && depth > 0; i += 1) { if (text[i] === '(') depth += 1; else if (text[i] === ')') depth -= 1; }
+      const args = text.slice(m.index + m[0].length, i - 1);
+      if (REC_REF.test(args)) hits.push(`${m[0]}${args.slice(0, 80)})`);
+    }
+    return hits;
+  };
+  const backendFiles = (dir = BACKEND, out = []) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (['node_modules', '__tests__', 'tests', 'test', 'coverage', '.git'].includes(ent.name)) continue;
+        backendFiles(full, out);
+      } else if (/\.(m?js|cjs)$/.test(ent.name) && !/\.test\.m?js$/.test(ent.name)) out.push(full);
+    }
+    return out;
+  };
+
+  it('the scanner finds recording-path fs calls and ignores unrelated fs use', () => {
+    expect(recordingFsCalls('await fsp.unlink(path.join(getRecordingDir(), rec.rel_path));')).toHaveLength(1);
+    expect(recordingFsCalls('fs.createReadStream(`${config.recordings.dir}/cc/${u}.wav`)')).toHaveLength(1);
+    expect(recordingFsCalls('const st = await fsImpl.lstat(path.join(base, r.object_key))')).toHaveLength(1);
+    expect(recordingFsCalls('readFileSync(path.join(recDir, "x"))')).toHaveLength(1);
+    expect(recordingFsCalls('for (const e of await fsp.readdir(dir, { withFileTypes: true })) {}')).toEqual([]);
+    expect(recordingFsCalls("await fsp.writeFile(tmp, body, { encoding: 'utf8' })")).toEqual([]);
+    expect(recordingFsCalls("readFileSync(new URL('../package.json', import.meta.url))")).toEqual([]);
+  });
+
+  it('no backend file except recordingStorage.js passes a recording path to the file system', () => {
+    const files = backendFiles();
+    expect(files.length).toBeGreaterThan(20);
+    expect(files.some((f) => f.endsWith(path.join('services', 'recordingService.js')))).toBe(true);
+    const found = {};
+    for (const f of files) {
+      if (f.endsWith(path.join('services', 'recordingStorage.js'))) continue;
+      const hits = recordingFsCalls(readFileSync(f, 'utf8'));
+      if (hits.length) found[path.relative(BACKEND, f)] = hits;
+    }
+    expect(found).toEqual({});
+  });
+
+  it('every module that imports the recording service or storage opens no file handle itself', () => {
+    for (const f of backendFiles()) {
+      if (f.endsWith(path.join('services', 'recordingStorage.js'))) continue;
+      const text = readFileSync(f, 'utf8');
+      if (!/recordingService\.js|recordingStorage\.js/.test(text)) continue;
+      expect(text, path.relative(BACKEND, f)).not.toMatch(/\bfh\.(createReadStream|read|close)\b|O_NOFOLLOW/);
+    }
+  });
+
+  it('recordingService.js no longer re-exports the full-path helpers', () => {
+    for (const name of ['checkRecordingPath', 'openRecording', 'sha256File']) expect(rs[name], name).toBeUndefined();
+    expect(typeof st.checkRecordingPath).toBe('function');
+  });
 
   it('system health reads the recordings folder only through the storage', () => {
     const s = src('services/systemHealthService.js');
@@ -270,6 +334,78 @@ describe('unknown storage: calls unaffected, plain errors', () => {
     const ok = res(); await ctl.makeIssueTicket({ db: db({ ...REC, storage: 'local' }), tickets: () => tickets, storage: () => local })(
       { params: { callUuid: U1 }, body: {}, user: { id: 1 } }, ok);
     expect(ok.body.url).toMatch(new RegExp(`^/api/recordings/${U1}/stream\\?t=`));
+  });
+
+  // ── The stored key (object_key) is what the storage is asked for ──────────
+  it('recordingKeyOf: object_key first, rel_path for older rows', () => {
+    expect(st.recordingKeyOf({ rel_path: 'cc/a.wav', object_key: 'cc/b.wav' })).toBe('cc/b.wav');
+    expect(st.recordingKeyOf({ rel_path: 'cc/a.wav', object_key: null })).toBe('cc/a.wav');
+    expect(st.recordingKeyOf({ rel_path: 'cc/a.wav' })).toBe('cc/a.wav');
+    expect(st.recordingKeyOf(null)).toBeNull();
+  });
+
+  it('loadRecordingFor and the clean-up select object_key', async () => {
+    const d = db();
+    await rs.loadRecordingFor(1, U1, { db: d });
+    expect(d.mock.calls.find(([q]) => /FROM call_recordings r JOIN calls c/.test(q))[0]).toMatch(/r\.object_key/);
+    const base = await recDir('clean-key-select');
+    const cdb = vi.fn(async (sql) => (/system_settings/.test(sql) && /SELECT/.test(sql) ? { rows: [{ value: 1 }] } : { rows: [] }));
+    await cleanup.purgeExpired({ db: cdb, baseDir: base, audit: vi.fn(), log: quiet });
+    expect(cdb.mock.calls.find(([q]) => /FROM call_recordings/.test(q))[0]).toMatch(/\bobject_key\b/);
+  });
+
+  it('play opens the row by object_key (not rel_path)', async () => {
+    const tickets = rs.createRecordingTicketStore();
+    const keys = [];
+    const fake = { ...st.createLocalStorage({ baseDir: '/nonexistent' }), openRead: async (k) => { keys.push(k); return { ok: false, reason: 'missing' }; } };
+    const row = { ...REC, storage: 'local', rel_path: `cc/${U1}.wav`, object_key: `cc/${U2}.wav` };
+    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+    const r = res(); await ctl.makeServe('stream', { db: db(row), tickets: () => tickets, audit: vi.fn(), storage: () => fake })(
+      { params: { callUuid: U1 }, query: { t }, headers: {} }, r);
+    expect(keys).toEqual([`cc/${U2}.wav`]);
+    expect(r.code).toBe(404);
+  });
+
+  it('a bad object_key is refused by the local storage (404, file never opened), even when rel_path is fine', async () => {
+    const base = await recDir('bad-key');
+    writeFileSync(path.join(base, 'cc', `${U1}.wav`), bytes(100));
+    writeFileSync(path.join(base, 'secret.wav'), bytes(100));
+    const openFile = vi.fn(async (full) => st.openRecording(full));
+    const local = st.createLocalStorage({ baseDir: base, openFile });
+    const tickets = rs.createRecordingTicketStore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const bad of ['../secret.wav', 'cc/../secret.wav', `/etc/${U1}.wav`, `cc/${U1}.mp3`, `other/${U1}.wav`]) {
+      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+      const r = res(); await ctl.makeServe('stream', { db: db({ ...REC, storage: 'local', object_key: bad }), tickets: () => tickets, audit: vi.fn(), storage: () => local })(
+        { params: { callUuid: U1 }, query: { t }, headers: {} }, r);
+      expect(r.code, bad).toBe(404);
+      expect(await local.stat(bad), bad).toEqual({ ok: false, reason: 'unsafe' });
+    }
+    warn.mockRestore();
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it('clean-up stats and removes by object_key; a bad object_key is skipped and nothing is deleted', async () => {
+    const base = await recDir('clean-key');
+    writeFileSync(path.join(base, 'cc', `${U1}.wav`), bytes(10));    // rel_path of both rows
+    writeFileSync(path.join(base, 'cc', `${U2}.wav`), bytes(20));    // object_key of row 7
+    writeFileSync(path.join(base, 'secret.wav'), 'keep');
+    const rows = [
+      { id: 7, call_uuid: U2, rel_path: `cc/${U1}.wav`, object_key: `cc/${U2}.wav`, size_bytes: 20 },
+      { id: 8, call_uuid: U1, rel_path: `cc/${U1}.wav`, object_key: '../secret.wav', size_bytes: 10 },
+    ];
+    let served = false;
+    const cdb = vi.fn(async (sql) => {
+      if (/system_settings/.test(sql) && /SELECT/.test(sql)) return { rows: [{ value: 1 }] };
+      if (/FROM call_recordings/.test(sql)) { if (served) return { rows: [] }; served = true; return { rows }; }
+      if (/RETURNING id/.test(sql)) return { rows: [{ id: 1 }] };
+      return { rows: [] };
+    });
+    const out = await cleanup.purgeExpired({ db: cdb, baseDir: base, audit: vi.fn(), log: quiet });
+    expect(out).toMatchObject({ deleted: 1, errors: 1, bytes: 20 });
+    expect(existsSync(path.join(base, 'cc', `${U2}.wav`))).toBe(false);   // removed by its object_key
+    expect(existsSync(path.join(base, 'cc', `${U1}.wav`))).toBe(true);    // rel_path not used
+    expect(readFileSync(path.join(base, 'secret.wav'), 'utf8')).toBe('keep');
   });
 
   it('settings API: storage field for local and for an unknown value', async () => {
