@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   parseFsStatus, parseGateways, gatewayOk, parseMeminfo, parseNetDev, cpuPercent, certInfo,
-  duration, hostPort, runChecks, makeGetSystemHealth, withTimeout, _resetCache,
+  duration, hostPort, runChecks, makeGetSystemHealth, withTimeout, _resetCache, ttsPendingRow,
 } from '../../../services/systemHealthService.js';
 
 const FS_STATUS = `UP 0 years, 6 days, 2 hours, 3 minutes, 4 seconds, 5 milliseconds, 6 microseconds
@@ -195,6 +195,19 @@ describe('runChecks — problems', () => {
     expect(byId(r, 'svc-voice').status).toBe('warn');
     r = await runChecks(deps({ config: { ...baseConfig(), piper: { url: null } } }));
     expect(byId(r, 'svc-voice').status).toBe('off');
+  });
+  it('spoken messages still being made → amber row with the count and next try; none pending → no row', async () => {
+    const next = new Date(Date.now() + 120000).toISOString();
+    let r = await runChecks(deps({ getTtsStatus: () => ({ enabled: true, pending: 9, next_retry_at: next }) }));
+    const row = byId(r, 'tts-pending');
+    expect(row).toMatchObject({ status: 'warn', group: 'services', badge: '9 waiting' });
+    expect(row.text).toBe('9 spoken messages are still being made (voice service is slow). Next try in 2 minutes.');
+    r = await runChecks(deps({ getTtsStatus: () => ({ enabled: true, pending: 0, next_retry_at: null }) }));
+    expect(byId(r, 'tts-pending')).toBeUndefined();
+    r = await runChecks(deps({ config: { ...baseConfig(), piper: { url: null } }, getTtsStatus: () => ({ enabled: true, pending: 3 }) }));
+    expect(byId(r, 'tts-pending')).toBeUndefined();
+    expect(ttsPendingRow({ enabled: true, pending: 1, next_retry_at: null }).text).toBe('1 spoken message is still being made (voice service is slow). It tries again by itself.');
+    expect(ttsPendingRow({ enabled: false, pending: 4 })).toBeNull();
   });
 });
 

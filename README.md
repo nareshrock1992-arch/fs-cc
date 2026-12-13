@@ -251,6 +251,7 @@ Copy `.env.example` to `.env` and set the four starred values.
 | `PIPER_URL` | (empty) | Optional: Piper TTS service from fs-enrs (e.g. `http://127.0.0.1:5000`) for typed queue announcements |
 | `PIPER_VOICE` | `en_US-lessac-medium` | Piper voice |
 | `PIPER_SAMPLE_RATE` | `8000` | Sample rate of the made wav files |
+| `PIPER_TIMEOUT_MS` | `60000` | Longest wait for one phrase; a slower phrase is skipped and retried later |
 
 **Dev-only** (`backend/.env`):
 ```

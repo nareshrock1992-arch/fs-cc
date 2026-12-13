@@ -3,13 +3,15 @@
  * "you are caller number N" (positionAnnouncer).
  * Run: cd backend && npx vitest run src/__tests__/unit/queueAnnouncements.test.js
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   ttsTextError, ttsFileName, positionTexts, positionText, createTtsSync, synthesize, POSITION_MAX,
+  orderTexts, piperUnreachable, TTS_PRIORITY, TIMEOUT_MS,
 } from '../../../services/ttsService.js';
+import { config } from '../../../config/index.js';
 import { waitingOrder, positionFile, createPositionAnnouncer } from '../../../services/positionAnnouncer.js';
 import { renderOverflowFile, DEFAULT_OVERFLOW } from '../../../services/overflowFileService.js';
 
@@ -91,9 +93,118 @@ describe('TTS sync', () => {
     expect(calls).toBe(1);
     expect(s.getStatus()).toMatchObject({ ok: false });
     expect(s.getStatus().error).toMatch(/could not be made yet/);
+    s.stop();
     const off = createTtsSync({ getDir: () => dir, getUrl: () => null, loadTexts: async () => { throw new Error('x'); } });
     await off.syncAll();
     expect(off.getStatus().enabled).toBe(false);
+  });
+});
+
+describe('TTS sync: order, slow phrases, retry (lab 2026-12-12: notice never made)', () => {
+  const tmp = [];
+  const P = TTS_PRIORITY;
+  const mkdir = async () => { const d = await fsp.mkdtemp(path.join(os.tmpdir(), 'cc-tts-')); tmp.push(d); return d; };
+  const name = (t) => `tts_${Buffer.from(t).toString('hex')}.wav`;
+  const SLOW = () => new Error('Piper took longer than 60 s');
+  afterEach(async () => {
+    vi.useRealTimers();
+    for (const d of tmp.splice(0)) await fsp.rm(d, { recursive: true, force: true });
+  });
+
+  it('default timeout is 60 s; PIPER_TIMEOUT_MS is read by the config', () => {
+    expect(TIMEOUT_MS).toBe(60000);
+    if (!process.env.PIPER_TIMEOUT_MS) expect(config.piper.timeoutMs).toBe(60000);
+  });
+  it('orders notices, then overflow, then positions; duplicates once at their most important place', () => {
+    expect(orderTexts([
+      { text: 'Pos 1', priority: P.position }, { text: 'Busy', priority: P.overflow }, 'plain',
+      { text: 'Recorded  call', priority: P.notice }, { text: 'Busy', priority: P.position }, { text: '', priority: P.notice }, null,
+    ])).toEqual(['Recorded call', 'Busy', 'Pos 1', 'plain']);
+  });
+  it('makes the recording notice first even when it is listed last', async () => {
+    const dir = await mkdir(); const made = [];
+    const s = createTtsSync({ getDir: () => dir, getUrl: () => 'http://p', fileName: name, log: quiet,
+      loadTexts: async () => [
+        { text: 'Busy', priority: P.overflow },
+        ...positionTexts('You are number {n}').map((text) => ({ text, priority: P.position })),
+        { text: 'This call may be recorded', priority: P.notice },
+      ],
+      synth: async (t) => { made.push(t); return WAV; } });
+    await s.syncAll();
+    expect(made[0]).toBe('This call may be recorded');
+    expect(made[1]).toBe('Busy');
+    expect(made).toHaveLength(2 + POSITION_MAX);
+    s.stop();
+  });
+  it('one slow phrase does not stop the rest; it is pending and tried again by itself', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const dir = await mkdir(); const tries = [];
+    let slow = true;
+    const s = createTtsSync({ getDir: () => dir, getUrl: () => 'http://p', fileName: name, log: quiet,
+      loadTexts: async () => ['A', 'B', 'C'],
+      synth: async (t) => { tries.push(t); if (t === 'B' && slow) throw SLOW(); return WAV; } });
+    await s.syncAll();
+    expect(tries).toEqual(['A', 'B', 'C']);
+    const st = s.getStatus();
+    expect(st).toMatchObject({ ok: false, pending: 1, made: 2 });
+    expect(Date.parse(st.next_retry_at) - Date.now()).toBe(30000);
+    slow = false;
+    await vi.advanceTimersByTimeAsync(30000);
+    await vi.waitFor(() => expect(s.getStatus()).toMatchObject({ ok: true, pending: 0, made: 3 }));
+    expect(tries).toEqual(['A', 'B', 'C', 'B']);
+    expect(s.getStatus().next_retry_at).toBeNull();
+    expect((await fsp.readdir(path.join(dir, 'sounds'))).sort()).toEqual(['A', 'B', 'C'].map(name).sort());
+  });
+  it('Piper unreachable stops the run; retries back off 30 s, 1, 2, 4, 8 min, then every 10 min; a clean run resets', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const dir = await mkdir(); let calls = 0; let down = true;
+    const s = createTtsSync({ getDir: () => dir, getUrl: () => 'http://p', fileName: name, log: quiet,
+      loadTexts: async () => ['A', 'B'],
+      synth: async () => { calls += 1; if (down) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); return WAV; } });
+    await s.syncAll();
+    expect(calls).toBe(1);
+    const delays = [];
+    for (let i = 0; i < 7; i += 1) {
+      // delay as scheduled at the end of the run (vi.waitFor itself moves fake time a little)
+      const st = s.getStatus(); delays.push(Date.parse(st.next_retry_at) - Date.parse(st.last_run_at));
+      const d = Date.parse(st.next_retry_at) - Date.now();
+      const before = calls;
+      await vi.advanceTimersByTimeAsync(d);
+      await vi.waitFor(() => { expect(calls).toBe(before + 1); expect(s.getStatus().next_retry_at).not.toBeNull(); });
+    }
+    expect(delays).toEqual([30000, 60000, 120000, 240000, 480000, 600000, 600000]);
+    expect(s.getStatus()).toMatchObject({ pending: 2, ok: false });
+    down = false;
+    await vi.advanceTimersByTimeAsync(600000);
+    await vi.waitFor(() => expect(s.getStatus()).toMatchObject({ ok: true, pending: 0, next_retry_at: null }));
+    // back to the first step after a clean run
+    down = true;
+    await fsp.rm(path.join(dir, 'sounds', name('A')));
+    await s.syncAll();
+    expect(Date.parse(s.getStatus().next_retry_at) - Date.now()).toBe(30000);
+    s.stop();
+    expect(s.getStatus().next_retry_at).toBeNull();
+  });
+  it('a save during a waiting retry runs now and does not double up runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const dir = await mkdir(); let active = 0; let maxActive = 0; let fail = true;
+    const s = createTtsSync({ getDir: () => dir, getUrl: () => 'http://p', fileName: name, log: quiet,
+      loadTexts: async () => ['A'],
+      synth: async () => { active += 1; maxActive = Math.max(maxActive, active); await Promise.resolve(); active -= 1;
+        if (fail) throw SLOW(); return WAV; } });
+    await s.syncAll();
+    expect(s.getStatus().next_retry_at).not.toBeNull();
+    fail = false;
+    await Promise.all([s.syncAll(), s.syncAll()]);
+    expect(maxActive).toBe(1);
+    expect(s.getStatus()).toMatchObject({ ok: true, pending: 0, next_retry_at: null });
+  });
+  it('knows when Piper is unreachable vs. slow', () => {
+    expect(piperUnreachable(new Error('fetch failed'))).toBe(true);
+    expect(piperUnreachable(Object.assign(new Error('x'), { cause: { code: 'ECONNREFUSED' } }))).toBe(true);
+    expect(piperUnreachable(new Error('PIPER_URL is not set'))).toBe(true);
+    expect(piperUnreachable(SLOW())).toBe(false);
+    expect(piperUnreachable(new Error('Piper answered HTTP 500'))).toBe(false);
   });
 });
 

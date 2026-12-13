@@ -45,6 +45,9 @@ the queue's callback list, due at the next calling-hours time, at most one open 
 - **Typed text:** set `PIPER_URL` to the Piper TTS service fs-enrs runs (`POST /synthesize`). After a save the portal
   makes the wav files in the background into `CC_HOURS_DIR/sounds/tts_<hash>.wav` (never during a call) and removes
   unused ones. If Piper is down, the text is not played yet and calls go on normally.
+  Recording notices are made first, then overflow messages, then the "caller number N" texts. One phrase may take
+  `PIPER_TIMEOUT_MS` (default 60 s); a slower phrase is skipped and the rest go on. While files are missing the portal
+  tries again by itself (30 s, 1 min, 2 min, ... at most every 10 min); System health shows how many are still being made.
 - **Recordings:** a file name such as `all_agents_busy.wav` in `<sounds_dir>/cc/`.
 - **Position announcement:** every 5 s the portal reads `callcenter_config queue list members`, orders waiting
   callers like mod_callcenter (score), and plays place N with `uuid_displace <uuid> start <file> 0` over the hold

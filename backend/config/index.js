@@ -76,7 +76,7 @@ export const config = {
     url: (process.env.PIPER_URL || '').trim().replace(/\/+$/, '') || null,
     voice: process.env.PIPER_VOICE || 'en_US-lessac-medium',
     sampleRate: Number(process.env.PIPER_SAMPLE_RATE) || 8000,
-    timeoutMs: Number(process.env.PIPER_TIMEOUT_MS) || 30000,
+    timeoutMs: Number(process.env.PIPER_TIMEOUT_MS) || 60000,   // per phrase; a slow Piper can take ~20 s
   },
 
   // M5 call recording. FreeSWITCH's recordings folder ($${recordings_dir}) as the

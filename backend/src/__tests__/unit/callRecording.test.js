@@ -951,7 +951,9 @@ describe('system health: call recording row', () => {
     const rows = [{ name: 'sales@default', recording_notice_text: 'This call is recorded.' }];
     const w1 = await checkRecording({ config, query: q(rows), env: {} });
     expect(w1.status).toBe('warn');
-    expect(w1.text).toMatch(/sales@default: the recording notice cannot be played/);
+    expect(w1.text).toMatch(/^The notice sound for queue sales@default is not ready yet/);
+    const noPiper = await checkRecording({ config: { ...config, piper: { url: null } }, query: q(rows), env: {} });
+    expect(noPiper.text).toMatch(/sales@default: the recording notice cannot be played yet/);
     writeFileSync(path.join(hours, 'sounds', ttsFileName('This call is recorded.', { voice: 'v', sampleRate: 8000 })), 'x');
     expect((await checkRecording({ config, query: q(rows), env: {} })).status).toBe('ok');
     const unreadable = await checkRecording({ config: { ...config, recordings: { dir: path.join(TMP, 'nope') } }, query: q(rows), env: {} });

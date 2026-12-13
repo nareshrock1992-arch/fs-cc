@@ -18,12 +18,23 @@ import { config } from '../config/index.js';
 // cc_overflow.lua and the position announcer look there first, then in
 // <sounds_dir>/cc/ for recorded files. A text whose file is not made yet (Piper
 // down or slow) is simply not played; calls go on as normal.
+//
+// Order: recording notices first (a caller must hear them), then overflow
+// messages, then the "caller number N" texts. A phrase that times out does not
+// stop the rest; Piper unreachable does. A run that leaves files missing is
+// tried again by itself (30 s, 1 min, 2 min, ... at most 10 min) until clean.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const SOUNDS_SUBDIR = 'sounds';
 export const POSITION_MAX = 20;
 export const TEXT_MAX = 300;
 export const DEBOUNCE_MS = 1500;
+export const TIMEOUT_MS = 60000;
+export const RETRY_BASE_MS = 30000;
+export const RETRY_MAX_MS = 10 * 60000;
+/** Lower number = made first. */
+export const TTS_PRIORITY = Object.freeze({ notice: 0, overflow: 1, position: 2 });
+const UNREACHABLE_RE = /PIPER_URL|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|fetch failed/;
 // Letters (any language), digits, spaces and everyday punctuation; {n} for the position.
 const TEXT_RE = /^[\p{L}\p{N}\s.,!?'’:;()\-{}&%+/]+$/u;
 
@@ -57,7 +68,7 @@ export const positionTexts = (template) => (cleanText(template)
 /** One synthesis call. Returns a Buffer (audio/wav). fetchImpl injectable for tests. */
 export async function synthesize(text, {
   url = config.piper?.url, voice = config.piper?.voice, sampleRate = config.piper?.sampleRate,
-  timeoutMs = config.piper?.timeoutMs ?? 30000, fetchImpl = globalThis.fetch,
+  timeoutMs = config.piper?.timeoutMs ?? TIMEOUT_MS, fetchImpl = globalThis.fetch,
 } = {}) {
   if (!url) throw new Error('PIPER_URL is not set');
   const ctrl = new AbortController();
@@ -77,9 +88,28 @@ export async function synthesize(text, {
   } finally { clearTimeout(timer); }
 }
 
+/** Piper cannot be reached at all (vs. one slow or failed phrase). */
+export function piperUnreachable(err) {
+  return UNREACHABLE_RE.test(`${err?.message || ''} ${err?.cause?.code || ''}`);
+}
+
+/**
+ * Texts in the order they are made: by priority (stable), duplicates dropped
+ * (the most important use wins). Items are strings or { text, priority }.
+ */
+export function orderTexts(items) {
+  const list = (items || []).map((it, i) => (typeof it === 'string' || it == null
+    ? { text: cleanText(it), priority: TTS_PRIORITY.position, i }
+    : { text: cleanText(it.text), priority: Number.isFinite(it.priority) ? it.priority : TTS_PRIORITY.position, i }))
+    .filter((x) => x.text);
+  list.sort((a, b) => a.priority - b.priority || a.i - b.i);
+  return [...new Set(list.map((x) => x.text))];
+}
+
 /**
  * Keeps <dir>/sounds in step with the texts the queues use.
- * loadTexts() → string[] of every text in use (already expanded for positions).
+ * loadTexts() → every text in use (already expanded for positions), as strings or
+ * { text, priority } (TTS_PRIORITY; strings count as the lowest priority).
  */
 export function createTtsSync({
   getDir = () => config.hours?.dir,
@@ -89,18 +119,38 @@ export function createTtsSync({
   fileName = (text) => ttsFileName(text),
   log = console,
   debounceMs = DEBOUNCE_MS,
+  retryBaseMs = RETRY_BASE_MS,
+  retryMaxMs = RETRY_MAX_MS,
 } = {}) {
-  const status = { enabled: false, ok: true, pending: 0, made: 0, error: null, last_run_at: null };
+  const status = { enabled: false, ok: true, pending: 0, made: 0, error: null, last_run_at: null, next_retry_at: null };
   let running = null; let again = false; let timer = null;
+  let retryTimer = null; let attempt = 0; let clean = true;
+
+  function clearRetry() {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null; status.next_retry_at = null;
+  }
+
+  // After a run: clean → reset the back-off; files still missing → try again later.
+  function scheduleRetry() {
+    clearRetry();
+    if (clean || !status.enabled) { attempt = 0; return; }
+    const delay = Math.min(retryBaseMs * 2 ** attempt, retryMaxMs);
+    attempt += 1;
+    status.next_retry_at = new Date(Date.now() + delay).toISOString();
+    retryTimer = setTimeout(() => { retryTimer = null; status.next_retry_at = null; syncAll().catch(() => {}); }, delay);
+    retryTimer.unref?.();
+  }
 
   async function runOnce() {
     const base = getDir();
     status.enabled = Boolean(base && getUrl());
-    if (!status.enabled) return;
+    clean = true;
+    if (!status.enabled) { status.pending = 0; return; }
     const dir = path.join(base, SOUNDS_SUBDIR);
     try {
       try { await fsp.mkdir(dir, { mode: 0o755 }); } catch (err) { if (err.code !== 'EEXIST') throw err; }
-      const texts = [...new Set((await loadTexts()).map(cleanText).filter(Boolean))];
+      const texts = orderTexts(await loadTexts());
       const wanted = new Map(texts.map((t) => [fileName(t), t]));
       const have = new Set((await fsp.readdir(dir)).filter((f) => /^tts_[0-9a-f]+\.wav$/.test(f)));
       const missing = [...wanted.keys()].filter((f) => !have.has(f));
@@ -113,17 +163,20 @@ export function createTtsSync({
           await fsp.writeFile(tmp, wav, { mode: 0o644 });
           await fsp.rename(tmp, path.join(dir, f));
           status.made += 1;
+          status.pending -= 1;
         } catch (err) {
           firstErr ??= err;
           log.error?.(`[tts] could not make an announcement: ${err.message}`);
-          if (/PIPER_URL|ECONNREFUSED|fetch failed|longer than/.test(err.message)) break;   // Piper is down: try again later
+          if (piperUnreachable(err)) break;   // Piper is down: the retry tries again later
+          // one slow or failed phrase: go on with the next one, retry this one later
         }
-        status.pending -= 1;
       }
       for (const f of have) if (!wanted.has(f)) await fsp.unlink(path.join(dir, f)).catch(() => {});
+      clean = !firstErr && status.pending === 0;
       Object.assign(status, { ok: !firstErr, error: firstErr ? `Some announcements could not be made yet (${firstErr.message}).` : null,
         last_run_at: new Date().toISOString() });
     } catch (err) {
+      clean = false;
       Object.assign(status, { ok: false, error: `Announcements could not be made (${err.message}).` });
       log.error?.(`[tts] ${status.error}`);
     }
@@ -131,8 +184,9 @@ export function createTtsSync({
 
   function syncAll() {
     if (running) { again = true; return running; }
+    clearRetry();
     running = (async () => { do { again = false; await runOnce(); } while (again); })()
-      .finally(() => { running = null; });
+      .finally(() => { running = null; scheduleRetry(); });
     return running;
   }
 
@@ -145,7 +199,10 @@ export function createTtsSync({
 
   function getStatus() { status.enabled = Boolean(getDir() && getUrl()); return { ...status }; }
 
-  return { syncAll, requestSync, getStatus };
+  /** Stops a waiting retry (tests, shutdown). */
+  function stop() { clearRetry(); if (timer) clearTimeout(timer); timer = null; }
+
+  return { syncAll, requestSync, getStatus, stop };
 }
 
 /** Every announcement text in use, from the database. */
@@ -160,11 +217,12 @@ async function loadAllTexts() {
     query(`SELECT recording_notice_text FROM queues
             WHERE active = true AND recording_enabled = true AND recording_notice_text IS NOT NULL`),
   ]);
+  const P = TTS_PRIORITY;
   return [
-    ...o.rows.flatMap((r) => [r.announce_text, r.final_text]),
-    ...q.rows.flatMap((r) => positionTexts(r.position_announce_text)),
-    ...rec.rows.map((r) => r.recording_notice_text),
-  ].filter(Boolean);
+    ...rec.rows.map((r) => ({ text: r.recording_notice_text, priority: P.notice })),
+    ...o.rows.flatMap((r) => [r.announce_text, r.final_text]).map((text) => ({ text, priority: P.overflow })),
+    ...q.rows.flatMap((r) => positionTexts(r.position_announce_text)).map((text) => ({ text, priority: P.position })),
+  ].filter((x) => x.text);
 }
 
 const tts = createTtsSync({ loadTexts: loadAllTexts });
