@@ -72,6 +72,10 @@ export async function loadStaff(userId, db = query) {
 export const inScope = (user, queueName) => Boolean(user && (user.isAdmin || (queueName && user.queues?.has(queueName))));
 export const isOwnCall = (user, agentId) => Boolean(user && agentId && user.ownIds?.has(String(agentId).toLowerCase()));
 const actorOf = (user) => ({ actor: user.username, actorRole: user.role });
+/** Nobody changes the score of their own call: not on create, edit, delete or dispute reply (admins too). */
+const refuseOwnCall = (user, agentId) => {
+  if (isOwnCall(user, agentId)) throw new QmError(409, 'You cannot change the score of your own call', 'OWN_CALL');
+};
 /** SQL list of the user's queues ($n::text[]) or null for admins. */
 const scopeList = (user) => (user.isAdmin ? null : [...(user.queues || [])]);
 
@@ -197,6 +201,25 @@ function checkFormFields(b, { creating }) {
   return { out, errors };
 }
 
+// Form-assignment changes (queue links, the default flag) also touch rows of OTHER forms
+// (qm_form_queues rows of moved queues, the old default form). Two admins doing this at the
+// same time could lock those rows in opposite orders and deadlock. So every transaction that
+// may change assignments first takes one transaction-scoped advisory lock, before any row
+// lock, and such changes run one after another. A deadlock that still happens maps to 409.
+export const QM_FORM_ASSIGN_LOCK = 'qm_form_assignments';
+async function lockAssignments(client) {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [QM_FORM_ASSIGN_LOCK]);
+}
+/** Run a form transaction; a Postgres deadlock (40P01) becomes 409 FORMS_BUSY. */
+async function formTx(tx, fn) {
+  try {
+    return await tx(fn);
+  } catch (err) {
+    if (err?.code === '40P01') throw new QmError(409, 'Someone else changed the forms, try again', 'FORMS_BUSY');
+    throw err;
+  }
+}
+
 async function setQueues(client, formId, queueIds) {
   if (queueIds.length) {
     const { rows } = await client.query(`SELECT id FROM queues WHERE id = ANY($1::int[])`, [queueIds]);
@@ -220,7 +243,8 @@ export async function createForm(user, body, { tx = withTransaction, audit = wri
   const b = body && typeof body === 'object' ? body : {};
   const { out, errors } = checkFormFields(b, { creating: true });
   if (errors.length) throw invalid(errors);
-  const id = await tx(async (client) => {
+  const id = await formTx(tx, async (client) => {
+    if (out.queueIds || out.isDefault) await lockAssignments(client);
     const { rows } = await client.query(
       `INSERT INTO qm_forms (name, description, created_by, updated_by) VALUES ($1, $2, $3, $3) RETURNING id`,
       [out.name, out.description ?? null, user.username]);
@@ -249,7 +273,8 @@ export async function updateForm(user, id, body, { tx = withTransaction, audit =
   const b = body && typeof body === 'object' ? body : {};
   const { out, errors } = checkFormFields(b, { creating: false });
   if (errors.length) throw invalid(errors);
-  const change = await tx(async (client) => {
+  const change = await formTx(tx, async (client) => {
+    if (out.queueIds !== undefined || out.isDefault !== undefined) await lockAssignments(client);
     const f = await lockForm(client, id);
     if (f.retired_at) throw new QmError(409, 'This form is retired and cannot be changed', 'BAD_STATUS');
     const oldV = {}; const newV = {};
@@ -333,7 +358,8 @@ export async function discardDraft(user, id, { tx = withTransaction, db = query 
 
 export async function retireForm(user, id, { tx = withTransaction, audit = writeAudit, db = query } = {}) {
   requireAdmin(user);
-  const r = await tx(async (client) => {
+  const r = await formTx(tx, async (client) => {
+    await lockAssignments(client);
     const f = await lockForm(client, id);
     if (f.retired_at) throw new QmError(409, 'This form is already retired', 'BAD_STATUS');
     const { rows: q } = await client.query(`SELECT queue_id FROM qm_form_queues WHERE form_id = $1 ORDER BY queue_id`, [f.id]);
@@ -349,7 +375,8 @@ export async function retireForm(user, id, { tx = withTransaction, audit = write
 
 export async function deleteForm(user, id, { tx = withTransaction, audit = writeAudit } = {}) {
   requireAdmin(user);
-  const r = await tx(async (client) => {
+  const r = await formTx(tx, async (client) => {
+    await lockAssignments(client);
     const f = await lockForm(client, id);
     const { rows } = await client.query(
       `SELECT EXISTS (SELECT 1 FROM qm_form_versions WHERE form_id = $1 AND published_at IS NOT NULL)
@@ -642,6 +669,7 @@ export async function getEvaluation(user, id, db = query) {
   const breakdown = scoreEvaluation(e.definition, storedToApi(answers));
   const rights = editRights(e, user);
   const dispute = disputes[0] || null;
+  const own = isOwnCall(user, e.agent_id);
   return {
     ...evSummary(e),
     form: { id: e.form_id, name: e.form_name, versionId: e.form_version_id, version: e.version, currentVersion: e.current_version },
@@ -656,10 +684,10 @@ export async function getEvaluation(user, id, db = query) {
     dispute: disputeOut(dispute),
     recording,
     can: {
-      edit: rights.allowed && (user.isAdmin || user.canEvaluate),
-      editNeedsReason: rights.allowed && rights.needsReason,
-      delete: user.isAdmin || (e.status === 'draft' && Number(e.evaluator_id) === Number(user.id)),
-      reply: Boolean(dispute && !dispute.replied_at && e.status === 'disputed' && (user.isAdmin || user.canEvaluate)),
+      edit: !own && rights.allowed && (user.isAdmin || user.canEvaluate),
+      editNeedsReason: !own && rights.allowed && rights.needsReason,
+      delete: (e.status === 'draft' && Number(e.evaluator_id) === Number(user.id)) || (!own && user.isAdmin),
+      reply: Boolean(!own && dispute && !dispute.replied_at && e.status === 'disputed' && (user.isAdmin || user.canEvaluate)),
     },
     history: history.map((h) => ({ at: iso(h.created_at), actor: h.actor, actorRole: h.actor_role, action: h.action,
       oldValue: h.old_value ?? null, newValue: h.new_value ?? null })),
@@ -675,6 +703,7 @@ export async function updateEvaluation(user, id, body, { tx = withTransaction, a
     const e = await visibleEvaluation(db, user, id, { lock: true, client });
     if (!e) throw notFound();
     if (!user.isAdmin && !user.canEvaluate) throw noPermission('You need the "Evaluate calls" permission to score calls');
+    refuseOwnCall(user, e.agent_id);
     const rights = editRights(e, user);
     if (!rights.allowed) {
       if (rights.code === 'EDIT_LOCKED') {
@@ -729,6 +758,7 @@ export async function deleteEvaluation(user, id, body, { tx = withTransaction, a
       return { e, hard: true };
     }
     if (!user.isAdmin) throw noPermission('Only an admin can delete an evaluation');
+    refuseOwnCall(user, e.agent_id);
     if (!reason) throw new QmError(400, 'Give a reason for deleting this evaluation', 'REASON_REQUIRED');
     await client.query(`UPDATE qm_evaluations SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
       [e.id, user.username, reason]);
@@ -784,6 +814,7 @@ export async function replyDispute(user, id, body, { tx = withTransaction, audit
     const e = await visibleEvaluation(db, user, id, { lock: true, client });
     if (!e) throw notFound();
     if (!user.isAdmin && !user.canEvaluate) throw noPermission('Only admins and supervisors with "Evaluate calls" answer disputes');
+    refuseOwnCall(user, e.agent_id);
     const { rows: d } = await client.query(`SELECT * FROM qm_disputes WHERE evaluation_id = $1 FOR UPDATE`, [e.id]);
     if (!d[0] || d[0].replied_at || e.status !== 'disputed') throw new QmError(409, 'There is no open dispute on this evaluation', 'BAD_STATUS');
     const oldScore = num(e.score);

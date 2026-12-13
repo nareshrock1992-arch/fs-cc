@@ -52,11 +52,13 @@ export const report = handler((u, req) => qm.qualityReport(u, req.query || {}));
 
 /** GET /api/quality/report/export?view=agents|queues|weeks|questions → text/csv */
 export const exportReport = handler(async (u, req, res) => {
-  const view = qm.REPORT_VIEWS[req.query?.view || 'agents'];
+  const name = req.query?.view || 'agents';
+  // Own keys only: "constructor", "__proto__", "toString" or a repeated ?view= are not views.
+  const view = typeof name === 'string' && Object.hasOwn(qm.REPORT_VIEWS, name) ? qm.REPORT_VIEWS[name] : null;
   if (!view) throw new qm.QmError(400, 'view: agents, queues, weeks or questions', 'INVALID');
   const rep = await qm.qualityReport(u, req.query || {});
   res.setHeader('Content-Type', 'text/csv');
-  res.setHeader('Content-Disposition', `attachment; filename="quality-${req.query?.view || 'agents'}-${rep.range.from}-${rep.range.to}.csv"`);
+  res.setHeader('Content-Disposition', `attachment; filename="quality-${name}-${rep.range.from}-${rep.range.to}.csv"`);
   res.send(toCsv(view.columns, rep[view.key]));
   return undefined;
 });

@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import express from 'express';
 import jwt from 'jsonwebtoken';
 
-const db = vi.hoisted(() => ({ users: {}, queues: {}, calls: {}, log: [] }));
+const db = vi.hoisted(() => ({ users: {}, queues: {}, calls: {}, evals: {}, log: [] }));
 vi.mock('../../../db/pool.js', () => {
   const run = async (sql, p = []) => {
     db.log.push(sql);
@@ -21,6 +21,8 @@ vi.mock('../../../db/pool.js', () => {
     if (/SELECT lower\(agent_id\) AS id FROM agents/.test(sql)) return { rows: [] };
     if (/FROM calls c\s+LEFT JOIN agents a/.test(sql)) return { rows: db.calls[p[0]] ? [db.calls[p[0]]] : [] };
     if (/count\(\*\)::int AS (n|total) FROM qm_evaluations/.test(sql)) return { rows: [{ n: 0, total: 0 }] };
+    if (/FROM qm_evaluations e\s+JOIN qm_forms f[\s\S]*WHERE e\.id = \$1/.test(sql)) return { rows: db.evals[p[0]] ? [db.evals[p[0]]] : [] };
+    if (/FROM qm_disputes WHERE evaluation_id = \$1 FOR UPDATE/.test(sql)) return { rows: [{ evaluation_id: p[0], reason: 'x', replied_at: null }] };
     return { rows: [] };
   };
   const client = { query: run, release: () => {} };
@@ -33,7 +35,7 @@ vi.mock('../../../services/auditService.js', () => ({ writeAudit: vi.fn(async ()
 const { requireAuth, JWT_SECRET } = await import('../../../middleware/auth.js');
 const qualityRoutes = (await import('../../../routes/quality.js')).default;
 const agentDeskRoutes = (await import('../../../routes/agentDesk.js')).default;
-const { callHistoryQuality } = await import('../../../services/qmService.js');
+const { callHistoryQuality, updateForm, createForm, QM_FORM_ASSIGN_LOCK } = await import('../../../services/qmService.js');
 const { writeAudit } = await import('../../../services/auditService.js');
 
 const CALL_SALES = '0b6f8c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f';
@@ -69,6 +71,7 @@ beforeEach(() => {
     [CALL_OWN]: answered(CALL_OWN, 'sales', 'SUP1'),
     [CALL_ABANDONED]: { call_uuid: CALL_ABANDONED, queue_name: 'sales', agent_id: null, disposition: 'abandoned', start_time: '2026-12-12T09:00:00Z', end_time: '2026-12-12T09:01:00Z' },
   };
+  db.evals = {};
   db.log = [];
   vi.mocked(writeAudit).mockClear();
 });
@@ -207,5 +210,88 @@ describe('Call History quality object', () => {
   it('outside the user\'s queues: no evaluation shown, reason not_your_queue', () => {
     const q = callHistoryQuality(row({ qm_in_scope: false, qm_ev_id: '9', qm_ev_status: 'submitted', qm_ev_score: '90' }), ctx);
     expect(q).toEqual({ evaluation: null, canEvaluate: false, reason: 'not_your_queue' });
+  });
+});
+
+describe('own call: no change of the score after it exists (security review)', () => {
+  // Evaluation 7 is on a call the admin took as agent "Admin" (e.g. scored by someone else).
+  const ownEval = (o = {}) => ({ id: '7', call_uuid: CALL_OWN, agent_id: 'Admin', queue_name: 'sales', status: 'disputed',
+    evaluator_id: 2, evaluator_name: 'sup1', submitted_at: '2026-12-01T10:00:00Z', score: '64.00', raw_score: '64.00',
+    critical_fail: false, overall_comment: 'ok', form_id: 1, form_version_id: 1, form_name: 'F', version: 1,
+    definition: { sections: [] }, ...o });
+  it('admin edit of an evaluation of their own call: 409 OWN_CALL, nothing written', async () => {
+    db.evals['7'] = ownEval({ status: 'submitted' });
+    const r = await call('PUT', '/api/quality/evaluations/7', staff(1), { answers: [], reason: 'fix' });
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: 'You cannot change the score of your own call', code: 'OWN_CALL' });
+    expect(db.log.some((x) => /^\s*UPDATE qm_evaluations|DELETE FROM qm_answers|INSERT INTO qm_answers/.test(x))).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+  it('admin soft delete of an evaluation of their own call: 409 OWN_CALL', async () => {
+    db.evals['7'] = ownEval({ status: 'submitted' });
+    const r = await call('DELETE', '/api/quality/evaluations/7', staff(1), { reason: 'remove it' });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('OWN_CALL');
+    expect(db.log.some((x) => /UPDATE qm_evaluations SET deleted_at/.test(x))).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+  it('dispute reply on an evaluation of their own call: 409 OWN_CALL (supervisor and admin)', async () => {
+    db.evals['7'] = ownEval({ agent_id: 'sup1' });
+    const r = await call('POST', '/api/quality/evaluations/7/dispute-reply', staff(2), { reply: 'Score stays', outcome: 'score_stays' });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('OWN_CALL');
+    db.evals['7'] = ownEval();
+    expect((await call('POST', '/api/quality/evaluations/7/dispute-reply', staff(1), { reply: 'Score stays', outcome: 'score_stays' })).body.code).toBe('OWN_CALL');
+    expect(db.log.some((x) => /UPDATE qm_disputes/.test(x))).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+  it('someone else\'s call is not blocked by the own-call rule (dispute reply goes through)', async () => {
+    db.evals['7'] = ownEval({ agent_id: 'agent_1001' });
+    await call('POST', '/api/quality/evaluations/7/dispute-reply', staff(1), { reply: 'Score stays', outcome: 'score_stays' });
+    expect(db.log.some((x) => /UPDATE qm_disputes SET reply/.test(x))).toBe(true);
+  });
+});
+
+describe('report export view (security review)', () => {
+  it('prototype keys and repeated view params are 400 INVALID, not 500', async () => {
+    for (const v of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const r = await call('GET', `/api/quality/report/export?view=${v}`, staff(1));
+      expect(r.status, v).toBe(400);
+      expect(r.body.code, v).toBe('INVALID');
+    }
+    const twice = await call('GET', '/api/quality/report/export?view=agents&view=queues', staff(1));
+    expect(twice.status).toBe(400);
+  });
+});
+
+describe('form assignment changes (security review: no deadlock)', () => {
+  const admin = { id: 1, username: 'admin', role: 'admin', isAdmin: true, permissions: [], queues: null, ownIds: new Set(['admin']) };
+  const fakeTx = (log) => async (fn) => fn({ query: async (sql) => {
+    log.push(sql);
+    if (/FROM qm_forms WHERE id = \$1 FOR UPDATE/.test(sql)) return { rows: [{ id: 5, name: 'F', is_default: false, retired_at: null }] };
+    if (/SELECT id FROM queues WHERE id = ANY/.test(sql)) return { rows: [{ id: 1 }, { id: 2 }] };
+    if (/INSERT INTO qm_forms/.test(sql)) return { rows: [{ id: 5 }] };
+    return { rows: [] };
+  } });
+  const noDb = async () => ({ rows: [] });
+  it('queue / default changes take the one advisory lock before any row lock', async () => {
+    const log = [];
+    await updateForm(admin, 5, { queueIds: [2, 1], isDefault: true }, { tx: fakeTx(log), audit: async () => 1, db: noDb }).catch(() => {});
+    expect(log[0]).toMatch(/pg_advisory_xact_lock\(hashtext\(\$1\)\)/);
+    expect(log.findIndex((x) => /FOR UPDATE/.test(x))).toBeGreaterThan(0);
+    const log2 = [];
+    await createForm(admin, { name: 'New', isDefault: true }, { tx: fakeTx(log2), audit: async () => 1, db: noDb }).catch(() => {});
+    expect(log2[0]).toMatch(/pg_advisory_xact_lock/);
+    expect(QM_FORM_ASSIGN_LOCK).toBe('qm_form_assignments');
+  });
+  it('a name-only change does not wait for the assignment lock', async () => {
+    const log = [];
+    await updateForm(admin, 5, { name: 'Renamed' }, { tx: fakeTx(log), audit: async () => 1, db: noDb }).catch(() => {});
+    expect(log.some((x) => /pg_advisory_xact_lock/.test(x))).toBe(false);
+  });
+  it('a Postgres deadlock (40P01) becomes 409 FORMS_BUSY', async () => {
+    const tx = async () => { throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); };
+    const e = await updateForm(admin, 5, { isDefault: true }, { tx, audit: async () => 1, db: noDb }).catch((x) => x);
+    expect(e).toMatchObject({ status: 409, code: 'FORMS_BUSY', message: 'Someone else changed the forms, try again' });
   });
 });

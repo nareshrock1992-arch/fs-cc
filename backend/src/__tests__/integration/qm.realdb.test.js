@@ -351,4 +351,24 @@ d('QM1 quality scoring on a real database', () => {
     // evaluations on the retired form keep working
     expect((await qm.getEvaluation(U.admin, (await q(`SELECT id FROM qm_evaluations WHERE call_uuid = $1`, [CALL(4)]))[0].id)).formName).toBe('QMT Default');
   });
+
+  it('two admins moving queues and the default between forms at the same time: no deadlock, one consistent result', async () => {
+    const a = await qm.createForm(U.admin, { name: 'QMT race A' });
+    const b = await qm.createForm(U.admin, { name: 'QMT race B' });
+    for (let i = 0; i < 8; i += 1) {
+      const res = await Promise.allSettled([
+        qm.updateForm(U.admin, a.id, { queueIds: [ids.q1, ids.q2], isDefault: true }),
+        qm.updateForm(U.admin, b.id, { queueIds: [ids.q2, ids.q1], isDefault: true }),
+        qm.retireForm(U.admin, ids.form).catch((e) => (e.code === 'BAD_STATUS' ? null : Promise.reject(e))),
+      ]);
+      expect(res.filter((r) => r.status === 'rejected').map((r) => r.reason?.code || r.reason?.message)).toEqual([]);
+    }
+    const defaults = await q(`SELECT id FROM qm_forms WHERE is_default AND retired_at IS NULL`);
+    expect(defaults).toHaveLength(1);
+    const map = await q(`SELECT DISTINCT form_id FROM qm_form_queues WHERE queue_id = ANY($1::int[])`, [[ids.q1, ids.q2]]);
+    expect(map).toHaveLength(1);
+    expect(map[0].form_id).toBe(defaults[0].id);
+    await qm.deleteForm(U.admin, a.id);
+    await qm.deleteForm(U.admin, b.id);
+  });
 });
