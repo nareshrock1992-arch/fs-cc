@@ -9,6 +9,10 @@ import { warmPool, pool, query } from './db/pool.js';
 import { runMigrations }   from './db/migrationRunner.js';
 import { securityHeaders, JSON_BODY_LIMIT } from './middleware/securityHeaders.js';
 import { requestLogger } from './middleware/requestLog.js';
+import { requestId } from './middleware/requestId.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
+import { installLogFormat, normalizeLogFormat } from './utils/logger.js';
+import { createMetrics, parseAllowList } from './services/metricsService.js';
 import { initSipRelay, RELAY_PATH } from './services/sipRelayService.js';
 import { getTicketStore } from './services/relayTicketStore.js';
 import { createPhonePresence, makeApplyPhoneOffline, setPhonePresence } from './services/phonePresenceService.js';
@@ -42,14 +46,42 @@ import { writeOverflowFiles } from './services/overflowFileService.js';
 import { syncTts } from './services/ttsService.js';
 import { startPositionAnnouncer } from './services/positionAnnouncer.js';
 
+// CN-4: LOG_FORMAT=json turns every console line into one JSON object (text: unchanged).
+const logFormat = normalizeLogFormat(config.observability.logFormat);
+installLogFormat(logFormat);
+if (config.observability.logFormat !== logFormat) {
+  console.warn(`[server] LOG_FORMAT "${config.observability.logFormat}" is not text or json — using text`);
+}
+
+// CN-4: GET /metrics (Prometheus), off unless METRICS_ENABLED=true. Gauges read
+// in-memory values only when scraped (no per-request DB work).
+const metrics = createMetrics({
+  ...config.observability.metrics,
+  gauges: {
+    eslConnected: () => isConnected(),
+    dbPool: () => ({ total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount }),
+    socketConnections: () => getIO().engine.clientsCount,
+  },
+});
+if (metrics.enabled) {
+  const { invalid, empty } = parseAllowList(config.observability.metrics.allow);
+  if (invalid.length) console.warn(`[metrics] METRICS_ALLOW: ignored ${invalid.length} invalid entr${invalid.length === 1 ? 'y' : 'ies'}: ${invalid.join(', ')}`);
+  console.log(`[metrics] /metrics on (${empty ? 'no addresses' : 'allowed addresses'}${config.observability.metrics.token ? ' + token' : ''})`);
+}
+
 const app    = express();
 const server = http.createServer(app);
 
 app.disable('x-powered-by');
+app.use(requestId);                   // CN-4: X-Request-Id on every response, in log lines
+app.use(metrics.middleware);          // CN-4: request count + duration by route template (no-op when off)
 app.use(securityHeaders);
 app.use(cors({ origin: config.cors.origin }));
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
-app.use(requestLogger(config.env));   // recording tickets (?t=) are blanked in the log
+app.use(requestLogger(config.env, { logFormat }));   // recording tickets (?t=) are blanked in the log
+
+// ── Metrics (CN-4) — 404 unless METRICS_ENABLED and an allowed address / METRICS_TOKEN ──
+app.get('/metrics', metrics.handler);
 
 // ── Health check (public) ─────────────────────────────────────────────────────
 // Liveness — process is up (no dependency checks).
@@ -108,17 +140,8 @@ app.get('/api/telephony/config', (_req, res) =>
 // registered before /:queueName, otherwise preview-xml is read as a queue name).
 
 // ── Error handler ─────────────────────────────────────────────────────────────
-app.use((err, _req, res, _next) => {
-  const status = err.status || 500;
-  console.error('[api]', err.message || err);
-  // Never leak internal (e.g. raw SQL/driver) error text to clients on a 5xx in
-  // production; intentional 4xx messages (validation/not-found/conflict) are
-  // still surfaced so clients get actionable feedback.
-  const clientMessage = (status >= 500 && config.env === 'production')
-    ? 'Internal server error'
-    : (err.message || 'Internal server error');
-  res.status(status).json({ error: clientMessage });
-});
+// Logs the request ID; 5xx bodies carry `requestId` (middleware/errorHandler.js).
+app.use(createErrorHandler({ env: config.env }));
 
 initSocket(server, config.cors.origin);
 

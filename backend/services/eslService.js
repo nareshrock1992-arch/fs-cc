@@ -9,6 +9,7 @@ import { captureCallTags } from './callTags.js';
 import { handleOverflowEvent } from './overflowFileService.js';
 import { QUEUE_XML_COLUMNS, RECORDING_TEMPLATE } from './queueOptions.js';
 import { noteCallEnded } from './recordingService.js';
+import { outsideRequestContext } from '../utils/logger.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -94,7 +95,14 @@ async function waitForModCallcenter(maxWaitMs = 45_000) {
 // Connection
 // ─────────────────────────────────────────────────────────────────────────────
 
+// CN-4: the ESL connection (its socket, listeners and reconnect timers) lives for the
+// whole process, so it is always opened outside any request context — its log lines
+// never carry a request ID, even if a reconnect were ever triggered from a request.
 export function connectESL() {
+  return outsideRequestContext(connectESLNow);
+}
+
+function connectESLNow() {
   console.log(`[ESL] Connecting to FreeSWITCH at ${FS_ESL_HOST}:${FS_ESL_PORT} …`);
   conn = new esl.Connection(FS_ESL_HOST, FS_ESL_PORT, FS_ESL_PASSWORD, async () => {
     connected = true;
