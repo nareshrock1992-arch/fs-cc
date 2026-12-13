@@ -1,6 +1,8 @@
 import { query } from '../db/pool.js';
 import { parsePagination, applyDateRange } from '../utils/queryHelpers.js';
 import { recordingSummary } from '../services/recordingService.js';
+import { callHistoryQuality, EVALUATE_PERMISSION } from '../services/qmService.js';
+import { hasPermission } from '../middleware/auth.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Supervisor / Admin history APIs.
@@ -94,12 +96,25 @@ export async function supervisorCallHistory(req, res) {
   const recJoin = 'LEFT JOIN call_recordings rec ON rec.call_uuid = c.call_uuid';
   const hasRecording = req.query.hasRecording === '1' || req.query.hasRecording === 'true';
   if (hasRecording) conds.push(`rec.id IS NOT NULL AND rec.deleted_at IS NULL AND ${mayPlay}`);
+  // QM1: evaluation=scored|unscored — a submitted (non-draft) evaluation this user may see.
+  const scoredSql = `(EXISTS (SELECT 1 FROM qm_evaluations qe WHERE qe.call_uuid = c.call_uuid
+      AND qe.deleted_at IS NULL AND qe.status <> 'draft') AND ${mayPlay})`;
+  const evFilter = req.query.evaluation === 'scored' || req.query.evaluation === 'unscored' ? req.query.evaluation : null;
+  if (evFilter === 'scored') conds.push(scoredSql);
+  if (evFilter === 'unscored') conds.push(`NOT ${scoredSql}`);
 
   const where  = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const totalQ = hasRecording
     ? await query(`SELECT COUNT(*)::INT AS total FROM calls c ${recJoin} ${where}`, [...params])
-    : await query(`SELECT COUNT(*)::INT AS total FROM calls c ${where}`, params.slice(0, filterParams));
+    : evFilter
+      ? await query(`SELECT COUNT(*)::INT AS total FROM calls c ${where}`, [...params])
+      : await query(`SELECT COUNT(*)::INT AS total FROM calls c ${where}`, params.slice(0, filterParams));
 
+  // QM1: the latest live evaluation of each call (one LATERAL row, no per-row queries) and
+  // whether the call is the signed-in user's own (username = agent id, or the agent on the
+  // user's monitor extension). The evaluation is shown only for calls in the user's queues.
+  params.push(Number(req.user?.id) || 0);
+  const me = `$${params.length}::int`;
   params.push(limit, offset);
   const { rows } = await query(
     `SELECT
@@ -108,17 +123,33 @@ export async function supervisorCallHistory(req, res) {
         c.wait_seconds, c.talk_seconds, c.abandoned, c.disposition,
         CASE WHEN rec.id IS NOT NULL AND ${mayPlay} THEN json_build_object(
           'id', rec.id, 'duration_s', rec.duration_s, 'size_bytes', rec.size_bytes,
-          'legal_hold', rec.legal_hold, 'deleted_at', rec.deleted_at) END AS recording
+          'legal_hold', rec.legal_hold, 'deleted_at', rec.deleted_at) END AS recording,
+        ${mayPlay} AS qm_in_scope,
+        ev.id AS qm_ev_id, ev.status AS qm_ev_status, ev.score AS qm_ev_score, ev.critical_fail AS qm_ev_critical,
+        ev.evaluator_name AS qm_ev_evaluator, ev.evaluator_id AS qm_ev_evaluator_id,
+        (c.agent_id IS NOT NULL AND EXISTS (SELECT 1 FROM users qu LEFT JOIN agents qa ON qa.avaya_extension = qu.monitor_extension
+            WHERE qu.id = ${me} AND (lower(qu.username) = lower(c.agent_id) OR lower(qa.agent_id) = lower(c.agent_id)))) AS qm_own_call
        FROM calls c
        ${recJoin}
+       LEFT JOIN LATERAL (
+         SELECT e.id, e.status, e.score, e.critical_fail, e.evaluator_name, e.evaluator_id
+           FROM qm_evaluations e
+          WHERE e.call_uuid = c.call_uuid AND e.deleted_at IS NULL
+          ORDER BY (e.status <> 'draft') DESC, (e.evaluator_id = ${me}) DESC, e.updated_at DESC
+          LIMIT 1) ev ON true
        ${where}
        ORDER BY c.start_time DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
 
+  const qmCtx = { canEvaluate: hasPermission(req.user, EVALUATE_PERMISSION), userId: req.user?.id };
   res.json({
-    data: rows.map((r) => ({ ...r, recording: recordingSummary(r.recording) })),
+    data: rows.map((r) => {
+      // eslint-disable-next-line no-unused-vars
+      const { qm_in_scope, qm_ev_id, qm_ev_status, qm_ev_score, qm_ev_critical, qm_ev_evaluator, qm_ev_evaluator_id, qm_own_call, ...row } = r;
+      return { ...row, recording: recordingSummary(r.recording), quality: callHistoryQuality(r, qmCtx) };
+    }),
     page, limit, total: totalQ.rows[0].total,
   });
 }

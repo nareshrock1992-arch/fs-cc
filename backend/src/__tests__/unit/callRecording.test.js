@@ -842,9 +842,11 @@ describe('call history: recording object and hasRecording filter', () => {
     ] });
     const r = res();
     await supervisorCallHistory({ query: { queue: 'sales@default' }, user: { id: 2, role: 'supervisor' } }, r);
+    // QM1 adds a `quality` object per row (these mock rows are not answered calls).
+    const notAnswered = { evaluation: null, canEvaluate: false, reason: 'not_answered' };
     expect(r.body.data).toEqual([
-      { call_uuid: U1, ani: '100', queue_name: 'sales@default', recording: { id: 5, durationSec: 2, sizeBytes: 32045, legalHold: false, deleted: false } },
-      { call_uuid: U2, ani: '101', queue_name: 'x', recording: null },
+      { call_uuid: U1, ani: '100', queue_name: 'sales@default', recording: { id: 5, durationSec: 2, sizeBytes: 32045, legalHold: false, deleted: false }, quality: notAnswered },
+      { call_uuid: U2, ani: '101', queue_name: 'x', recording: null, quality: notAnswered },
     ]);
     const [countSql, countParams] = query.mock.calls[0];
     expect(countSql).not.toMatch(/call_recordings/);
@@ -852,7 +854,7 @@ describe('call history: recording object and hasRecording filter', () => {
     const [listSql, listParams] = query.mock.calls[1];
     expect(listSql).toMatch(/LEFT JOIN call_recordings rec ON rec.call_uuid = c.call_uuid/);
     expect(listSql).toMatch(/supervisor_queues/);
-    expect(listParams).toEqual(['sales@default', false, 2, 50, 0]);
+    expect(listParams).toEqual(['sales@default', false, 2, 2, 50, 0]);
     const maxRef = Math.max(...[...listSql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
     expect(maxRef).toBe(listParams.length);
   });
