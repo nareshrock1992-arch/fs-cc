@@ -58,7 +58,7 @@ export function QualityCell({ c, playable }) {
     return (
       <span className="inline-flex items-center gap-1.5">
         <StatusTag status="draft" />
-        <span className="text-xs text-ink-faint">{ev.evaluatorName ? `${ev.evaluatorName} is scoring it` : reasonWord(q.reason)}</span>
+        <span className="text-xs text-ink-faint">{reasonWord(q.reason)}</span>
       </span>
     );
   }
@@ -238,7 +238,7 @@ export default function CallHistoryReport() {
             </table>
             <p className="px-4 py-2 text-xs text-ink-dim border-t border-border">
               “—” in the first column = no recording: the queue does not record, nobody answered, or the recording is past the keep period.
-              Score: 85 % and above green, 70–84 % plain, below 70 % amber, critical fail red. Only answered queue calls with an agent can be scored, never your own.
+              Score “—” = the call cannot be scored; the reason is next to it. Score: 85 % and above green, 70–84 % plain, below 70 % amber, critical fail red. Only answered queue calls with an agent can be scored, never your own.
             </p>
           </div>
         )}

@@ -44,6 +44,7 @@ const { default: CallHistoryReport } = await import('../reports/CallHistoryRepor
 const { default: UserManagement } = await import('../UserManagement.jsx');
 const { default: Sidebar } = await import('../../components/layout/Sidebar.jsx');
 const { scoreEvaluation, saveFile } = await import('../../lib/quality.js');
+const { guardPrompt, UNSAVED_MESSAGE } = await import('../../hooks/useUnsavedGuard.js');
 
 let host; let root;
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
@@ -264,6 +265,7 @@ const HISTORY = [
   row('u-7', { evaluation: null, canEvaluate: false, reason: 'not_answered' }, { agent_id: null, recording: null }),
   row('u-8', { evaluation: null, canEvaluate: false, reason: 'own_call' }),
   row('u-9', null),
+  row('u-10', { evaluation: { id: 50, status: 'draft', score: null, criticalFail: false, evaluatorName: 'mallory', mine: false }, canEvaluate: false, reason: 'draft_by_other' }),
 ];
 describe('Call History — Score column', () => {
   const cell = (i) => document.querySelectorAll('tbody tr')[i].lastElementChild;
@@ -284,6 +286,8 @@ describe('Call History — Score column', () => {
     expect(cell(6).textContent).toBe('— not answered');
     expect(cell(7).textContent).toBe('— your own call');
     expect(cell(8).textContent).toBe('—');
+    expect(cell(9).textContent).toBe('Draftsomeone else is scoring it');     // never the other evaluator's name
+    expect(text()).toContain('Score “—” = the call cannot be scored');
     await click(link('Evaluate', cell(0)));
     expect(where()).toBe('/quality/calls/u-1');
   });
@@ -384,6 +388,9 @@ describe('Evaluate call', () => {
     expect(addBtn().disabled).toBe(true);                       // no player yet
     await click(button('Play recording'));
     expect(m.ticket).toHaveBeenCalledWith('u-1');
+    // Quality pages do not know the hold state: no Legal hold switch; Download stays for admins.
+    expect(document.querySelector('[role="switch"][aria-label="Legal hold"]')).toBeNull();
+    expect(button('Download')).toBeDefined();
     const audio = document.querySelector('audio');
     Object.defineProperty(audio, 'duration', { value: 252, configurable: true });
     Object.defineProperty(audio, 'currentTime', { value: 84, writable: true, configurable: true });
@@ -442,6 +449,36 @@ describe('Evaluate call', () => {
     m.call.mockResolvedValue({ ...CALL, evaluations: [{ id: 12, status: 'draft', evaluatorName: 'someone', mine: true }] });
     await evalAt('/quality/calls/u-2');
     expect(m.evaluation).toHaveBeenCalledWith(12);
+  });
+
+  it('unsaved answers: leaving by a link asks first (no = stay); the tab close is guarded; after Save draft no question', async () => {
+    m.call.mockResolvedValue(CALL);
+    m.createEvaluation.mockResolvedValue({ ...EV_BASE, status: 'draft' });
+    const ask = vi.spyOn(guardPrompt, 'confirm').mockReturnValue(false);
+    await evalAt();
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(unload()).toBe(false);                                   // nothing changed yet
+    await pick('q1', 'Yes');
+    expect(unload()).toBe(true);
+    await click(link('Call History'));
+    expect(ask).toHaveBeenCalledWith(UNSAVED_MESSAGE);
+    expect(where()).toBeUndefined();                                // still on the evaluate page
+    expect(button('Save draft')).toBeDefined();
+    await click(button('Save draft'));
+    ask.mockClear();
+    expect(unload()).toBe(false);
+    await click(link('Call History'));
+    expect(ask).not.toHaveBeenCalled();
+    expect(where()).toBe('/reports/call-history');
+  });
+
+  it('unsaved answers: yes leaves the page', async () => {
+    m.call.mockResolvedValue(CALL);
+    vi.spyOn(guardPrompt, 'confirm').mockReturnValue(true);
+    await evalAt();
+    await setValue(byLabel('Overall comment'), 'Half written');
+    await click(link('Call History'));
+    expect(where()).toBe('/reports/call-history');
   });
 
   it('admin edit after the lock needs a reason', async () => {
@@ -552,6 +589,16 @@ describe('Evaluation detail and dispute reply', () => {
     await click(button('Delete evaluation'));
     expect(m.deleteEvaluation).toHaveBeenCalledWith(41, 'Wrong call');
     expect(where()).toBe('/reports/call-history');
+  });
+
+  it('player on the detail page: no Legal hold switch (state unknown here), Download for admins', async () => {
+    m.evaluation.mockResolvedValue(DETAIL_EV);
+    m.ticket.mockResolvedValue({ url: '/api/recordings/u-5/stream?t=tk' });
+    await detailAt();
+    await click(button('Play recording'));
+    expect(byLabel('Recording player')).not.toBeNull();
+    expect(document.querySelector('[role="switch"][aria-label="Legal hold"]')).toBeNull();
+    expect(button('Download')).toBeDefined();
   });
 
   it('outside your queues → 404 in plain words', async () => {

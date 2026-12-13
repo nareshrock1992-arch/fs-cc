@@ -133,7 +133,7 @@ export default function EvaluationDetail() {
             </div>
             {player && (
               <div className="-mx-4 mb-3 border-y border-border">
-                <RecordingPlayer key={player.n} callUuid={ev.callUuid} recording={null} isAdmin={isAdmin} marks={marks} seekTo={seekTo}
+                <RecordingPlayer key={player.n} callUuid={ev.callUuid} recording={null} isAdmin={isAdmin} showHold={false} marks={marks} seekTo={seekTo}
                   onClose={() => setPlayer(null)} />
               </div>
             )}

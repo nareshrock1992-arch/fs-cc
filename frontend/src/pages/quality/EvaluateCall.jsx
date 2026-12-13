@@ -9,6 +9,7 @@ import {
   ScoreBadge, ScoreTotal, ScoringQuestions, StatusTag, answersForScore, answersFromApi, answersToApi,
 } from '../../components/quality/Scoring.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard.js';
 import { clock } from '../../lib/recording.js';
 import {
   apiError, isAdminUser, questionsOf, reasonWord, scoreEvaluation, shortDate, shortTime,
@@ -58,6 +59,8 @@ export default function EvaluateCall() {
   const [player, setPlayer] = useState(null);         // { n } while open
   const [time, setTime] = useState(null);
   const [seekTo, setSeekTo] = useState(null);
+  const [dirty, setDirty] = useState(false);          // answers / comment / reason changed since load or save
+  useUnsavedGuard(dirty);
 
   const takeEvaluation = useCallback((ev) => {
     setEvaluation(ev);
@@ -66,6 +69,7 @@ export default function EvaluateCall() {
     setFormInfo({ name: ev.form?.name ?? ev.formName, version: ev.form?.version ?? ev.version });
     setAnswers(answersFromApi(ev.answers));
     setOverall(ev.overallComment || '');
+    setDirty(false);
   }, []);
 
   const load = useCallback(async () => {
@@ -108,7 +112,7 @@ export default function EvaluateCall() {
 
   const breakdown = useMemo(() => (definition ? scoreEvaluation(definition, answersForScore(answers)) : null), [definition, answers]);
   const marks = useMemo(() => Object.values(answers).map((a) => a?.timestampSec).filter((t) => t != null), [answers]);
-  const onAnswer = (qId, patch) => { setAnswers((a) => ({ ...a, [qId]: { ...a[qId], ...patch } })); setError(null); };
+  const onAnswer = (qId, patch) => { setAnswers((a) => ({ ...a, [qId]: { ...a[qId], ...patch } })); setError(null); setDirty(true); };
 
   const editingSubmitted = evaluation && evaluation.status !== 'draft';
   const needsReason = Boolean(editingSubmitted && evaluation.can?.editNeedsReason);
@@ -136,6 +140,7 @@ export default function EvaluateCall() {
       } else {
         ev = await Quality.createEvaluation({ callUuid, formId, ...body, submit });
       }
+      setDirty(false);
       if (submit || editingSubmitted) { navigate(`/quality/evaluations/${ev.id}`); return; }
       setEvaluation(ev);
       setSavedAt(new Date().toISOString());
@@ -194,7 +199,7 @@ export default function EvaluateCall() {
             </div>
             <div className="border-t border-border">
               {player ? (
-                <RecordingPlayer key={player.n} callUuid={c.callUuid || callUuid} recording={null} isAdmin={isAdmin}
+                <RecordingPlayer key={player.n} callUuid={c.callUuid || callUuid} recording={null} isAdmin={isAdmin} showHold={false}
                   marks={marks} onTimeChange={setTime} seekTo={seekTo}
                   onClose={() => { setPlayer(null); setTime(null); }} />
               ) : (
@@ -257,14 +262,14 @@ export default function EvaluateCall() {
                 <label className="block">
                   <span className="text-[0.8125rem] font-semibold text-ink">Overall comment</span> <span className="text-xs text-ink-faint">(required)</span>
                   <textarea className="field-input mt-1 min-h-[4.5rem]" maxLength={4000} aria-label="Overall comment"
-                    value={overall} onChange={(e) => { setOverall(e.target.value); setError(null); }}
+                    value={overall} onChange={(e) => { setOverall(e.target.value); setError(null); setDirty(true); }}
                     placeholder="What went well, and what to do differently next time" />
                 </label>
                 {needsReason && (
                   <label className="block mt-3">
                     <span className="text-[0.8125rem] font-semibold text-ink">Reason for the change</span> <span className="text-xs text-ink-faint">(required, kept in the Activity Log)</span>
                     <input className="field-input mt-1" maxLength={500} aria-label="Reason for the change" value={reason}
-                      onChange={(e) => setReason(e.target.value)} />
+                      onChange={(e) => { setReason(e.target.value); setDirty(true); }} />
                   </label>
                 )}
                 {error && <p className="mt-2 text-sm text-danger" role="alert">{error}</p>}

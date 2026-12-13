@@ -713,6 +713,9 @@ export async function updateEvaluation(user, id, body, { tx = withTransaction, a
     refuseOwnCall(user, e.agent_id);
     const rights = editRights(e, user);
     if (!rights.allowed) {
+      if (rights.code === 'DISPUTE_OPEN') {
+        throw new QmError(409, 'The agent disputed this evaluation. Answer the dispute; choose "Change the score" there to change it.', 'DISPUTE_OPEN');
+      }
       if (rights.code === 'EDIT_LOCKED') {
         throw new QmError(409, 'This evaluation can no longer be changed by you (7 days passed or the agent responded). An admin can change it with a reason.', 'EDIT_LOCKED');
       }
@@ -1112,5 +1115,6 @@ export function callHistoryQuality(row, { canEvaluate, userId }) {
   else if (!canEvaluate) reason = 'no_permission';
   else if (ev && ev.status !== 'draft') reason = 'already_scored';
   else if (ev && !ev.mine) reason = 'draft_by_other';
-  return { evaluation: ev && ev.status === 'draft' && !ev.mine ? { ...ev, score: null } : ev, canEvaluate: reason === null, reason };
+  // Someone else's draft: say only that it is a draft — no score and no evaluator name.
+  return { evaluation: ev && ev.status === 'draft' && !ev.mine ? { ...ev, score: null, evaluatorName: null } : ev, canEvaluate: reason === null, reason };
 }

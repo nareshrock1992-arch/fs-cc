@@ -110,6 +110,12 @@ d('QM1 quality scoring on a real database', () => {
       VALUES ('x', 'a', $1, $2, 'u', 'submitted')`, [f, v])).rejects.toMatchObject({ code: '23514' });   // submitted needs submitted_at
     await q(`INSERT INTO qm_form_versions (form_id, version, definition) VALUES ($1, 2, '{}')`, [f]);
     await expect(pool.query(`INSERT INTO qm_form_versions (form_id, version, definition) VALUES ($1, 3, '{}')`, [f])).rejects.toMatchObject({ code: '23505' }); // one draft
+    // DB guard: a published version cannot be updated; the draft can, and publishing it is allowed once.
+    await expect(pool.query(`UPDATE qm_form_versions SET definition = '{"x":1}' WHERE id = $1`, [v])).rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query(`UPDATE qm_form_versions SET published_by = 'x' WHERE id = $1`, [v])).rejects.toMatchObject({ code: '23514' });
+    await q(`UPDATE qm_form_versions SET definition = '{"y":1}' WHERE form_id = $1 AND version = 2`, [f]);
+    await q(`UPDATE qm_form_versions SET published_at = now() WHERE form_id = $1 AND version = 2`, [f]);
+    await expect(pool.query(`UPDATE qm_form_versions SET published_at = NULL WHERE form_id = $1 AND version = 2`, [f])).rejects.toMatchObject({ code: '23514' });
     await expect(pool.query(`DELETE FROM qm_form_versions WHERE id = $1`, [v])).resolves.toBeTruthy();
     await q(`DELETE FROM qm_forms WHERE id = $1`, [f]);
   });
@@ -233,6 +239,9 @@ d('QM1 quality scoring on a real database', () => {
     const dsp = await qm.deskDispute('qmt_a2', ids.e2, { reason: 'Identity was verified by the IVR' });
     expect(dsp).toMatchObject({ status: 'disputed', dispute: { reason: 'Identity was verified by the IVR', reply: null }, canDispute: false });
     await expectErr(qm.deskDispute('qmt_a2', ids.e2, { reason: 'again' }), 409, 'DISPUTE_EXISTS');
+    // While disputed only the reply changes the score: a plain edit is refused, also for an admin.
+    await expectErr(qm.updateEvaluation(U.sup, ids.e2, { overallComment: 'changed' }), 409, 'DISPUTE_OPEN');
+    await expectErr(qm.updateEvaluation(U.admin, ids.e2, { overallComment: 'changed', reason: 'Calibration' }), 409, 'DISPUTE_OPEN');
     const pending = await qm.getEvaluation(U.sup, ids.e2);
     expect(pending).toMatchObject({ disputeOpen: true, can: { reply: true } });
     await expectErr(qm.replyDispute(U.view, ids.e2, { reply: 'no', outcome: 'score_stays' }), 403, 'NO_PERMISSION');

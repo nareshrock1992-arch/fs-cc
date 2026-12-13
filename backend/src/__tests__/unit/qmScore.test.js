@@ -189,11 +189,20 @@ describe('edit window (decision 4)', () => {
   it('after 7 days or after the agent acknowledged/disputed: locked for the evaluator, admin with a reason', () => {
     const late = ev({ submitted_at: new Date(now - EDIT_WINDOW_MS - 1000).toISOString() });
     expect(editRights(late, evaluator, now)).toMatchObject({ allowed: false, code: 'EDIT_LOCKED' });
-    for (const status of ['acknowledged', 'disputed', 'dispute_answered']) {
+    for (const status of ['acknowledged', 'dispute_answered']) {
       expect(editRights(ev({ status }), evaluator, now)).toMatchObject({ allowed: false, code: 'EDIT_LOCKED' });
       expect(editRights(ev({ status }), admin, now)).toEqual({ allowed: true, needsReason: true });
     }
     expect(editRights(late, admin, now)).toEqual({ allowed: true, needsReason: true });
+  });
+  it('admin who is not the evaluator needs a reason even inside the window', () => {
+    expect(editRights(ev(), admin, now)).toEqual({ allowed: true, needsReason: true });
+    expect(editRights(ev(), { id: 7, role: 'admin' }, now)).toEqual({ allowed: true, needsReason: false });
+  });
+  it('while disputed nobody edits directly (DISPUTE_OPEN): the dispute reply changes the score', () => {
+    for (const u of [evaluator, admin, other]) {
+      expect(editRights(ev({ status: 'disputed' }), u, now)).toEqual({ allowed: false, needsReason: false, code: 'DISPUTE_OPEN' });
+    }
   });
   it('another supervisor may not edit; drafts only by their evaluator', () => {
     expect(editRights(ev(), other, now)).toMatchObject({ allowed: false, code: 'NO_PERMISSION' });

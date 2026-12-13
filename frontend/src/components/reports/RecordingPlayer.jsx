@@ -31,7 +31,8 @@ const errorText = (err, fallback) => (err?.response?.status === 404 ? GONE : (er
 
 // QM1 (optional, additive): marks = timestamps (seconds) shown on the bar, click to jump;
 // onTimeChange(sec) reports the position; seekTo = { t, n } jumps there (n makes a repeat jump new).
-export default function RecordingPlayer({ callUuid, recording, isAdmin = false, onClose, onHoldChange, marks, onTimeChange, seekTo }) {
+// showHold=false hides the Legal hold switch (pages that do not know the hold state; Download stays).
+export default function RecordingPlayer({ callUuid, recording, isAdmin = false, onClose, onHoldChange, marks, onTimeChange, seekTo, showHold = true }) {
   const audio = useRef(null);
   // Callback ref: React calls it with null when the <audio> goes away (player closed,
   // row changed, error shown, page left) — the element is stopped fully then.
@@ -172,7 +173,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
             <p className="text-xs text-ink-dim">
               Your listening is recorded in the Activity Log.{!isAdmin && ' Download is for admins only.'}
             </p>
-            {isAdmin && (
+            {isAdmin && showHold && (
               <span className="inline-flex items-center gap-2" title="A recording on legal hold is never deleted by the nightly clean-up.">
                 <Switch checked={Boolean(recording?.legalHold)} disabled={busy === 'hold'} label="Legal hold"
                   onChange={setHold} />

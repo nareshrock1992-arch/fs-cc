@@ -84,6 +84,7 @@ export const ERROR_WORDS = {
   EDIT_LOCKED: 'This evaluation can no longer be changed by you: 7 days have passed or the agent has answered. An admin can change it, with a reason.',
   BAD_STATUS: 'This was already done, or the evaluation changed meanwhile. Reload the page.',
   DISPUTE_EXISTS: 'This evaluation was already disputed.',
+  DISPUTE_OPEN: 'The agent disputed this evaluation. Answer the dispute and choose “Change the score” there.',
   FORM_IN_USE: 'This form has scored calls. Retire it instead of deleting it.',
   NO_DRAFT: 'This form has no draft to publish.',
   WEIGHTS_NOT_100: 'Section weights must add up to 100 % before you publish.',

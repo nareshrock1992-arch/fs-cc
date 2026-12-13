@@ -169,14 +169,14 @@ export default function QualityReport() {
           {forms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         <div className="relative ml-auto" ref={menuRef}>
-          <button type="button" className="btn-secondary" aria-haspopup="menu" aria-expanded={menu} disabled={!!exporting || !data}
+          <button type="button" className="btn-secondary" aria-expanded={menu} aria-controls="qm-export-choices" disabled={!!exporting || !data}
             onClick={() => setMenu((m) => !m)}>
             <Download size={14} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
           {menu && (
-            <div role="menu" className="absolute right-0 mt-1 z-20 w-48 rounded-md border border-border bg-surface py-1 shadow-card">
+            <div id="qm-export-choices" className="absolute right-0 mt-1 z-20 w-48 rounded-md border border-border bg-surface py-1 shadow-card">
               {EXPORTS.map((x) => (
-                <button key={x.view} type="button" role="menuitem" className="block w-full text-left px-3 py-1.5 text-[0.8125rem] text-ink hover:bg-surface-2"
+                <button key={x.view} type="button" className="block w-full text-left px-3 py-1.5 text-[0.8125rem] text-ink hover:bg-surface-2"
                   onClick={() => exportCsv(x.view)}>{x.label}</button>
               ))}
             </div>

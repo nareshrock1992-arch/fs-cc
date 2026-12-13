@@ -210,6 +210,7 @@ describe('Call History quality object', () => {
     expect(mineDraft).toMatchObject({ canEvaluate: true, reason: null, evaluation: { status: 'draft', mine: true, score: 50 } });
     const otherDraft = callHistoryQuality(row({ qm_ev_id: '3', qm_ev_status: 'draft', qm_ev_score: '50', qm_ev_evaluator: 'x', qm_ev_evaluator_id: 7 }), ctx);
     expect(otherDraft).toMatchObject({ canEvaluate: false, reason: 'draft_by_other', evaluation: { status: 'draft', mine: false, score: null } });
+    expect(otherDraft.evaluation.evaluatorName).toBeNull();   // someone else's draft: no name in Call History
   });
   it('outside the user\'s queues: no evaluation shown, reason not_your_queue', () => {
     const q = callHistoryQuality(row({ qm_in_scope: false, qm_ev_id: '9', qm_ev_status: 'submitted', qm_ev_score: '90' }), ctx);
@@ -253,6 +254,16 @@ describe('own call: no change of the score after it exists (security review)', (
     db.evals['7'] = ownEval({ agent_id: 'agent_1001' });
     await call('POST', '/api/quality/evaluations/7/dispute-reply', staff(1), { reply: 'Score stays', outcome: 'score_stays' });
     expect(db.log.some((x) => /UPDATE qm_disputes SET reply/.test(x))).toBe(true);
+  });
+  it('disputed: a plain edit is 409 DISPUTE_OPEN for the evaluator and an admin (with a reason); nothing written', async () => {
+    db.evals['7'] = ownEval({ agent_id: 'agent_1001' });
+    for (const [who, body] of [[2, { answers: [] }], [1, { answers: [], reason: 'Calibration' }]]) {
+      const r = await call('PUT', '/api/quality/evaluations/7', staff(who), body);
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('DISPUTE_OPEN');
+    }
+    expect(db.log.some((x) => /^\s*UPDATE qm_evaluations|DELETE FROM qm_answers|INSERT INTO qm_answers/.test(x))).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
   });
 });
 

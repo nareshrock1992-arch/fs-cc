@@ -244,6 +244,9 @@ export const EDIT_WINDOW_MS = EDIT_WINDOW_DAYS * 24 * 3600 * 1000;
 
 /**
  * May this user change this evaluation?
+ * Draft: its evaluator only. Disputed: nobody (DISPUTE_OPEN; the dispute reply changes the score).
+ * Submitted, within 7 days of the first submit and before the agent acknowledges: the evaluator, no reason.
+ * Otherwise an admin, with a reason (also an admin who is not the evaluator inside the window).
  * @returns {{ allowed: boolean, needsReason: boolean, code?: string }}
  */
 export function editRights(ev, user, now = Date.now()) {
@@ -253,6 +256,8 @@ export function editRights(ev, user, now = Date.now()) {
   if (ev.status === 'draft') {
     return isEvaluator ? { allowed: true, needsReason: false } : { allowed: false, needsReason: false, code: 'NO_PERMISSION' };
   }
+  // An open dispute is answered with the reply ("Change the score"), never with a plain edit — not even by an admin.
+  if (ev.status === 'disputed') return { allowed: false, needsReason: false, code: 'DISPUTE_OPEN' };
   const submittedMs = ev.submitted_at ? new Date(ev.submitted_at).getTime() : 0;
   const inWindow = ev.status === 'submitted' && now - submittedMs <= EDIT_WINDOW_MS;
   if (isEvaluator && inWindow) return { allowed: true, needsReason: false };

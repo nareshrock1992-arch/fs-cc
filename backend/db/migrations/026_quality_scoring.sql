@@ -3,7 +3,7 @@
 --   1. qm_forms            — evaluation forms (name, default flag, retired)
 --   2. qm_form_versions    — one row per version; the definition (sections, questions, weights) is JSON.
 --                            published_at NULL = the form's one editable draft; published rows are frozen
---                            (the backend never updates them) and are never deleted once used.
+--                            (the backend never updates them; a trigger refuses it) and are never deleted once used.
 --   3. qm_form_queues      — which form a queue uses (at most one per queue); queues without one use the default
 --   4. qm_evaluations      — one scored call: call_uuid WITHOUT a foreign key (like call_wrapups in 015), so an
 --                            evaluation outlives recording clean-up and call deletion; soft delete with reason
@@ -51,6 +51,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_qm_form_versions_one_draft ON qm_form_versi
 DROP TRIGGER IF EXISTS trg_qm_form_versions_updated_at ON qm_form_versions;
 CREATE TRIGGER trg_qm_form_versions_updated_at BEFORE UPDATE ON qm_form_versions
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- DB guard: a published version is frozen. Any UPDATE of a published row is refused (the backend only
+-- updates drafts, and publishing is the UPDATE of a draft row, which stays allowed). Retiring a form is
+-- qm_forms.retired_at, not this table, so it is not affected. DELETE is not guarded here: a used version
+-- is protected by qm_evaluations.form_version_id ON DELETE RESTRICT.
+CREATE OR REPLACE FUNCTION qm_form_versions_frozen() RETURNS trigger AS $$ BEGIN   -- BEGIN stays on this line: the migration checks refuse a line-leading BEGIN/COMMIT
+  IF OLD.published_at IS NOT NULL THEN
+    RAISE EXCEPTION 'qm_form_versions %: a published form version cannot be changed', OLD.id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_qm_form_versions_frozen ON qm_form_versions;
+CREATE TRIGGER trg_qm_form_versions_frozen BEFORE UPDATE ON qm_form_versions
+  FOR EACH ROW EXECUTE FUNCTION qm_form_versions_frozen();
 
 CREATE TABLE IF NOT EXISTS qm_form_queues (
   queue_id    INT NOT NULL PRIMARY KEY REFERENCES queues(id) ON DELETE CASCADE,   -- one form per queue
