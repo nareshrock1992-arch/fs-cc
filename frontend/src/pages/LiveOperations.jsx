@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Headphones, AlertTriangle, RefreshCw,
+  Headphones, AlertTriangle, RefreshCw, X,
   ChevronDown, ChevronRight, ListTree, CheckCircle2,
 } from 'lucide-react';
 import { Calls, Stats, Schedules, Agents as AgentsApi } from '../api/client.js';
@@ -14,12 +14,14 @@ import MonitorBar from './liveops/MonitorBar.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liveops/Panels.jsx';
 import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope,
-  withClosedHealth, sortQueues, QUEUE_SORTS } from './liveops/model.js';
+  withClosedHealth, sortQueues, QUEUE_SORTS, agentInQueue } from './liveops/model.js';
 import { WorkspaceTabs, TabPanel, TabToolbar, Chips, ToggleChip } from './liveops/Workspace.jsx';
 import KpiHeader from './liveops/KpiHeader.jsx';
 import StatusLine from './liveops/StatusLine.jsx';
 import ScopeBar from './liveops/ScopeBar.jsx';
-import { useWorkspacePrefs, VIEW_DEFAULTS } from './liveops/useWorkspacePrefs.js';
+import { useWorkspacePrefs, VIEW_DEFAULTS, AGENT_COLUMNS } from './liveops/useWorkspacePrefs.js';
+import { useVirtualRows } from './liveops/useVirtualRows.js';
+import { Drawer, QueueDetail, AgentDetail, CallDetail } from './liveops/Drawer.jsx';
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
 import { useNow, setClockSkew } from './liveops/clock.js';
 import Elapsed from './liveops/Elapsed.jsx';
@@ -53,6 +55,9 @@ const LAST = Number.MAX_SAFE_INTEGER;
 const oldestFirst = (ta, tb) => (ta ?? LAST) - (tb ?? LAST);
 
 // ── Shared presentational helpers ────────────────────────────────────────────
+// A click on a row opens its details (LO-4), unless it landed on a control inside the row.
+const rowOpen = (open, id) => (e) => { if (!e.target.closest('button,select,input,a,label,summary')) open(id); };
+const nameBtn = 'text-left hover:underline rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50';
 const DASH = <span className="text-ink-disabled" aria-label="none">—</span>;
 
 // Caller identity: name on top (when present), number underneath. The values
@@ -88,12 +93,16 @@ const CALL_SORTS = [
 
 // One call row. Memoized: it re-renders only when its data or its breached flag changes; the running
 // duration is an <Elapsed> cell that ticks on its own.
-const CallRow = memo(function CallRow({ r, breached }) {
+const CallRow = memo(function CallRow({ r, breached, onOpen }) {
   return (
-    <tr className={`tr-row ${breached ? 'bg-status-error/[0.05] shadow-[inset_3px_0_0_rgb(var(--status-error))]' : ''}`}>
+    <tr onClick={onOpen ? rowOpen(onOpen, r.uuid) : undefined} className={`tr-row ${onOpen ? 'cursor-pointer' : ''} ${breached ? 'bg-status-error/[0.05] shadow-[inset_3px_0_0_rgb(var(--status-error))]' : ''}`}>
       <td className="td w-[120px]"><StatusBadge status={r.state} /></td>
       <td className="td">
-        <Caller name={r.caller_name} number={r.caller_name ? (r.ani || '—') : (r.ani || 'Unknown')} />
+        {onOpen ? (
+          <button type="button" onClick={() => onOpen(r.uuid)} className={nameBtn} aria-label={`Details of the call from ${r.caller_name || r.ani || 'unknown caller'}`}>
+            <Caller name={r.caller_name} number={r.caller_name ? (r.ani || '—') : (r.ani || 'Unknown')} />
+          </button>
+        ) : <Caller name={r.caller_name} number={r.caller_name ? (r.ani || '—') : (r.ani || 'Unknown')} />}
       </td>
       <td className="td-secondary break-words max-w-[14rem]">{r.queue || DASH}</td>
       <td className="td">
@@ -119,7 +128,7 @@ const CallRow = memo(function CallRow({ r, breached }) {
   );
 });
 
-function CallsTable({ rows, breached, allEmpty, sort, onSort, title = 'Calls waiting & ringing', sorts = CALL_SORTS,
+function CallsTable({ rows, breached, allEmpty, sort, onSort, onOpen, title = 'Calls waiting & ringing', sorts = CALL_SORTS,
   emptyTitle = 'No callers waiting',
   emptyBody = 'callers waiting in a queue or ringing an agent appear here; calls in progress are in Live calls' }) {
   return (
@@ -142,7 +151,7 @@ function CallsTable({ rows, breached, allEmpty, sort, onSort, title = 'Calls wai
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => <CallRow key={r.uuid} r={r} breached={breached.has(r.uuid)} />)}
+              {rows.map(r => <CallRow key={r.uuid} r={r} breached={breached.has(r.uuid)} onOpen={onOpen} />)}
             </tbody>
           </table>
         </div>
@@ -151,106 +160,160 @@ function CallsTable({ rows, breached, allEmpty, sort, onSort, title = 'Calls wai
   );
 }
 
-// ── Agent Floor Status ───────────────────────────────────────────────────────
+// ── Agent Floor Status (LO-4: one row per agent, density, columns, virtual rows) ──
 const AGENT_SORTS = [
-  ['state', 'State'], ['duration', 'Longest state duration'], ['agent', 'Agent'],
-  ['ext', 'Extension'], ['calldur', 'Current call duration'],
+  ['state', 'State'], ['duration', 'Longest state duration'], ['break', 'Longest on break'], ['idle', 'Longest idle'],
+  ['agent', 'Agent'], ['ext', 'Extension'], ['calldur', 'Current call duration'],
 ];
+const DENSITIES = [['comfortable', 'Comfortable'], ['standard', 'Standard'], ['compact', 'Compact']];
+const ROW_H = { comfortable: 56, standard: 44, compact: 34 };
 
 // One agent row. Memoized: a clock tick re-renders only its <Elapsed> cells, never the row.
-const AgentRow = memo(function AgentRow({ r, canChangeState, onSetStatus, canHangup, onHangup,
-  canMonitor, onListen, monitorCallUuid, monitorBusy }) {
+// Fixed height per density (needed for virtual rows): nothing wraps; long text is cut with a tooltip.
+const AgentRow = memo(function AgentRow({ r, index, density, hidden, canChangeState, onSetStatus,
+  canMonitor, onListen, monitorCallUuid, monitorBusy, onOpen }) {
   const cc = r.current_call;
   const queues = (r.queues || []).map(q => q.display_name || qn(q.queue));
+  const two = density !== 'compact';
+  const show = (c) => !hidden.includes(c);
+  const name = r.full_name || r.agent_id;
+  const ext = r.avaya_extension ? `Ext ${r.avaya_extension}` : 'No ext';
+  const caller = cc ? (cc.caller_name ? `${cc.caller_name} (${cc.ani || '—'})` : (cc.ani || 'unknown')) : null;
+  const listen = canMonitor && cc?.call_uuid;
   return (
-    <tr className="tr-row">
-      <td className="td">
-        <div className="leading-tight min-w-0">
-          <div className="font-medium break-words max-w-[16rem]">{r.full_name || r.agent_id}</div>
-          <div className="text-xs text-ink-faint tabular-nums">
-            {r.avaya_extension ? `Ext ${r.avaya_extension}` : 'No ext'}
+    <tr className="tr-row cursor-pointer" style={{ height: ROW_H[density] }} aria-rowindex={index + 2}
+      onClick={rowOpen(onOpen, r.agent_id)} data-agent-row="">
+      <td className="td py-0 max-w-[16rem]">
+        <button type="button" onClick={() => onOpen(r.agent_id)} className={`${nameBtn} block max-w-full truncate font-medium`}
+          title={name} aria-label={`Details of ${name}`}>
+          {name}{!two && <span className="font-normal text-xs text-ink-faint tabular-nums"> · {ext}</span>}
+        </button>
+        {two && (
+          <div className="text-xs text-ink-faint tabular-nums truncate">
+            {ext}
             {r._loginAt != null && r.operational_state !== 'Offline' && <> · logged in <Elapsed since={r._loginAt} /></>}
           </div>
-        </div>
+        )}
       </td>
-      <td className="td">
-        <StatusBadge status={r.operational_state}
-          label={r.operational_state === 'On Break' && r.break_name ? `On Break · ${r.break_name}` : undefined} />
-        <PhoneStatus status={r.phone_status} className="mt-1 flex" />
-      </td>
-      <td className="td tabular-nums whitespace-nowrap"><Elapsed since={r._stateAt} /></td>
-      <td className="td">{queues.length ? (
-        <div className="flex flex-wrap gap-1 max-w-[20rem]">{queues.map(n => (
-          <span key={n} className="rounded bg-surface-2 px-1.5 py-0.5 text-[0.6875rem] text-ink-dim whitespace-nowrap">{n}</span>))}</div>
-      ) : DASH}</td>
-      <td className="td">
-        {cc ? (
-          <div className="leading-tight min-w-0">
-            <div className="tabular-nums break-words max-w-[16rem]">
-              {cc.caller_name ? `${cc.caller_name} (${cc.ani || '—'})` : (cc.ani || 'unknown')}
+      {show('state') && (
+        <td className="td py-0 whitespace-nowrap">
+          <span className={two ? 'flex flex-col items-start gap-0.5' : 'inline-flex items-center gap-2'}>
+            <StatusBadge status={r.operational_state}
+              label={r.operational_state === 'On Break' && r.break_name ? `On Break · ${r.break_name}` : undefined} />
+            <PhoneStatus status={r.phone_status} />
+          </span>
+        </td>
+      )}
+      {show('instate') && <td className="td py-0 tabular-nums whitespace-nowrap"><Elapsed since={r._stateAt} /></td>}
+      {show('queues') && (
+        <td className="td py-0 whitespace-nowrap" title={queues.length > 2 ? queues.join(', ') : undefined}>
+          {queues.length ? (
+            <span className="inline-flex items-center gap-1">
+              {queues.slice(0, 2).map(n => (
+                <span key={n} className="rounded bg-surface-2 px-1.5 py-0.5 text-xs text-ink-dim truncate max-w-[7rem]">{n}</span>))}
+              {queues.length > 2 && <span className="text-xs text-ink-faint">+{queues.length - 2}</span>}
+            </span>
+          ) : DASH}
+        </td>
+      )}
+      {show('call') && (
+        <td className="td py-0 max-w-[16rem]">
+          {cc ? (
+            <div className="leading-tight min-w-0">
+              <div className="tabular-nums truncate" title={caller}>{caller}</div>
+              {two && cc.queue_name && <div className="text-xs text-ink-faint truncate">→ {qn(cc.queue_name)}</div>}
             </div>
-            {cc.queue_name && <div className="text-xs text-ink-faint break-words">→ {qn(cc.queue_name)}</div>}
-            {canMonitor && cc.call_uuid && (monitorCallUuid === cc.call_uuid ? (
-              <span className="mt-1 mr-3 inline-block text-[0.6875rem] font-medium text-brand">Monitoring…</span>
+          ) : DASH}
+        </td>
+      )}
+      {show('calltime') && (
+        <td className="td py-0 tabular-nums whitespace-nowrap">{r._callAt != null ? <Elapsed since={r._callAt} /> : DASH}</td>
+      )}
+      {(canChangeState || canMonitor) && (
+        <td className="td py-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-3">
+            {listen && (monitorCallUuid === cc.call_uuid ? (
+              <span className="text-xs font-medium text-brand">Monitoring…</span>
             ) : (
               <button type="button" onClick={() => onListen(r, cc)} disabled={!!monitorCallUuid || monitorBusy}
-                className="mt-1 mr-3 rounded-sm text-[0.6875rem] font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+                className="rounded-sm text-xs font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
                 title={monitorCallUuid ? 'Stop the call you are monitoring first' : 'Ring your phone and listen to this call'}
-                aria-label={`Listen to the call of ${r.full_name || r.agent_id}`}>Listen</button>
+                aria-label={`Listen to the call of ${name}`}>Listen</button>
             ))}
-            {canHangup && cc.call_uuid && (
-              <button type="button" onClick={() => onHangup(r, cc)}
-                className="mt-1 text-[0.6875rem] font-medium text-status-error hover:underline"
-                title="End this call in FreeSWITCH (use when a call is stuck)">Force hang-up</button>
+            {canChangeState && (
+              <select value="" onChange={e => { if (e.target.value) onSetStatus(r.agent_id, e.target.value); }}
+                aria-label={`Set state for ${name}`} className="input-sm h-7 text-xs">
+                <option value="">Set…</option>
+                <option value="Available">Available</option>
+                <option value="On Break">On Break</option>
+                <option value="Logged Out">Logged Out</option>
+              </select>
             )}
-          </div>
-        ) : DASH}
-      </td>
-      <td className="td tabular-nums whitespace-nowrap">
-        {r._callAt != null ? <Elapsed since={r._callAt} /> : DASH}
-      </td>
-      {canChangeState && (
-        <td className="td">
-          <select value="" onChange={e => { if (e.target.value) onSetStatus(r.agent_id, e.target.value); }}
-            aria-label={`Set state for ${r.full_name || r.agent_id}`}
-            className="input-sm text-xs">
-            <option value="">Set…</option>
-            <option value="Available">Available</option>
-            <option value="On Break">On Break</option>
-            <option value="Logged Out">Logged Out</option>
-          </select>
+          </span>
         </td>
       )}
     </tr>
   );
 });
 
-function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort, canHangup, onHangup,
-  canMonitor, onListen, monitorCallUuid, monitorBusy }) {
-  const cols = ['Agent', 'State', 'In State', 'Queue(s)', 'Current Call', 'Call Dur', canChangeState ? 'Action' : ''].filter(Boolean);
+// Column picker: a small menu of checkboxes (Agent and Actions always shown).
+function ColumnPicker({ hidden, onChange }) {
+  return (
+    <details className="relative">
+      <summary className="input-sm inline-flex items-center gap-1 cursor-pointer list-none text-xs select-none">
+        Columns{hidden.length > 0 && <span className="text-ink-faint">({AGENT_COLUMNS.length - hidden.length}/{AGENT_COLUMNS.length})</span>}
+      </summary>
+      <div className="card absolute right-0 top-full mt-1 z-30 w-48 p-2 space-y-1 shadow-lg" role="group" aria-label="Agent floor columns">
+        {AGENT_COLUMNS.map(([id, label]) => (
+          <label key={id} className="flex items-center gap-2 px-1 py-0.5 rounded text-sm hover:bg-surface-2 cursor-pointer">
+            <input type="checkbox" checked={!hidden.includes(id)}
+              onChange={() => onChange(hidden.includes(id) ? hidden.filter(c => c !== id) : [...hidden, id])} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort, canMonitor, onListen,
+  monitorCallUuid, monitorBusy, density, onDensity, hidden, onHidden, onOpen }) {
+  const boxRef = useRef(null);
+  const v = useVirtualRows({ count: rows.length, rowHeight: ROW_H[density], boxRef });
+  const cols = [['agent', 'Agent'], ...AGENT_COLUMNS.filter(([id]) => !hidden.includes(id)),
+    ...(canChangeState || canMonitor ? [['actions', 'Action']] : [])];
   return (
     <Panel title="Agent Floor Status" count={rows.length} noPad
-      action={<SortControl value={sort} onChange={onSort} options={AGENT_SORTS} label="Sort agents" />}>
+      action={<>
+        <label className="flex items-center gap-1.5 text-xs text-ink-dim">
+          <span className="hidden sm:inline">Rows</span>
+          <select value={density} onChange={e => onDensity(e.target.value)} aria-label="Row density" className="input-sm pr-7 text-xs">
+            {DENSITIES.map(([d, l]) => <option key={d} value={d}>{l}</option>)}
+          </select>
+        </label>
+        <ColumnPicker hidden={hidden} onChange={onHidden} />
+        <SortControl value={sort} onChange={onSort} options={AGENT_SORTS} label="Sort agents" />
+      </>}>
       {rows.length === 0 ? (
         <EmptyState icon={Headphones}
           title={allEmpty ? 'No agents configured' : 'No agents match the current filters'}
           body={allEmpty ? 'Agent states will appear here in real time.' : 'Adjust the filters or search to see agents.'} />
       ) : (
-        <div className="overflow-auto tall:max-h-[64vh]">
-          <table className="data-table" style={{ minWidth: 760 }}>
+        <div ref={boxRef} className={`overflow-auto ${v.on ? 'max-h-[64vh]' : 'tall:max-h-[64vh]'}`}>
+          <table className="data-table" style={{ minWidth: 760 }} aria-rowcount={rows.length + 1}>
             <thead className="sticky top-0 z-10">
-              <tr>
-                {cols.map(h => (
-                  <th key={h} scope="col" className="th">{h}</th>
-                ))}
+              <tr aria-rowindex={1}>
+                {cols.map(([id, h]) => <th key={id} scope="col" className="th">{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => (
-                <AgentRow key={r.agent_id} r={r} canChangeState={canChangeState} onSetStatus={onSetStatus}
-                  canHangup={canHangup} onHangup={onHangup} canMonitor={canMonitor} onListen={onListen}
-                  monitorCallUuid={monitorCallUuid} monitorBusy={monitorBusy} />
+              {v.padTop > 0 && <tr aria-hidden="true" style={{ height: v.padTop }}><td colSpan={cols.length} /></tr>}
+              {rows.slice(v.start, v.end).map((r, i) => (
+                <AgentRow key={r.agent_id} r={r} index={v.start + i} density={density} hidden={hidden}
+                  canChangeState={canChangeState} onSetStatus={onSetStatus} canMonitor={canMonitor} onListen={onListen}
+                  monitorCallUuid={monitorCallUuid} monitorBusy={monitorBusy} onOpen={onOpen} />
               ))}
+              {v.padBottom > 0 && <tr aria-hidden="true" style={{ height: v.padBottom }}><td colSpan={cols.length} /></tr>}
             </tbody>
           </table>
         </div>
@@ -386,6 +449,26 @@ export default function LiveOperations() {
   const [searches, setSearches] = useState({ queues: '', waiting: '', live: '', agents: '' });
   const setSearch = useCallback((tab, v) => setSearches(p => ({ ...p, [tab]: v })), []);
   const [queueTicks, setQueueTicks] = useState(() => new Set());
+  // Agent floor narrowed to one queue from a queue drawer ("See its agents"); not saved.
+  const [agentQueue, setAgentQueue] = useState(null);
+
+  // Detail drawer (LO-4): { kind: 'queue' | 'agent' | 'call', id }. Focus returns to what opened it.
+  const [drawer, setDrawer] = useState(null);
+  const openerRef = useRef(null);
+  const openDrawer = useCallback((kind, id) => {
+    if (!openerRef.current || !document.querySelector('[data-testid="detail-drawer"]')?.contains(document.activeElement)) {
+      openerRef.current = document.activeElement;
+    }
+    setDrawer({ kind, id });
+  }, []);
+  const openQueue = useCallback((name) => openDrawer('queue', name), [openDrawer]);
+  const openAgent = useCallback((id) => openDrawer('agent', id), [openDrawer]);
+  const openCall = useCallback((uuid) => openDrawer('call', uuid), [openDrawer]);
+  const closeDrawer = useCallback(() => {
+    setDrawer(null);
+    const el = openerRef.current; openerRef.current = null;
+    if (el && document.contains(el)) el.focus();
+  }, []);
 
   // Queue scope + saved queue sets (LO-2), kept in this browser per user.
   const [prefs, updatePrefs] = useWorkspacePrefs(user?.id);
@@ -549,7 +632,7 @@ export default function LiveOperations() {
       const ag = c.agent_id ? agentsById[c.agent_id] : null;
       seen.add(c.call_uuid);
       out.push({
-        uuid: c.call_uuid, state, ani: c.ani, caller_name: c.caller_name || null, queue: queueName,
+        uuid: c.call_uuid, state, ani: c.ani, caller_name: c.caller_name || null, queue: queueName, agent_id: c.agent_id || null,
         agent_name: c.agent_name || ag?.full_name || null,
         agent_ext:  c.agent_extension || ag?.avaya_extension || null,
         _durAt: isConnected ? timeOf(c.agent_answer_time) : enterAt,
@@ -566,7 +649,7 @@ export default function LiveOperations() {
       if (a.operational_state === 'Ringing' && cc && !seen.has(cc.call_uuid)) {
         seen.add(cc.call_uuid);
         out.push({
-          uuid: cc.call_uuid, state: 'Ringing', ani: cc.ani, caller_name: cc.caller_name || null, queue: qn(cc.queue_name),
+          uuid: cc.call_uuid, state: 'Ringing', ani: cc.ani, caller_name: cc.caller_name || null, queue: qn(cc.queue_name), agent_id: a.agent_id,
           agent_name: a.full_name, agent_ext: a.avaya_extension,
           _durAt: a._stateAt, durLabel: 'ring', _waitAt: a._stateAt,
           // "Newest" uses when the caller entered the queue (was Date.now(): the row jumped every second).
@@ -670,21 +753,25 @@ export default function LiveOperations() {
   // ── Agent floor tab (not rebuilt every second) ──
   const agentView = useMemo(() => {
     const f = view.agents;
+    const inQ = (r) => !agentQueue || agentInQueue(r, agentQueue);
     const term = searches.agents.trim().toLowerCase();
     const matches = (r) => !term || `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase().includes(term);
-    const list = scopedAgents.filter(r => (f.state === 'all' || r.operational_state === f.state) && matches(r));
+    const list = scopedAgents.filter(r => (f.state === 'all' || r.operational_state === f.state) && inQ(r) && matches(r));
+    const first = (st) => (a, b) => (b.operational_state === st) - (a.operational_state === st) || oldestFirst(a._stateAt, b._stateAt);
     return list.sort((a, b) => {
       switch (f.sort) {
         case 'agent':    return (a.full_name || '').localeCompare(b.full_name || '');
         case 'ext':      return String(a.avaya_extension || '').localeCompare(String(b.avaya_extension || ''), undefined, { numeric: true });
         case 'duration': return oldestFirst(a._stateAt, b._stateAt);   // longest in state first
         case 'calldur':  return oldestFirst(a._callAt, b._callAt);     // longest call first
+        case 'break':    return first('On Break')(a, b);                // on break, longest first
+        case 'idle':     return first('Idle')(a, b);                    // available, longest idle first
         case 'state':
         default:         return (AGENT_STATE_ORDER[a.operational_state] ?? 9) - (AGENT_STATE_ORDER[b.operational_state] ?? 9)
                              || (a.full_name || '').localeCompare(b.full_name || '');
       }
     });
-  }, [scopedAgents, view.agents, searches.agents]);
+  }, [scopedAgents, view.agents, searches.agents, agentQueue]);
 
   // ── Queues tab and the Overview's "needing attention" list ──
   const queueView = useMemo(() => {
@@ -702,6 +789,23 @@ export default function LiveOperations() {
   }), []);
   const stateCounts2 = useMemo(() => { const c = {}; for (const a of scopedAgents) c[a.operational_state] = (c[a.operational_state] || 0) + 1; return c; }, [scopedAgents]);
   const stateCount = (st) => stateCounts2[st] || 0;
+
+  const drawerLive = useMemo(() => {
+    if (!drawer) return null;
+    if (drawer.kind === 'queue') return queueRows.find(q => q.name === drawer.id) || null;
+    if (drawer.kind === 'agent') return agentsById[drawer.id] || null;
+    return callBase.find(c => c.uuid === drawer.id) || null;
+  }, [drawer, queueRows, agentsById, callBase]);
+  const drawerLast = useRef(null);
+  const [drawerGoneAt, setDrawerGoneAt] = useState(null);
+  if (drawerLive) drawerLast.current = drawerLive;
+  useEffect(() => { drawerLast.current = null; setDrawerGoneAt(null); }, [drawer]);
+  useEffect(() => {
+    if (!drawer) return;
+    if (drawerLive) { if (drawerGoneAt) setDrawerGoneAt(null); return; }
+    if (drawer.kind === 'queue') { setDrawer(null); return; }        // queue left the scope: nothing to show
+    if (!drawerGoneAt) setDrawerGoneAt(Date.now());
+  }, [drawer, drawerLive, drawerGoneAt]);
 
   // BUG-007: supervisors can end a call stuck in FreeSWITCH (audited server-side).
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
@@ -816,7 +920,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       {view.tab === 'overview' && (
         <TabPanel id="overview">
           <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-            <QueuePerformance rows={attentionQueues} hours={hoursByQueue} title="Queues needing attention" count={criticalQueues ? `${criticalQueues} critical` : null}
+            <QueuePerformance rows={attentionQueues} hours={hoursByQueue} onSelect={openQueue} title="Queues needing attention" count={criticalQueues ? `${criticalQueues} critical` : null}
               footer={queueRows.length > 0 && (
                 <div className="flex items-center gap-3 px-4 py-2 border-t border-border text-xs text-ink-dim">
                   Showing {attentionQueues.length} of {queueRows.length} queues, most urgent first.
@@ -854,7 +958,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
               ['ok', 'Healthy', healthCount('ok')], ['idle', 'No agents', healthCount('idle')], ['closed', 'Closed', healthCount('closed')],
             ]} />
           </TabToolbar>
-          <QueuePerformance rows={queueView} hours={hoursByQueue} checked={queueTicks} onCheck={toggleTick}
+          <QueuePerformance rows={queueView} hours={hoursByQueue} onSelect={openQueue} checked={queueTicks} onCheck={toggleTick}
             title="Queues" emptyTitle={queueRows.length ? 'No queues match the current filters' : undefined}
             emptyBody={queueRows.length ? 'adjust the filters or search' : undefined}
             action={<SortControl value={view.queues.sort} onChange={(v) => setFilter('queues', { sort: v })} options={QUEUE_SORTS} label="Sort queues" />} />
@@ -873,7 +977,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
               Over target only <span className="tabular-nums text-ink-faint">{kpi.slaBreached}</span>
             </ToggleChip>
           </TabToolbar>
-          <CallsTable rows={waitView} breached={breached} allEmpty={waitBase.length === 0}
+          <CallsTable rows={waitView} breached={breached} allEmpty={waitBase.length === 0} onOpen={openCall}
             sort={view.waiting.sort} onSort={(v) => setFilter('waiting', { sort: v })} />
         </TabPanel>
       )}
@@ -882,7 +986,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
         <TabPanel id="live">
           <TabToolbar search={searches.live} onSearch={(v) => setSearch('live', v)} placeholder="Search caller, queue, agent or ext"
             shown={liveView.length} total={liveBase.length} onReset={() => resetTab('live')} />
-          <CallsTable rows={liveView} breached={breached} allEmpty={liveBase.length === 0} title="Live calls" sorts={LIVE_SORTS}
+          <CallsTable rows={liveView} breached={breached} allEmpty={liveBase.length === 0} onOpen={openCall} title="Live calls" sorts={LIVE_SORTS}
             emptyTitle="No calls in progress" emptyBody="answered calls appear here while the agent is talking"
             sort={view.live.sort} onSort={(v) => setFilter('live', { sort: v })} />
         </TabPanel>
@@ -898,19 +1002,62 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       {view.tab === 'agents' && (
         <TabPanel id="agents">
           <TabToolbar search={searches.agents} onSearch={(v) => setSearch('agents', v)} placeholder="Search name, extension or agent ID"
-            shown={agentView.length} total={scopedAgents.length} onReset={() => resetTab('agents')}>
+            shown={agentView.length} total={scopedAgents.length} onReset={() => { resetTab('agents'); setAgentQueue(null); }}>
             <Chips label="Agent state" value={view.agents.state} onChange={(v) => setFilter('agents', { state: v })}
               options={[['all', 'All', scopedAgents.length], ...AGENT_CHIPS.map(([st, l]) => [st, l, stateCount(st)])]} />
+            {agentQueue && (
+              <button type="button" className="chip" aria-pressed="true" onClick={() => setAgentQueue(null)}
+                aria-label={`Remove queue filter ${agentQueue}`}>
+                Queue: {queueList.find(q => q.name === agentQueue)?.display || agentQueue} <X size={12} aria-hidden="true" />
+              </button>
+            )}
           </TabToolbar>
           <AgentsTable rows={agentView} allEmpty={scopedAgents.length === 0}
             canChangeState={canChangeState} onSetStatus={setStatus}
-            canHangup={canHangup} onHangup={forceHangup}
             canMonitor={canMonitor} onListen={startListen}
             monitorCallUuid={monitor?.callUuid} monitorBusy={monitorBusy}
-            sort={view.agents.sort} onSort={(v) => setFilter('agents', { sort: v })} />
+            sort={view.agents.sort} onSort={(v) => setFilter('agents', { sort: v })}
+            density={view.agents.density} onDensity={(v) => setFilter('agents', { density: v })}
+            hidden={view.agents.hidden} onHidden={(v) => setFilter('agents', { hidden: v })}
+            onOpen={openAgent} />
         </TabPanel>
       )}
 
+
+      {drawer && (drawerLive || drawerLast.current) && (() => {
+        const item = drawerLive || drawerLast.current;
+        const gone = !drawerLive;
+        const acts = { canMonitor, canHangup, monitorCallUuid: monitor?.callUuid, monitorBusy, onListen: startListen, onHangup: forceHangup };
+        if (drawer.kind === 'queue') {
+          return (
+            <Drawer kicker="Queue" title={item.display} onClose={closeDrawer}>
+              <QueueDetail q={item} hours={hoursByQueue[item.name]} breached={breached}
+                stats={queueStats.find(s => qn(s.queue_name) === item.name)}
+                waiting={callBase.filter(c => c.state === 'Waiting' && c.queue === item.name).sort((a, b) => oldestFirst(a._waitAt, b._waitAt))}
+                members={agentRows.filter(a => agentInQueue(a, item.name))}
+                onScope={() => { setScope([item.name]); closeDrawer(); }}
+                onAgents={() => { setAgentQueue(item.name); setFilter('agents', { state: 'all' }); setDrawer(null); openerRef.current = null; goTab('agents'); }}
+                onOpenCall={openCall} onOpenAgent={openAgent} />
+            </Drawer>
+          );
+        }
+        if (drawer.kind === 'agent') {
+          return (
+            <Drawer kicker={`Agent · ${item.avaya_extension ? `Ext ${item.avaya_extension}` : item.agent_id}`} title={item.full_name || item.agent_id}
+              onClose={closeDrawer} gone={gone ? 'This agent is no longer listed since' : null} goneAt={drawerGoneAt}>
+              <AgentDetail a={item} gone={gone} canChangeState={canChangeState} onSetStatus={setStatus} {...acts} />
+            </Drawer>
+          );
+        }
+        return (
+          <Drawer kicker={`Call · ${item.state === 'Connected' ? 'In progress' : item.state}`} title={item.caller_name || item.ani || 'Unknown caller'}
+            sub={item.caller_name ? item.ani : null} onClose={closeDrawer}
+            gone={gone ? 'This call ended' : null} goneAt={drawerGoneAt}>
+            <CallDetail c={item} agent={item.agent_id ? agentsById[item.agent_id] : null} slaSeconds={queueMax[item.queue] ?? null}
+              breached={breached.has(item.uuid)} gone={gone} onOpenAgent={openAgent} {...acts} />
+          </Drawer>
+        );
+      })()}
     </div>
   );
 }

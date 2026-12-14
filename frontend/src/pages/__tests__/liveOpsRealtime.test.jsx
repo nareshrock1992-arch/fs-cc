@@ -103,12 +103,16 @@ describe('Live Operations — LO-1 real-time internals', () => {
     h.agents = Array.from({ length: 300 }, (_, i) => agent(`a${2000 + i}`, `Agent ${i}`, 'Idle'));
     h.calls = [];
     await mount();
-    expect(rowsOf('Agent Floor Status')).toHaveLength(300);
+    // LO-4: only the visible agent rows are in the page; the table still says 300.
+    expect(section('Agent Floor Status').querySelector('table').getAttribute('aria-rowcount')).toBe('301');
+    const rendered = section('Agent Floor Status').querySelectorAll('tr[data-agent-row]').length;
+    expect(rendered).toBeGreaterThan(10);
+    expect(rendered).toBeLessThanOrEqual(60);
     const before = h.phoneRenders.n;
     await advance(1000);
     await advance(1000);
     expect(h.phoneRenders.n).toBe(before);             // rows untouched
-    const first = rowsOf('Agent Floor Status')[0];
+    const first = section('Agent Floor Status').querySelector('tr[data-agent-row]');
     expect(cellText(first, 2)).toBe('1:07');           // but the duration cell ticked
   }, 20_000);                                          // 300 rows: slow on a busy CI/PC
 
