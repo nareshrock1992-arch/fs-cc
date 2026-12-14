@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 const T0 = new Date('2026-12-15T10:00:00.000Z').getTime();
 const iso = (msAgo) => new Date(T0 - msAgo).toISOString();
 
-const h = vi.hoisted(() => ({ agents: [], calls: [], stats: [], listeners: new Map() }));
+const h = vi.hoisted(() => ({ agents: [], calls: [], stats: [], listeners: new Map(), user: null }));
 
 vi.mock('../../api/client.js', () => ({
   Calls: {
@@ -34,7 +34,7 @@ vi.mock('../../api/socket.js', async () => {
     }, [evt, handler]),
   };
 });
-vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 11, role: 'admin', permissions: [] } }) }));
+vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: h.user }) }));
 vi.mock('../../components/PhoneStatus.jsx', () => ({ default: () => null }));
 
 const { Calls, Agents } = await import('../../api/client.js');
@@ -64,6 +64,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
   vi.setSystemTime(T0);
   localStorage.clear(); h.listeners.clear();
+  h.user = { id: 11, role: 'admin', permissions: [] };
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   h.stats = [Q('sales'), Q('support')];
   h.agents = [
@@ -264,5 +265,75 @@ describe('Live Operations — LO-4 Agent floor', () => {
     expect(names().slice(0, 2)).toEqual(['Break long', 'Break short']);
     await sort('idle');
     expect(names().slice(0, 2)).toEqual(['Idle long', 'Idle short']);
+  });
+});
+
+
+describe('Live Operations — LO-4 drawer permissions and edge cases (from QA)', () => {
+  it('a call that ends right after opening shows "ended" (no hidden drawer)', async () => {
+    await mount();
+    await advance(1100);
+    await open('waiting');
+    await click(btn('Details of the call from 0501'));
+    expect(drawer()).not.toBeNull();
+    h.calls = h.calls.filter(c => c.call_uuid !== 'w1');
+    await act(async () => { for (const f of h.listeners.get('channel:hangup')) f({}); });
+    await advance(450);
+    expect(drawer(), 'drawer vanished instead of saying ended').not.toBeNull();
+    expect(drawer().textContent).toContain('This call ended');
+  });
+
+  it('agent role sees no Listen / End stuck call / Set state in drawers', async () => {
+    h.user = { id: 12, role: 'agent', permissions: [] };
+    await mount();
+    await open('agents');
+    await click(btn('Details of Cat'));
+    expect(byText('Listen', drawer())).toBeUndefined();
+    expect(byText('End stuck call…', drawer())).toBeUndefined();
+    expect(drawer().querySelector('select')).toBeNull();
+    await click(btn('Close details'));
+    await open('live');
+    await click(btn('Details of the call from 0599'));
+    expect(byText('Listen', drawer())).toBeUndefined();
+    expect(byText('End stuck call…', drawer())).toBeUndefined();
+  });
+
+  it('supervisor without change_agent_state: Listen + End, no Set state', async () => {
+    h.user = { id: 13, role: 'supervisor', permissions: [] };
+    await mount();
+    await open('agents');
+    await click(btn('Details of Cat'));
+    expect(byText('Listen', drawer())).toBeDefined();
+    expect(byText('End stuck call…', drawer())).toBeDefined();
+    expect(drawer().querySelector('select')).toBeNull();
+  });
+
+  it('call drawer from Live calls: Listen and End stuck call use the same API', async () => {
+    await mount();
+    await open('live');
+    await click(btn('Details of the call from 0599'));
+    await click(byText('Listen', drawer()));
+    expect(Calls.monitorStart).toHaveBeenCalledWith('c-talk');
+    await click(byText('End stuck call…', drawer()));
+    expect(Calls.forceHangup).toHaveBeenCalledWith('c-talk');
+  });
+
+  it('a queue row on Overview opens the drawer', async () => {
+    h.stats = [Q('sales', { sla_pct_today: 10 }), Q('support')];
+    await mount();
+    const b = host.querySelector('[role="tabpanel"] button[aria-label^="Details for"]');
+    expect(b).not.toBeNull();
+    await click(b);
+    expect(drawer().getAttribute('aria-label')).toBe('Queue details');
+  });
+
+  it('an agent who disappears: the drawer says so', async () => {
+    await mount();
+    await open('agents');
+    await click(btn('Details of Dan'));
+    await advance(1000);
+    h.agents = h.agents.filter(a => a.agent_id !== 'a4');
+    await advance(6000);
+    expect(drawer().textContent).toContain('This agent is no longer listed since');
   });
 });
