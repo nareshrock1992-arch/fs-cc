@@ -2,7 +2,9 @@
 // (/calls/live, /stats/live-agents, /stats/queues). No values are invented:
 // anything without data is returned as null and rendered as "—".
 
-export const qn = (name) => (name ? String(name).split('@')[0] : '');
+import { qn } from './format.js';
+
+export { qn }; // kept for existing importers (Dashboard, LiveOperations)
 
 /**
  * Today's service level across queues: Σ within-target ÷ Σ (answered + ALL abandoned)

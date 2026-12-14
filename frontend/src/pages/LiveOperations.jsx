@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Headphones, Search, WifiOff, AlertTriangle, RefreshCw,
   ChevronDown, ChevronRight, ListTree, CheckCircle2,
@@ -14,6 +14,9 @@ import MonitorBar from './liveops/MonitorBar.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { HealthStrip, QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liveops/Panels.jsx';
 import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday } from './liveops/model.js';
+import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
+import { useNow, setClockSkew } from './liveops/clock.js';
+import Elapsed from './liveops/Elapsed.jsx';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Live Operations — the primary real-time supervisor workspace. It does NOT own
@@ -46,20 +49,11 @@ const AGENT_STATES_FOR = {
   Available: ['Idle'], Break: ['On Break'], Offline: ['Offline'],
 };
 
-// ── Duration helpers ─────────────────────────────────────────────────────────
-function secsSince(iso, nowMs) {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return null;
-  return Math.max(0, Math.floor((nowMs - t) / 1000));
-}
-function fmtDur(sec) {
-  if (sec == null || sec < 0) return '—';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-const qn = (name) => (name ? String(name).split('@')[0] : '');
+// ── Ordering by timestamp (LO-1) ─────────────────────────────────────────────
+// Rows keep timestamps, not durations, so they do not change every second. "Longest first" = oldest
+// timestamp first; a missing timestamp sorts last (as a missing duration did before).
+const LAST = Number.MAX_SAFE_INTEGER;
+const oldestFirst = (ta, tb) => (ta ?? LAST) - (tb ?? LAST);
 
 // ── Shared presentational helpers ────────────────────────────────────────────
 const DASH = <span className="text-ink-disabled" aria-label="none">—</span>;
@@ -124,7 +118,40 @@ const CALL_SORTS = [
   ['sla', 'SLA breached'], ['queue', 'Queue'], ['agent', 'Agent'],
 ];
 
-function CallsTable({ rows, allEmpty, sort, onSort }) {
+// One call row. Memoized: it re-renders only when its data or its breached flag changes; the running
+// duration is an <Elapsed> cell that ticks on its own.
+const CallRow = memo(function CallRow({ r, breached }) {
+  return (
+    <tr className={`tr-row ${breached ? 'bg-status-error/[0.05] shadow-[inset_3px_0_0_rgb(var(--status-error))]' : ''}`}>
+      <td className="td w-[120px]"><StatusBadge status={r.state} /></td>
+      <td className="td">
+        <Caller name={r.caller_name} number={r.caller_name ? (r.ani || '—') : (r.ani || 'Unknown')} />
+      </td>
+      <td className="td-secondary break-words max-w-[14rem]">{r.queue || DASH}</td>
+      <td className="td">
+        {r.agent_name || r.agent_ext ? (
+          <div className="leading-tight min-w-0">
+            <div className="break-words max-w-[14rem]">{r.agent_name || DASH}</div>
+            {r.agent_ext && <div className="text-xs tabular-nums text-ink-faint">Ext {r.agent_ext}</div>}
+          </div>
+        ) : DASH}
+      </td>
+      <td className="td whitespace-nowrap">
+        <span className={`tabular-nums font-semibold ${breached ? 'text-status-error' : 'text-ink'}`}><Elapsed since={r._durAt} /></span>
+        <span className="ml-1.5 text-[0.6875rem] text-ink-faint">{r.durLabel}</span>
+      </td>
+      <td className="td whitespace-nowrap">
+        {r.state === 'Waiting'
+          ? (breached
+              ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-status-error"><AlertTriangle size={13} aria-hidden="true" /> Breached</span>
+              : <span className="inline-flex items-center gap-1 text-xs text-ink-dim"><CheckCircle2 size={13} className="text-status-available" aria-hidden="true" /> Within</span>)
+          : DASH}
+      </td>
+    </tr>
+  );
+});
+
+function CallsTable({ rows, breached, allEmpty, sort, onSort }) {
   return (
     <Panel title="Calls waiting & ringing" count={rows.length} noPad
       action={<SortControl value={sort} onChange={onSort} options={CALL_SORTS} label="Sort calls" />}>
@@ -145,38 +172,7 @@ function CallsTable({ rows, allEmpty, sort, onSort }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => {
-                const breached = r.sla === 'breached';
-                return (
-                  <tr key={r.uuid}
-                    className={`tr-row ${breached ? 'bg-status-error/[0.05] shadow-[inset_3px_0_0_rgb(var(--status-error))]' : ''}`}>
-                    <td className="td w-[120px]"><StatusBadge status={r.state} /></td>
-                    <td className="td">
-                      <Caller name={r.caller_name} number={r.caller_name ? (r.ani || '—') : (r.ani || 'Unknown')} />
-                    </td>
-                    <td className="td-secondary break-words max-w-[14rem]">{r.queue || DASH}</td>
-                    <td className="td">
-                      {r.agent_name || r.agent_ext ? (
-                        <div className="leading-tight min-w-0">
-                          <div className="break-words max-w-[14rem]">{r.agent_name || DASH}</div>
-                          {r.agent_ext && <div className="text-xs tabular-nums text-ink-faint">Ext {r.agent_ext}</div>}
-                        </div>
-                      ) : DASH}
-                    </td>
-                    <td className="td whitespace-nowrap">
-                      <span className={`tabular-nums font-semibold ${breached ? 'text-status-error' : 'text-ink'}`}>{fmtDur(r.dur)}</span>
-                      <span className="ml-1.5 text-[0.6875rem] text-ink-faint">{r.durLabel}</span>
-                    </td>
-                    <td className="td whitespace-nowrap">
-                      {r.state === 'Waiting'
-                        ? (breached
-                            ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-status-error"><AlertTriangle size={13} aria-hidden="true" /> Breached</span>
-                            : <span className="inline-flex items-center gap-1 text-xs text-ink-dim"><CheckCircle2 size={13} className="text-status-available" aria-hidden="true" /> Within</span>)
-                        : DASH}
-                    </td>
-                  </tr>
-                );
-              })}
+              {rows.map(r => <CallRow key={r.uuid} r={r} breached={breached.has(r.uuid)} />)}
             </tbody>
           </table>
         </div>
@@ -190,6 +186,74 @@ const AGENT_SORTS = [
   ['state', 'State'], ['duration', 'Longest state duration'], ['agent', 'Agent'],
   ['ext', 'Extension'], ['calldur', 'Current call duration'],
 ];
+
+// One agent row. Memoized: a clock tick re-renders only its <Elapsed> cells, never the row.
+const AgentRow = memo(function AgentRow({ r, canChangeState, onSetStatus, canHangup, onHangup,
+  canMonitor, onListen, monitorCallUuid, monitorBusy }) {
+  const cc = r.current_call;
+  const queues = (r.queues || []).map(q => q.display_name || qn(q.queue));
+  return (
+    <tr className="tr-row">
+      <td className="td">
+        <div className="leading-tight min-w-0">
+          <div className="font-medium break-words max-w-[16rem]">{r.full_name || r.agent_id}</div>
+          <div className="text-xs text-ink-faint tabular-nums">
+            {r.avaya_extension ? `Ext ${r.avaya_extension}` : 'No ext'}
+            {r._loginAt != null && r.operational_state !== 'Offline' && <> · logged in <Elapsed since={r._loginAt} /></>}
+          </div>
+        </div>
+      </td>
+      <td className="td">
+        <StatusBadge status={r.operational_state}
+          label={r.operational_state === 'On Break' && r.break_name ? `On Break · ${r.break_name}` : undefined} />
+        <PhoneStatus status={r.phone_status} className="mt-1 flex" />
+      </td>
+      <td className="td tabular-nums whitespace-nowrap"><Elapsed since={r._stateAt} /></td>
+      <td className="td">{queues.length ? (
+        <div className="flex flex-wrap gap-1 max-w-[20rem]">{queues.map(n => (
+          <span key={n} className="rounded bg-surface-2 px-1.5 py-0.5 text-[0.6875rem] text-ink-dim whitespace-nowrap">{n}</span>))}</div>
+      ) : DASH}</td>
+      <td className="td">
+        {cc ? (
+          <div className="leading-tight min-w-0">
+            <div className="tabular-nums break-words max-w-[16rem]">
+              {cc.caller_name ? `${cc.caller_name} (${cc.ani || '—'})` : (cc.ani || 'unknown')}
+            </div>
+            {cc.queue_name && <div className="text-xs text-ink-faint break-words">→ {qn(cc.queue_name)}</div>}
+            {canMonitor && cc.call_uuid && (monitorCallUuid === cc.call_uuid ? (
+              <span className="mt-1 mr-3 inline-block text-[0.6875rem] font-medium text-brand">Monitoring…</span>
+            ) : (
+              <button type="button" onClick={() => onListen(r, cc)} disabled={!!monitorCallUuid || monitorBusy}
+                className="mt-1 mr-3 rounded-sm text-[0.6875rem] font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+                title={monitorCallUuid ? 'Stop the call you are monitoring first' : 'Ring your phone and listen to this call'}
+                aria-label={`Listen to the call of ${r.full_name || r.agent_id}`}>Listen</button>
+            ))}
+            {canHangup && cc.call_uuid && (
+              <button type="button" onClick={() => onHangup(r, cc)}
+                className="mt-1 text-[0.6875rem] font-medium text-status-error hover:underline"
+                title="End this call in FreeSWITCH (use when a call is stuck)">Force hang-up</button>
+            )}
+          </div>
+        ) : DASH}
+      </td>
+      <td className="td tabular-nums whitespace-nowrap">
+        {r._callAt != null ? <Elapsed since={r._callAt} /> : DASH}
+      </td>
+      {canChangeState && (
+        <td className="td">
+          <select value="" onChange={e => { if (e.target.value) onSetStatus(r.agent_id, e.target.value); }}
+            aria-label={`Set state for ${r.full_name || r.agent_id}`}
+            className="input-sm text-xs">
+            <option value="">Set…</option>
+            <option value="Available">Available</option>
+            <option value="On Break">On Break</option>
+            <option value="Logged Out">Logged Out</option>
+          </select>
+        </td>
+      )}
+    </tr>
+  );
+});
 
 function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort, canHangup, onHangup,
   canMonitor, onListen, monitorCallUuid, monitorBusy }) {
@@ -212,71 +276,11 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => {
-                const cc = r.current_call;
-                const queues = (r.queues || []).map(q => q.display_name || qn(q.queue));
-                return (
-                  <tr key={r.agent_id} className="tr-row">
-                    <td className="td">
-                      <div className="leading-tight min-w-0">
-                        <div className="font-medium break-words max-w-[16rem]">{r.full_name || r.agent_id}</div>
-                        <div className="text-xs text-ink-faint tabular-nums">
-                          {r.avaya_extension ? `Ext ${r.avaya_extension}` : 'No ext'}
-                          {r._loginDur != null && r.operational_state !== 'Offline' && ` · logged in ${fmtDur(r._loginDur)}`}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="td">
-                      <StatusBadge status={r.operational_state}
-                        label={r.operational_state === 'On Break' && r.break_name ? `On Break · ${r.break_name}` : undefined} />
-                      <PhoneStatus status={r.phone_status} className="mt-1 flex" />
-                    </td>
-                    <td className="td tabular-nums whitespace-nowrap">{fmtDur(r._stateDur)}</td>
-                    <td className="td">{queues.length ? (
-                      <div className="flex flex-wrap gap-1 max-w-[20rem]">{queues.map(n => (
-                        <span key={n} className="rounded bg-surface-2 px-1.5 py-0.5 text-[0.6875rem] text-ink-dim whitespace-nowrap">{n}</span>))}</div>
-                    ) : DASH}</td>
-                    <td className="td">
-                      {cc ? (
-                        <div className="leading-tight min-w-0">
-                          <div className="tabular-nums break-words max-w-[16rem]">
-                            {cc.caller_name ? `${cc.caller_name} (${cc.ani || '—'})` : (cc.ani || 'unknown')}
-                          </div>
-                          {cc.queue_name && <div className="text-xs text-ink-faint break-words">→ {qn(cc.queue_name)}</div>}
-                          {canMonitor && cc.call_uuid && (monitorCallUuid === cc.call_uuid ? (
-                            <span className="mt-1 mr-3 inline-block text-[0.6875rem] font-medium text-brand">Monitoring…</span>
-                          ) : (
-                            <button type="button" onClick={() => onListen(r, cc)} disabled={!!monitorCallUuid || monitorBusy}
-                              className="mt-1 mr-3 rounded-sm text-[0.6875rem] font-medium text-brand hover:underline disabled:opacity-40 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
-                              title={monitorCallUuid ? 'Stop the call you are monitoring first' : 'Ring your phone and listen to this call'}
-                              aria-label={`Listen to the call of ${r.full_name || r.agent_id}`}>Listen</button>
-                          ))}
-                          {canHangup && cc.call_uuid && (
-                            <button type="button" onClick={() => onHangup(r, cc)}
-                              className="mt-1 text-[0.6875rem] font-medium text-status-error hover:underline"
-                              title="End this call in FreeSWITCH (use when a call is stuck)">Force hang-up</button>
-                          )}
-                        </div>
-                      ) : DASH}
-                    </td>
-                    <td className="td tabular-nums whitespace-nowrap">
-                      {r._callDur != null ? fmtDur(r._callDur) : DASH}
-                    </td>
-                    {canChangeState && (
-                      <td className="td">
-                        <select value="" onChange={e => { if (e.target.value) onSetStatus(r.agent_id, e.target.value); }}
-                          aria-label={`Set state for ${r.full_name || r.agent_id}`}
-                          className="input-sm text-xs">
-                          <option value="">Set…</option>
-                          <option value="Available">Available</option>
-                          <option value="On Break">On Break</option>
-                          <option value="Logged Out">Logged Out</option>
-                        </select>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
+              {rows.map(r => (
+                <AgentRow key={r.agent_id} r={r} canChangeState={canChangeState} onSetStatus={onSetStatus}
+                  canHangup={canHangup} onHangup={onHangup} canMonitor={canMonitor} onListen={onListen}
+                  monitorCallUuid={monitorCallUuid} monitorBusy={monitorBusy} />
+              ))}
             </tbody>
           </table>
         </div>
@@ -292,7 +296,34 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
 // reliably observable — see the Phase-1A report), so they read "Not reported".
 const NOT_REPORTED = <span className="text-ink-faint" title="Not reported by the pre-queue feed yet">Not reported</span>;
 
-function PreQueuePanel({ rows, nowMs, open, onToggle, loadFailed, health }) {
+// One IVR caller row (memoized; the two times tick in <Elapsed> cells).
+const PreQueueRow = memo(function PreQueueRow({ r, showExtra }) {
+  return (
+    <tr className="tr-row">
+      {/* Caller name (r.callerName) and full number (r.caller) are present
+          only for users the backend authorized via view_caller_id / admin;
+          everyone else sees the masked number. */}
+      <td className="td">
+        {(r.caller || r.callerMasked || r.callerName)
+          ? <Caller name={r.callerName} number={r.caller || r.callerMasked} />
+          : <span className="text-ink-faint" title="Not reliably observable yet">Unknown</span>}
+      </td>
+      <td className="td">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium
+          bg-status-oncall/10 text-status-oncall break-words">
+          {r.stage || 'in IVR'}
+        </span>
+      </td>
+      <td className="td tabular-nums font-semibold whitespace-nowrap"><Elapsed since={r.stageSince} /></td>
+      {showExtra && <td className="td">{r.eligibilityReason || NOT_REPORTED}</td>}
+      {showExtra && <td className="td">{r.targetQueue ? qn(r.targetQueue) : NOT_REPORTED}</td>}
+      <td className="td-secondary tabular-nums whitespace-nowrap"><Elapsed since={r.lastUpdate} suffix=" ago" /></td>
+      <td className="td-secondary tabular-nums text-xs" title={r.chanUuid}>{r.id}</td>
+    </tr>
+  );
+});
+
+function PreQueuePanel({ rows, open, onToggle, loadFailed, health }) {
   const Chevron = open ? ChevronDown : ChevronRight;
   const hasCallers = rows.length > 0;
   // Eligibility / target queue are not reported by the feed yet: hide empty columns.
@@ -342,29 +373,7 @@ function PreQueuePanel({ rows, nowMs, open, onToggle, loadFailed, health }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(r => (
-                    <tr key={r.chanUuid} className="tr-row">
-                      {/* Caller name (r.callerName) and full number (r.caller) are present
-                          only for users the backend authorized via view_caller_id / admin;
-                          everyone else sees the masked number. */}
-                      <td className="td">
-                        {(r.caller || r.callerMasked || r.callerName)
-                          ? <Caller name={r.callerName} number={r.caller || r.callerMasked} />
-                          : <span className="text-ink-faint" title="Not reliably observable yet">Unknown</span>}
-                      </td>
-                      <td className="td">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium
-                          bg-status-oncall/10 text-status-oncall break-words">
-                          {r.stage || 'in IVR'}
-                        </span>
-                      </td>
-                      <td className="td tabular-nums font-semibold whitespace-nowrap">{fmtDur(secsSince(r.stageSince, nowMs))}</td>
-                      {showExtra && <td className="td">{r.eligibilityReason || NOT_REPORTED}</td>}
-                      {showExtra && <td className="td">{r.targetQueue ? qn(r.targetQueue) : NOT_REPORTED}</td>}
-                      <td className="td-secondary tabular-nums whitespace-nowrap">{fmtDur(secsSince(r.lastUpdate, nowMs))} ago</td>
-                      <td className="td-secondary tabular-nums text-xs" title={r.chanUuid}>{r.id}</td>
-                    </tr>
-                  ))}
+                  {rows.map(r => <PreQueueRow key={r.chanUuid} r={r} showExtra={showExtra} />)}
                 </tbody>
               </table>
             </div>
@@ -395,10 +404,11 @@ export default function LiveOperations() {
   const [esl, setEsl]       = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
-  const [tick, setTick]     = useState(Date.now());
+  // ONE shared 1 s clock (liveops/clock.js), already corrected by the server skew. Table rows do not
+  // depend on it: they hold timestamps and tick through <Elapsed> cells.
+  const nowMs = useNow();
   const [lastOk, setLastOk] = useState(0);
   const trendAtRef = useRef(0);
-  const skewRef = useRef(0); // server_time - clientTime, from /stats/live-agents
 
   // Controls (state preserved across refetches — data is swapped underneath).
   const [search, setSearch] = useState('');
@@ -440,7 +450,7 @@ export default function LiveOperations() {
       const d = aRes.value;
       setAgents(Array.isArray(d.agents) ? d.agents : []);
       setEsl(!!d.eslConnected);
-      if (d.server_time) skewRef.current = new Date(d.server_time).getTime() - Date.now();
+      if (d.server_time) setClockSkew(new Date(d.server_time).getTime() - Date.now());
       ok = true;
     }
     if (qRes.status === 'fulfilled') {
@@ -459,8 +469,6 @@ export default function LiveOperations() {
   // Fallback polling (resilience if a socket event is missed).
   useEffect(() => { const p = setInterval(load, 6000); return () => clearInterval(p); }, [load]);
 
-  // ONE shared 1s clock — durations increment locally, no per-second requests.
-  useEffect(() => { const t = setInterval(() => setTick(Date.now()), 1000); return () => clearInterval(t); }, []);
 
   // Debounced socket-driven refetch (union of the two legacy pages' events).
   const debounceRef = useRef(null);
@@ -500,20 +508,18 @@ export default function LiveOperations() {
     setPrequeue(prev => { if (!(p.chanUuid in prev)) return prev; const n = { ...prev }; delete n[p.chanUuid]; return n; });
   }, []));
 
-  const nowMs = tick + skewRef.current;
-
   // Connection health: disconnected (ESL down) > stale (no refresh in window) > connected.
   const health = !esl ? 'disconnected'
     : (lastOk && (Date.now() - lastOk) > STALE_MS) ? 'stale'
     : 'connected';
 
-  // ── Enriched agents (durations from server anchors) ─────────────────────────
+  // ── Agent rows: timestamps only, rebuilt when the DATA changes (not every second) ──
   const agentRows = useMemo(() => agents.map(a => ({
     ...a,
-    _stateDur: secsSince(a.state_since || a.status_since, nowMs),
-    _loginDur: secsSince(a.login_at, nowMs),
-    _callDur:  a.current_call ? secsSince(a.current_call.agent_answer_time, nowMs) : null,
-  })), [agents, nowMs]);
+    _stateAt: timeOf(a.state_since || a.status_since),
+    _loginAt: timeOf(a.login_at),
+    _callAt:  a.current_call ? timeOf(a.current_call.agent_answer_time) : null,
+  })), [agents]);
 
   const agentsById = useMemo(() => {
     const m = {};
@@ -522,16 +528,15 @@ export default function LiveOperations() {
   }, [agentRows]);
 
   // ── Correlated call rows (Waiting + Connected from /calls/live; Ringing
-  //    synthesized from agents in Ringing that hold a current_call). ───────────
-  const callRows = useMemo(() => {
+  //    synthesized from agents in Ringing that hold a current_call). Timestamps only. ──
+  const callBase = useMemo(() => {
     const out = [];
     const seen = new Set();
     for (const c of calls) {
       const isConnected = c.agent_id && c.disposition === 'answered';
       const state = isConnected ? 'Connected' : 'Waiting';
       const queueName = qn(c.queue_name);
-      const waitSec = secsSince(c.queue_enter_time, nowMs);
-      const talkSec = secsSince(c.agent_answer_time, nowMs);
+      const enterAt = timeOf(c.queue_enter_time);
       const max = queueMax[queueName];
       const ag = c.agent_id ? agentsById[c.agent_id] : null;
       seen.add(c.call_uuid);
@@ -539,12 +544,12 @@ export default function LiveOperations() {
         uuid: c.call_uuid, state, ani: c.ani, caller_name: c.caller_name || null, queue: queueName,
         agent_name: c.agent_name || ag?.full_name || null,
         agent_ext:  c.agent_extension || ag?.avaya_extension || null,
-        dur: isConnected ? talkSec : waitSec,
+        _durAt: isConnected ? timeOf(c.agent_answer_time) : enterAt,
         durLabel: isConnected ? 'talk' : 'wait',
-        _wait: waitSec ?? 0,
-        _enter: c.queue_enter_time ? new Date(c.queue_enter_time).getTime() : 0,
-        // Breached = waiting longer than the queue's service level target (answered within N s).
-        sla: (!isConnected && max != null && max > 0 && waitSec != null && waitSec > max) ? 'breached' : null,
+        _waitAt: enterAt,
+        _enter: enterAt ?? 0,
+        // Service level target (answered within N s) — only a waiting call can breach it.
+        _slaMax: (!isConnected && max != null && max > 0) ? max : null,
       });
     }
     // Ringing calls live on the agent side (calls.disposition has no 'ringing').
@@ -555,12 +560,26 @@ export default function LiveOperations() {
         out.push({
           uuid: cc.call_uuid, state: 'Ringing', ani: cc.ani, caller_name: cc.caller_name || null, queue: qn(cc.queue_name),
           agent_name: a.full_name, agent_ext: a.avaya_extension,
-          dur: a._stateDur, durLabel: 'ring', _wait: a._stateDur ?? 0, _enter: Date.now(), sla: null,
+          _durAt: a._stateAt, durLabel: 'ring', _waitAt: a._stateAt,
+          // "Newest" uses when the caller entered the queue (was Date.now(): the row jumped every second).
+          _enter: timeOf(cc.queue_enter_time) ?? a._stateAt ?? 0,
+          _slaMax: null,
         });
       }
     }
     return out;
-  }, [calls, agentRows, agentsById, queueMax, nowMs]);
+  }, [calls, agentRows, agentsById, queueMax]);
+
+  // Time-dependent figures (wait seconds, breached) for the summaries — cheap arithmetic each second.
+  const callRows = useMemo(() => callBase.map(r => {
+    const wait = secsSince(r._waitAt, nowMs);
+    return { ...r, _wait: wait ?? 0, sla: (r._slaMax != null && wait != null && wait > r._slaMax) ? 'breached' : null };
+  }), [callBase, nowMs]);
+
+  // Which calls are over target right now. The key only changes when a call crosses its target, so the
+  // sorted call list (and its memoized rows) is not rebuilt every second.
+  const breachedKey = callRows.filter(r => r.sla === 'breached').map(r => r.uuid).join('|');
+  const breached = useMemo(() => new Set(breachedKey ? breachedKey.split('|') : []), [breachedKey]);
 
   // ── KPI counts (canonical: calls for waiting/SLA/longest; agents for states) ─
   const kpi = useMemo(() => {
@@ -584,8 +603,13 @@ export default function LiveOperations() {
 
   const waitingExists = kpi.waiting > 0;
 
+  // Ringing agents with their ring time (the only agents whose duration feeds an alert).
+  const ringingTimed = useMemo(() => agentRows
+    .filter(a => a.operational_state === 'Ringing')
+    .map(a => ({ ...a, _stateDur: secsSince(a._stateAt, nowMs) })), [agentRows, nowMs]);
+
   const queueRows = useMemo(() => buildQueueRows(queueStats, callRows, agentRows), [queueStats, callRows, agentRows]);
-  const alerts = useMemo(() => buildAlerts({ health, pqFailed, queueRows, agentRows }), [health, pqFailed, queueRows, agentRows]);
+  const alerts = useMemo(() => buildAlerts({ health, pqFailed, queueRows, agentRows: ringingTimed }), [health, pqFailed, queueRows, ringingTimed]);
   const stateCounts = useMemo(() => agentStateCounts(agentRows), [agentRows]);
   const activeCalls = useMemo(() => calls.filter(c => c.agent_id && c.disposition === 'answered').length, [calls]);
   const PICK = { Idle: 'Available', 'On Call': 'On Call', Ringing: 'Ringing', 'On Break': 'Break', Offline: 'Offline', Other: 'All' };
@@ -596,11 +620,11 @@ export default function LiveOperations() {
     [prequeue],
   );
 
-  // ── Filtered / sorted CALL view ─────────────────────────────────────────────
+  // ── Filtered / sorted CALL view (rebuilt on data, filter or breach changes — not every second) ──
   const callView = useMemo(() => {
     const term = search.trim().toLowerCase();
     const allowed = CALL_STATES_FOR[quick] || CALL_STATES_FOR.All;
-    let list = callRows.filter(r => {
+    let list = callBase.filter(r => {
       if (!allowed.includes(r.state)) return false;
       if (quick === 'Attention' && !(r.state === 'Waiting' || r.state === 'Ringing')) return false;
       if (queue !== 'All' && r.queue !== queue) return false;
@@ -611,59 +635,45 @@ export default function LiveOperations() {
       return true;
     });
     const stateRank = { Waiting: 0, Ringing: 1, Connected: 2 };
+    const br = (r) => (breached.has(r.uuid) ? 1 : 0);
     list = [...list].sort((a, b) => {
       switch (callSort) {
         case 'newest':  return b._enter - a._enter;
-        case 'sla':     return (b.sla === 'breached' ? 1 : 0) - (a.sla === 'breached' ? 1 : 0) || b._wait - a._wait;
+        case 'sla':     return br(b) - br(a) || oldestFirst(a._waitAt, b._waitAt);
         case 'queue':   return (a.queue || '').localeCompare(b.queue || '');
         case 'agent':   return (a.agent_name || '').localeCompare(b.agent_name || '');
-        case 'wait':    return b._wait - a._wait;
+        case 'wait':    return oldestFirst(a._waitAt, b._waitAt);
         case 'attention':
         default:        // breached → waiting(longest) → ringing → connected
-          return (b.sla === 'breached' ? 1 : 0) - (a.sla === 'breached' ? 1 : 0)
+          return br(b) - br(a)
               || (stateRank[a.state] - stateRank[b.state])
-              || b._wait - a._wait;
+              || oldestFirst(a._waitAt, b._waitAt);
       }
     });
     return list;
-  }, [callRows, search, queue, quick, callSort]);
+  }, [callBase, search, queue, quick, callSort, breached]);
 
-  // ── Filtered / sorted AGENT view ────────────────────────────────────────────
+  // ── Filtered / sorted AGENT view (not rebuilt every second) ───────────────────
   const agentView = useMemo(() => {
     const term = search.trim().toLowerCase();
-    let allowed = AGENT_STATES_FOR[quick] || AGENT_STATES_FOR.All;
-    let list = agentRows.filter(r => {
-      if (!allowed.includes(r.operational_state)) return false;
-      // Attention also surfaces idle agents while callers are waiting (staffing).
-      if (quick === 'Attention' && r.operational_state === 'Idle' && !waitingExists) return false;
-      if (queue !== 'All' && !(r.queues || []).some(q => (q.display_name || q.queue) === queue || qn(q.queue) === queue)) return false;
-      if (term) {
-        const hay = `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase();
-        if (!hay.includes(term)) return false;
-      }
-      return true;
-    });
-    if (quick === 'Attention') {
-      allowed = ['Ringing', 'Idle'];
-      list = agentRows.filter(r => (r.operational_state === 'Ringing') || (r.operational_state === 'Idle' && waitingExists))
-        .filter(r => {
-          if (queue !== 'All' && !(r.queues || []).some(q => (q.display_name || q.queue) === queue || qn(q.queue) === queue)) return false;
-          if (term) { const hay = `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase(); if (!hay.includes(term)) return false; }
-          return true;
-        });
-    }
-    list = [...list].sort((a, b) => {
+    const inQueue = (r) => queue === 'All' || (r.queues || []).some(q => (q.display_name || q.queue) === queue || qn(q.queue) === queue);
+    const matches = (r) => !term || `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase().includes(term);
+    // Attention = agents ringing, plus idle agents while callers are waiting (staffing).
+    const inState = quick === 'Attention'
+      ? (r) => r.operational_state === 'Ringing' || (r.operational_state === 'Idle' && waitingExists)
+      : (r) => (AGENT_STATES_FOR[quick] || AGENT_STATES_FOR.All).includes(r.operational_state);
+    const list = agentRows.filter(r => inState(r) && inQueue(r) && matches(r));
+    return list.sort((a, b) => {
       switch (agentSort) {
         case 'agent':    return (a.full_name || '').localeCompare(b.full_name || '');
         case 'ext':      return String(a.avaya_extension || '').localeCompare(String(b.avaya_extension || ''), undefined, { numeric: true });
-        case 'duration': return (b._stateDur ?? -1) - (a._stateDur ?? -1);
-        case 'calldur':  return (b._callDur ?? -1) - (a._callDur ?? -1);
+        case 'duration': return oldestFirst(a._stateAt, b._stateAt);   // longest in state first
+        case 'calldur':  return oldestFirst(a._callAt, b._callAt);     // longest call first
         case 'state':
         default:         return (AGENT_STATE_ORDER[a.operational_state] ?? 9) - (AGENT_STATE_ORDER[b.operational_state] ?? 9)
                              || (a.full_name || '').localeCompare(b.full_name || '');
       }
     });
-    return list;
   }, [agentRows, search, queue, quick, agentSort, waitingExists]);
 
   // Queue options from both sources.
@@ -764,7 +774,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       </div>
 
       {/* IVR & Pre-Queue Monitor — callers observed before queue entry */}
-      <PreQueuePanel rows={prequeueRows} nowMs={nowMs} open={pqOpen}
+      <PreQueuePanel rows={prequeueRows} open={pqOpen}
         onToggle={() => setPqOpen(o => !o)} loadFailed={pqFailed} health={health} />
 
       {/* Toolbar: feed health · quick filters · search · queue (one compact row) */}
@@ -799,7 +809,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       </div>
 
       {/* Calls */}
-      <CallsTable rows={callView} allEmpty={callRows.length === 0}
+      <CallsTable rows={callView} breached={breached} allEmpty={callBase.length === 0}
         sort={callSort} onSort={setCallSort} />
 
       {/* Monitoring bar (M3) */}

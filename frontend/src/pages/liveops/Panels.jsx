@@ -3,13 +3,9 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import Panel from '../../components/Panel.jsx';
 import EmptyState from '../../components/EmptyState.jsx';
 import HoursBadge from '../../components/HoursBadge.jsx';
+import { fmtDur } from './format.js';
 
-export function fmtDur(sec) {
-  if (sec == null || sec < 0) return '—';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
+export { fmtDur }; // kept for existing importers (Dashboard)
 
 // ── Health strip: one compact row, the numbers a supervisor reads first ──────
 export function Metric({ label, value, sub, tone = 'default', title }) {
