@@ -17,7 +17,7 @@ export function WorkspaceTabs({ tabs, active, onChange }) {
   };
   return (
     <div role="tablist" aria-label="Live operations views" onKeyDown={onKey}
-      className="flex items-end gap-1 overflow-x-auto border-b border-border">
+      className="flex items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
       {tabs.map((t) => {
         const on = t.id === active;
         return (
