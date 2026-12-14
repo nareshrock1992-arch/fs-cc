@@ -13,16 +13,23 @@ import { fmtDur, qn } from './format.js';
 const HEALTH = { critical: 'Critical', warning: 'Attention', ok: 'Healthy', idle: 'No agents', closed: 'Closed' };
 const HEALTH_DOT = { critical: 'bg-status-error', warning: 'bg-status-ringing', ok: 'bg-status-available', idle: 'bg-status-loggedout', closed: 'bg-ink-faint' };
 
-export function Drawer({ kicker, title, sub, onClose, gone, goneAt, children }) {
+export function Drawer({ focusKey, kicker, title, sub, onClose, gone, goneAt, children }) {
   const titleRef = useRef(null);
-  useEffect(() => { titleRef.current?.focus(); }, [kicker, title]);
+  const boxRef = useRef(null);
+  // Focus moves only when a different item opens, never on a live update of the same one.
+  useEffect(() => { titleRef.current?.focus(); }, [focusKey]);
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    // Esc closes the drawer when focus is in it (or nowhere), not while another menu has focus.
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const a = document.activeElement;
+      if (!a || a === document.body || boxRef.current?.contains(a)) onClose();
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <aside role="complementary" aria-label={`${kicker} details`} data-testid="detail-drawer"
+    <aside ref={boxRef} role="complementary" aria-label={`${kicker} details`} data-testid="detail-drawer"
       className="fixed inset-y-0 right-0 z-40 w-full sm:w-[400px] flex flex-col bg-surface border-l border-border
                  shadow-[-4px_0_16px_rgb(0_0_0/0.06)]">
       <header className="flex items-start gap-3 px-4 py-3 border-b border-border">
@@ -192,7 +199,7 @@ export function AgentDetail({ a, gone, canChangeState, onSetStatus, ...actions }
           </select>
         </label>
       )}
-      <p className="text-xs text-ink-faint">Only actions your role allows today, with the same server checks and Activity Log.</p>
+      <p className="text-xs text-ink-faint">Actions follow your role's permissions and are recorded in the Activity Log.</p>
     </>
   );
 }
@@ -218,7 +225,7 @@ export function CallDetail({ c, agent, slaSeconds, breached, gone, onOpenAgent, 
         ) : <span className="text-ink-faint">Not offered yet</span>],
       ]} />
       {!gone && connected && <CallActions agent={agent} cc={cc} {...actions} />}
-      <p className="text-xs text-ink-faint">Only actions the backend supports today: Listen (then Whisper / Barge) and ending a stuck call. No transfer or pick-up from here.</p>
+      <p className="text-xs text-ink-faint">From here you can listen to a call (then whisper or barge) or end a stuck call. Transfer and pick-up are not available.</p>
     </>
   );
 }

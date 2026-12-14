@@ -163,6 +163,19 @@ describe('Live Operations — LO-4 detail drawer', () => {
     expect(drawer().textContent).toContain('This call ended 0:03 ago');
   });
 
+  it('a live change of the open call does not take focus away from where the supervisor is', async () => {
+    await mount();
+    await open('waiting');
+    await click(btn('Details of the call from 0501'));
+    expect(drawer().querySelector('h2').textContent).toBe('0501');
+    const search = host.querySelector('[role="tabpanel"] input[type="search"], [role="tabpanel"] input');
+    search.focus();
+    h.calls = h.calls.map(c => c.call_uuid === 'w1' ? { ...c, disposition: 'answered', agent_id: 'a1', caller_name: 'Zoe' } : c);
+    await advance(6000);
+    expect(drawer().querySelector('h2').textContent).toBe('Zoe');
+    expect(document.activeElement).toBe(search);
+  });
+
   it('opening and closing drawers adds no request and no socket listener', async () => {
     await mount();
     const before = Calls.live.mock.calls.length;
@@ -193,6 +206,17 @@ describe('Live Operations — LO-4 Agent floor', () => {
     await remount();
     expect(agentRows()[0].style.height).toBe('34px');
     expect(headers()).toEqual(['Agent', 'State', 'Time in state', 'Current call', 'Call time', 'Action']);
+  });
+
+  it('Reset clears filters and sort but keeps row density and columns', async () => {
+    localStorage.setItem('fscc.liveops.v1:11', JSON.stringify({ v: 1, view: { tab: 'agents', agents: { state: 'Idle', sort: 'agent', density: 'compact', hidden: ['queues'] } } }));
+    await mount();
+    expect(agentRows()).toHaveLength(2);
+    await click(byText('Reset'));
+    expect(agentRows()).toHaveLength(4);
+    expect(host.querySelector('select[aria-label="Sort agents"]').value).toBe('state');
+    expect(agentRows()[0].style.height).toBe('34px');
+    expect(headers()).not.toContain('Queues');
   });
 
   it('bad saved settings fall back to defaults', async () => {

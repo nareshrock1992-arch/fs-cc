@@ -183,7 +183,7 @@ const AgentRow = memo(function AgentRow({ r, index, density, hidden, canChangeSt
   return (
     <tr className="tr-row cursor-pointer" style={{ height: ROW_H[density] }} aria-rowindex={index + 2}
       onClick={rowOpen(onOpen, r.agent_id)} data-agent-row="">
-      <td className="td py-0 max-w-[16rem]">
+      <td className="td py-0"><div className="max-w-[16rem]">
         <button type="button" onClick={() => onOpen(r.agent_id)} className={`${nameBtn} block max-w-full truncate font-medium`}
           title={name} aria-label={`Details of ${name}`}>
           {name}{!two && <span className="font-normal text-xs text-ink-faint tabular-nums"> · {ext}</span>}
@@ -194,7 +194,7 @@ const AgentRow = memo(function AgentRow({ r, index, density, hidden, canChangeSt
             {r._loginAt != null && r.operational_state !== 'Offline' && <> · logged in <Elapsed since={r._loginAt} /></>}
           </div>
         )}
-      </td>
+      </div></td>
       {show('state') && (
         <td className="td py-0 whitespace-nowrap">
           <span className={two ? 'flex flex-col items-start gap-0.5' : 'inline-flex items-center gap-2'}>
@@ -217,9 +217,9 @@ const AgentRow = memo(function AgentRow({ r, index, density, hidden, canChangeSt
         </td>
       )}
       {show('call') && (
-        <td className="td py-0 max-w-[16rem]">
+        <td className="td py-0">
           {cc ? (
-            <div className="leading-tight min-w-0">
+            <div className="leading-tight min-w-0 max-w-[16rem]">
               <div className="tabular-nums truncate" title={caller}>{caller}</div>
               {two && cc.queue_name && <div className="text-xs text-ink-faint truncate">→ {qn(cc.queue_name)}</div>}
             </div>
@@ -479,7 +479,11 @@ export default function LiveOperations() {
   const [focusTab, setFocusTab] = useState(null);
   const goTab = useCallback((tab) => { setTab(tab); setFocusTab({ tab }); }, [setTab]);
   useEffect(() => { if (focusTab) document.getElementById(`lo-tab-${focusTab.tab}`)?.focus(); }, [focusTab]);
-  const resetTab = useCallback((tab) => { setFilter(tab, VIEW_DEFAULTS[tab]); setSearch(tab, ''); }, [setFilter, setSearch]);
+  // Reset clears filters and sort only; row density and chosen columns are display settings and stay.
+  const resetTab = useCallback((tab) => {
+    const { density, hidden, ...filters } = VIEW_DEFAULTS[tab]; // eslint-disable-line no-unused-vars
+    setFilter(tab, filters); setSearch(tab, '');
+  }, [setFilter, setSearch]);
   // "+N more critical" → Overview, then focus the Alerts panel once it is on screen.
   const alertsRef = useRef(null);
   const [focusAlerts, setFocusAlerts] = useState(0);
@@ -796,16 +800,19 @@ export default function LiveOperations() {
     if (drawer.kind === 'agent') return agentsById[drawer.id] || null;
     return callBase.find(c => c.uuid === drawer.id) || null;
   }, [drawer, queueRows, agentsById, callBase]);
+  // Last live copy of the open item, kept per drawer key so a vanished item shows "ended", never another item.
+  const drawerKey = drawer ? `${drawer.kind}:${drawer.id}` : null;
   const drawerLast = useRef(null);
   const [drawerGoneAt, setDrawerGoneAt] = useState(null);
-  if (drawerLive) drawerLast.current = drawerLive;
-  useEffect(() => { drawerLast.current = null; setDrawerGoneAt(null); }, [drawer]);
+  if (drawerLive) drawerLast.current = { key: drawerKey, item: drawerLive };
+  const drawerItem = drawerLive || (drawerLast.current?.key === drawerKey ? drawerLast.current.item : null);
+  useEffect(() => { setDrawerGoneAt(null); }, [drawerKey]);
   useEffect(() => {
     if (!drawer) return;
     if (drawerLive) { if (drawerGoneAt) setDrawerGoneAt(null); return; }
-    if (drawer.kind === 'queue') { setDrawer(null); return; }        // queue left the scope: nothing to show
+    if (drawer.kind === 'queue' || !drawerItem) { closeDrawer(); return; } // queue left the scope: nothing to show
     if (!drawerGoneAt) setDrawerGoneAt(Date.now());
-  }, [drawer, drawerLive, drawerGoneAt]);
+  }, [drawer, drawerLive, drawerItem, drawerGoneAt, closeDrawer]);
 
   // BUG-007: supervisors can end a call stuck in FreeSWITCH (audited server-side).
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
@@ -1024,13 +1031,13 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
 
-      {drawer && (drawerLive || drawerLast.current) && (() => {
-        const item = drawerLive || drawerLast.current;
+      {drawer && drawerItem && (() => {
+        const item = drawerItem;
         const gone = !drawerLive;
         const acts = { canMonitor, canHangup, monitorCallUuid: monitor?.callUuid, monitorBusy, onListen: startListen, onHangup: forceHangup };
         if (drawer.kind === 'queue') {
           return (
-            <Drawer kicker="Queue" title={item.display} onClose={closeDrawer}>
+            <Drawer focusKey={drawerKey} kicker="Queue" title={item.display} onClose={closeDrawer}>
               <QueueDetail q={item} hours={hoursByQueue[item.name]} breached={breached}
                 stats={queueStats.find(s => qn(s.queue_name) === item.name)}
                 waiting={callBase.filter(c => c.state === 'Waiting' && c.queue === item.name).sort((a, b) => oldestFirst(a._waitAt, b._waitAt))}
@@ -1043,14 +1050,14 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
         }
         if (drawer.kind === 'agent') {
           return (
-            <Drawer kicker={`Agent · ${item.avaya_extension ? `Ext ${item.avaya_extension}` : item.agent_id}`} title={item.full_name || item.agent_id}
+            <Drawer focusKey={drawerKey} kicker={`Agent · ${item.avaya_extension ? `Ext ${item.avaya_extension}` : item.agent_id}`} title={item.full_name || item.agent_id}
               onClose={closeDrawer} gone={gone ? 'This agent is no longer listed since' : null} goneAt={drawerGoneAt}>
               <AgentDetail a={item} gone={gone} canChangeState={canChangeState} onSetStatus={setStatus} {...acts} />
             </Drawer>
           );
         }
         return (
-          <Drawer kicker={`Call · ${item.state === 'Connected' ? 'In progress' : item.state}`} title={item.caller_name || item.ani || 'Unknown caller'}
+          <Drawer focusKey={drawerKey} kicker={`Call · ${item.state === 'Connected' ? 'In progress' : item.state}`} title={item.caller_name || item.ani || 'Unknown caller'}
             sub={item.caller_name ? item.ani : null} onClose={closeDrawer}
             gone={gone ? 'This call ended' : null} goneAt={drawerGoneAt}>
             <CallDetail c={item} agent={item.agent_id ? agentsById[item.agent_id] : null} slaSeconds={queueMax[item.queue] ?? null}
