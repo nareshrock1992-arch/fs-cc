@@ -39,8 +39,14 @@ export function overallAvgWait(queueStats) {
   return n ? Math.round(tot / n) : null;
 }
 
-const agentInQueue = (a, name) =>
+export const agentInQueue = (a, name) =>
   (a.queues || []).some((q) => qn(q.queue) === name || (q.display_name || '') === name);
+
+// ── Queue scope (LO-2) ──────────────────────────────────────────────────────
+// scope = null (all queues) or a Set of normalized queue names (qn of queue_name).
+export const inScope = (scope, queueName) => !scope || scope.has(queueName);
+export const agentInScope = (scope, a) =>
+  !scope || (a.queues || []).some((q) => scope.has(qn(q.queue)) || scope.has(q.display_name || ''));
 
 /**
  * One row per configured queue: live waiting / longest from call rows (real time),

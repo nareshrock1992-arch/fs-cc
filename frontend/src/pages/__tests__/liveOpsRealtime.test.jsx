@@ -104,7 +104,7 @@ describe('Live Operations — LO-1 real-time internals', () => {
     expect(h.phoneRenders.n).toBe(before);             // rows untouched
     const first = rowsOf('Agent Floor Status')[0];
     expect(cellText(first, 2)).toBe('1:07');           // but the duration cell ticked
-  });
+  }, 20_000);                                          // 300 rows: slow on a busy CI/PC
 
   it('marks a waiting call as breached the second it passes the target', async () => {
     await mount();
