@@ -63,7 +63,7 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
             <button type="button" className="chip" aria-pressed={scope.length === 0} onClick={() => onScope([])}>All queues</button>
             {sets.map((s) => (
               <span key={s.name} className="inline-flex items-center">
-                <button type="button" className="chip" aria-pressed={sameSet(s.queues, scope)}
+                <button type="button" className="chip" aria-pressed={sameSet(s.queues.filter((n) => byName[n] !== undefined), scope)}
                   onClick={() => onScope(s.queues.filter((n) => byName[n] !== undefined))}>{s.name}</button>
                 <button type="button" onClick={() => onDeleteSet(s.name)} aria-label={`Delete set ${s.name}`}
                   className="h-6 w-6 inline-flex items-center justify-center rounded text-ink-faint hover:text-status-error hover:bg-surface-2">

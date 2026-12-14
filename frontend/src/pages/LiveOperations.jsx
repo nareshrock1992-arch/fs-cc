@@ -298,7 +298,7 @@ const PreQueueRow = memo(function PreQueueRow({ r, showExtra }) {
   );
 });
 
-function PreQueuePanel({ rows, open, onToggle, loadFailed, health }) {
+function PreQueuePanel({ rows, open, onToggle, loadFailed, health, scoped = false }) {
   const Chevron = open ? ChevronDown : ChevronRight;
   const hasCallers = rows.length > 0;
   // Eligibility / target queue are not reported by the feed yet: hide empty columns.
@@ -318,6 +318,7 @@ function PreQueuePanel({ rows, open, onToggle, loadFailed, health }) {
           <Chevron size={16} className="text-ink-faint shrink-0" aria-hidden="true" />
           <ListTree size={16} className="text-primary shrink-0" aria-hidden="true" />
           <h2 className="text-section-title">IVR &amp; Pre-Queue Monitor</h2>
+          {scoped && <span className="text-xs text-ink-faint" title="Callers in the IVR have no queue yet">· all queues</span>}
           <span className={`count-pill ${hasCallers ? '!bg-primary/10 !text-primary' : ''}`}
             aria-label={`${rows.length} caller${rows.length === 1 ? '' : 's'} in the IVR`}>{rows.length}</span>
         </button>
@@ -518,7 +519,7 @@ export default function LiveOperations() {
     .sort((a, b) => a.display.localeCompare(b.display)), [queueStats]);
   // A saved queue that no longer exists is dropped; nothing left → all queues.
   const scope = useMemo(() => {
-    if (!queueList.length) return prefs.scope;
+    if (!queueList.length) return [];
     const known = new Set(queueList.map(q => q.name));
     return prefs.scope.filter(n => known.has(n));
   }, [prefs.scope, queueList]);
@@ -788,7 +789,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       </div>
 
       {/* IVR & Pre-Queue Monitor — callers observed before queue entry */}
-      <PreQueuePanel rows={prequeueRows} open={pqOpen}
+      <PreQueuePanel rows={prequeueRows} open={pqOpen} scoped={!!scopeSet}
         onToggle={() => setPqOpen(o => !o)} loadFailed={pqFailed} health={health} />
 
       {/* Toolbar: feed health · quick filters · search · queue (one compact row) */}

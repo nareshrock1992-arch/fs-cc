@@ -116,6 +116,8 @@ describe('Live Operations — LO-2 header', () => {
     expect(rowsOf('Agent Floor Status').map(r => r.querySelector('td .font-medium').textContent).sort()).toEqual(['Bea', 'Ben']);
     // Calls by hour has no per-queue data: says so.
     expect(section('Calls by hour').textContent).toContain('all queues');
+    // IVR callers have no queue yet: not scoped, and it says so.
+    expect(host.textContent).toMatch(/IVR & Pre-Queue Monitor\S*\s*· all queues/);
   });
 
   it('scope survives a reload; a deleted queue is dropped; corrupt storage means all queues', async () => {

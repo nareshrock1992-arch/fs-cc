@@ -10,7 +10,7 @@ export function Metric({ label, value, sub, tone = 'default', title, asOf }) {
       <div className="text-[0.6875rem] font-medium text-ink-dim whitespace-nowrap">{label}</div>
       <div className={`text-xl font-semibold tabular-nums leading-tight ${color}`}>{value}</div>
       {asOf
-        ? <div className="text-[0.6875rem] text-ink-faint whitespace-nowrap tabular-nums">as of {asOf} ago</div>
+        ? <div className="text-xs text-ink-faint whitespace-nowrap tabular-nums">as of {asOf} ago</div>
         : sub && <div className="text-[0.6875rem] text-ink-faint whitespace-nowrap">{sub}</div>}
     </div>
   );

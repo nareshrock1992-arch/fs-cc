@@ -22,14 +22,14 @@ export default function StatusLine({ health, lastOk, alerts, onShowAlerts }) {
     feed = (
       <div role="status" className={`${box} font-semibold text-status-ringing border-status-ringing/35 bg-status-ringing/[0.06]`}>
         <AlertTriangle size={14} aria-hidden="true" /> Stale — reconnecting
-        {ago != null && <span className="font-normal tabular-nums text-ink-dim">· last update {fmtDur(ago)} ago</span>}
+        {ago != null && <span aria-live="off" className="font-normal tabular-nums text-ink-dim">· last update {fmtDur(ago)} ago</span>}
       </div>
     );
   } else {
     feed = (
       <div role="status" className={`${box} font-semibold text-status-available`}>
         <span className="h-2 w-2 rounded-full bg-status-available" aria-hidden="true" /> Live
-        {ago != null && <span className="font-normal tabular-nums text-ink-faint">· updated {fmtDur(ago)} ago</span>}
+        {ago != null && <span aria-live="off" className="font-normal tabular-nums text-ink-faint">· updated {fmtDur(ago)} ago</span>}
       </div>
     );
   }
