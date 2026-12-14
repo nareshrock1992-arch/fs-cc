@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
-import { LayoutDashboard, PhoneCall, Coffee, ListOrdered } from 'lucide-react';
+import { LayoutDashboard, PhoneCall, Coffee, ListOrdered, ClipboardCheck } from 'lucide-react';
 import { api, notifyPageReload } from '../api/client.js';
 import { socket }         from '../api/socket.js';
 import Desk               from '../workspace/Desk.jsx';
@@ -20,6 +20,8 @@ const NAV = [
   { key: 'queues',    label: 'Queues',    Icon: ListOrdered },
   { key: 'calls',     label: 'Calls',     Icon: PhoneCall },
   { key: 'breaks',    label: 'Breaks',    Icon: Coffee },
+  // QM1: own call evaluations (score + comments). The rail count comes from Desk.
+  { key: 'quality',   label: 'Quality',   Icon: ClipboardCheck },
 ];
 async function stopSoftphone() {
   if (!WEBRTC_ENABLED) return;

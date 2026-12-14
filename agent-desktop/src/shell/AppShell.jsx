@@ -61,8 +61,9 @@ export default function AppShell({
           className="shrink-0 flex md:flex-col items-center justify-around md:justify-start gap-1 p-1.5 md:py-3
                      md:w-[4.5rem] border-t md:border-t-0 md:border-r border-panel-border bg-panel-surface"
         >
-          {nav.map(({ key, label, Icon }) => {
+          {nav.map(({ key, label, Icon, badge, badgeLabel }) => {
             const active = activeView === key;
+            const showBadge = Number.isFinite(badge) && badge > 0;
             return (
               <button
                 key={key}
@@ -73,8 +74,18 @@ export default function AppShell({
                   focus:outline-none focus-visible:ring-2 focus-visible:ring-focus
                   ${active ? 'bg-primary/10 text-primary' : 'text-ink-dim hover:bg-panel-raised hover:text-ink'}`}
               >
-                <Icon size={18} aria-hidden="true" />
+                <span className="relative">
+                  <Icon size={18} aria-hidden="true" />
+                  {showBadge && (
+                    <span aria-hidden="true" data-nav-badge={key}
+                      className="absolute -top-1.5 left-3 min-w-[1rem] h-4 px-1 rounded-full bg-primary text-white
+                                 text-[0.625rem] font-semibold leading-4 text-center tabular-nums">
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
+                </span>
                 <span className="leading-none text-center">{label}</span>
+                {showBadge && <span className="sr-only">{badgeLabel ? `, ${badgeLabel(badge)}` : `, ${badge} new`}</span>}
               </button>
             );
           })}

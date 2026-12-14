@@ -29,7 +29,10 @@ const GONE = 'This recording is no longer available.';
 
 const errorText = (err, fallback) => (err?.response?.status === 404 ? GONE : (err?.response?.data?.error || fallback));
 
-export default function RecordingPlayer({ callUuid, recording, isAdmin = false, onClose, onHoldChange }) {
+// QM1 (optional, additive): marks = timestamps (seconds) shown on the bar, click to jump;
+// onTimeChange(sec) reports the position; seekTo = { t, n } jumps there (n makes a repeat jump new).
+// showHold=false hides the Legal hold switch (pages that do not know the hold state; Download stays).
+export default function RecordingPlayer({ callUuid, recording, isAdmin = false, onClose, onHoldChange, marks, onTimeChange, seekTo, showHold = true }) {
   const audio = useRef(null);
   // Callback ref: React calls it with null when the <audio> goes away (player closed,
   // row changed, error shown, page left) — the element is stopped fully then.
@@ -82,6 +85,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
     const t = Number(v);
     setTime(t);
     if (a) a.currentTime = t;
+    onTimeChange?.(t);
   }
 
   async function download() {
@@ -107,6 +111,18 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
 
   const max = Number.isFinite(duration) && duration > 0 ? duration : 0;
 
+  useEffect(() => {
+    if (seekTo && Number.isFinite(Number(seekTo.t))) seek(seekTo.t);
+  }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const bar = (
+    <input type="range" min={0} max={max || 0} step="0.1" value={Math.min(time, max || 0)} disabled={!src || !max}
+      onChange={(e) => seek(e.target.value)} aria-label="Position in the recording"
+      aria-valuetext={`${clock(time)} of ${clock(max)}`}
+      className={`${marks?.length ? 'w-full' : 'flex-1 min-w-[8rem]'} accent-primary`} />
+  );
+  const shownMarks = (marks || []).filter((t) => Number.isFinite(Number(t)) && max && t >= 0 && t <= max);
+
   return (
     <div className="px-4 py-3 bg-surface-2 border-t border-border" role="region" aria-label="Recording player"
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose?.(); } }}>
@@ -124,10 +140,16 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
               {playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} className="ml-0.5" aria-hidden="true" />}
             </button>
             <span className="text-xs tabular-nums text-ink w-10 text-right" aria-hidden="true">{clock(time)}</span>
-            <input type="range" min={0} max={max || 0} step="0.1" value={Math.min(time, max || 0)} disabled={!src || !max}
-              onChange={(e) => seek(e.target.value)} aria-label="Position in the recording"
-              aria-valuetext={`${clock(time)} of ${clock(max)}`}
-              className="flex-1 min-w-[8rem] accent-primary" />
+            {marks?.length ? (
+              <div className="relative flex-1 min-w-[8rem]">
+                {bar}
+                {shownMarks.map((t, i) => (
+                  <button key={`${t}-${i}`} type="button" onClick={() => seek(t)} aria-label={`Jump to ${clock(t)}`} title={`Jump to ${clock(t)}`}
+                    className="absolute -top-1 h-3 w-1.5 -ml-[3px] rounded-sm bg-warning hover:bg-warning/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
+                    style={{ left: `calc(8px + (100% - 16px) * ${t / max})` }} />
+                ))}
+              </div>
+            ) : bar}
             <span className="text-xs tabular-nums text-ink-dim w-10" aria-hidden="true">{max ? clock(max) : '—'}</span>
             <div className="inline-flex rounded-md border border-border-strong overflow-hidden" role="group" aria-label="Playback speed">
               {SPEEDS.map((s) => (
@@ -151,7 +173,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
             <p className="text-xs text-ink-dim">
               Your listening is recorded in the Activity Log.{!isAdmin && ' Download is for admins only.'}
             </p>
-            {isAdmin && (
+            {isAdmin && showHold && (
               <span className="inline-flex items-center gap-2" title="A recording on legal hold is never deleted by the nightly clean-up.">
                 <Switch checked={Boolean(recording?.legalHold)} disabled={busy === 'hold'} label="Legal hold"
                   onChange={setHold} />
@@ -162,7 +184,7 @@ export default function RecordingPlayer({ callUuid, recording, isAdmin = false, 
           {src && (
             <audio ref={setAudio} src={src} preload="metadata" className="hidden"
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
-              onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+              onTimeUpdate={(e) => { const t = e.currentTarget.currentTime; setTime(t); onTimeChange?.(t); }}
               onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setDuration(d); }}
               onError={() => { setPlaying(false); setError('The recording could not be played. It may no longer be available; close and open it again.'); }} />
           )}

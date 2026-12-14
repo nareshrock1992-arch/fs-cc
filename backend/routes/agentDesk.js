@@ -6,6 +6,7 @@ import * as wrapupDesk from '../controllers/agentWrapupController.js';
 import { agentColleagues } from '../controllers/agentColleaguesController.js';
 import { agentCallerHistory } from '../controllers/agentCallerHistoryController.js';
 import * as callbacksDesk from '../controllers/agentCallbacksController.js';
+import * as qualityDesk from '../controllers/agentQualityController.js';
 import { createLoginLimiter } from '../middleware/loginLimiter.js';
 import { config } from '../config/index.js';
 import { modeAllowsWebrtc } from '../utils/telephony.js';
@@ -57,5 +58,13 @@ router.post('/calls/:callUuid/wrapup', asyncHandler(wrapupDesk.agentSaveWrapup))
 // Call history (agent-scoped — always req.agentId)
 router.get('/call-history',           asyncHandler(desk.agentCallHistory));
 router.get('/call-history/:callUuid', asyncHandler(desk.agentCallHistoryDetail));
+
+// QM1 "My evaluations" (agent-scoped — always req.agentId; score and comments only, no recordings)
+const qualityLimit = createAgentRateLimiter({ max: 60, windowMs: 60_000, message: 'Too many requests. Try again shortly.' });
+router.get('/evaluations',                  qualityLimit, asyncHandler(qualityDesk.list));
+router.get('/evaluations/new-count',        qualityLimit, asyncHandler(qualityDesk.newCount));
+router.get('/evaluations/:id',              qualityLimit, asyncHandler(qualityDesk.detail));
+router.post('/evaluations/:id/acknowledge', qualityLimit, asyncHandler(qualityDesk.acknowledge));
+router.post('/evaluations/:id/dispute',     qualityLimit, asyncHandler(qualityDesk.dispute));
 
 export default router;

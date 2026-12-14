@@ -2,6 +2,7 @@ import { query } from '../db/pool.js';
 import { config } from '../config/index.js';
 import { businessToday, businessDayRange, shiftDate, toBusinessDateStr } from '../utils/timezone.js';
 import { answered, abandoned, agentMissedExists, slaPct } from '../services/metricsSql.js';
+import { toCsv } from '../utils/csv.js';
 
 // Threshold for per-queue SLA in reports: the queue's service level target (20 s if the queue row is gone).
 const SLA_THRESHOLD_BY_QUEUE = 'COALESCE((SELECT sla_seconds FROM queues WHERE name = c.queue_name LIMIT 1), 20)';
@@ -445,20 +446,10 @@ export async function exportReport(req, res) {
     return res.json(rows);
   }
 
-  const header = columns.join(',');
-  const body   = rows.map(r =>
-    columns.map(c => {
-      let v = r[c] ?? '';
-      if (typeof v !== 'string') return v;
-      // Spreadsheet formula guard: IVR labels are free text set by flow authors.
-      if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
-      return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-    }).join(',')
-  ).join('\n');
-
+  // Spreadsheet formula guard (utils/csv.js): IVR labels are free text set by flow authors.
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}.csv"`);
-  res.send(`${header}\n${body}`);
+  res.send(toCsv(columns, rows));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

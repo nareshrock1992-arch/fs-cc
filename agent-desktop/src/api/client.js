@@ -70,6 +70,12 @@ export const api = {
   colleagues:  ()              => request('GET',  '/agent-desk/colleagues'),
   // Caller history (M8 part 2): { calls_30d, calls: [{ started_at, queue, agent, talk_seconds, answered, outcome, notes }] }
   callerHistory: (number)      => request('GET',  `/agent-desk/caller-history${qs({ number })}`),
+  // QM1 "My evaluations": own scores and comments only (no recordings on the desk)
+  myEvaluations:         (params)     => request('GET',  `/agent-desk/evaluations${qs(params)}`),
+  myEvaluation:          (id)         => request('GET',  `/agent-desk/evaluations/${encodeURIComponent(id)}`),
+  newEvaluationCount:    ()           => request('GET',  '/agent-desk/evaluations/new-count'),
+  acknowledgeEvaluation: (id)         => request('POST', `/agent-desk/evaluations/${encodeURIComponent(id)}/acknowledge`, {}),
+  disputeEvaluation:     (id, reason) => request('POST', `/agent-desk/evaluations/${encodeURIComponent(id)}/dispute`, { reason }),
   // Callbacks (M8 part 3a)
   callbacks:       ()                 => request('GET',  '/agent-desk/callbacks'),
   createCallback:  (body)             => request('POST', '/agent-desk/callbacks', body),

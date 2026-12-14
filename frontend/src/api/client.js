@@ -207,3 +207,29 @@ export const Callbacks = {
   cancel:  (id)          => api.post(`/callbacks/${encodeURIComponent(id)}/cancel`).then(r => r.data),
   release: (id)          => api.post(`/callbacks/${encodeURIComponent(id)}/release`).then(r => r.data),
 };
+
+// ---- Quality scoring (QM1): forms, evaluations, disputes, report ----
+// Admins build forms; admins and supervisors with "Evaluate calls" score calls in their queues.
+// A call or evaluation outside the user's queues answers 404 (like recordings).
+const qid = (v) => encodeURIComponent(v);
+export const Quality = {
+  forms:        ()             => api.get('/quality/forms').then(r => r.data),
+  form:         (id)           => api.get(`/quality/forms/${qid(id)}`).then(r => r.data),
+  formVersion:  (id, version)  => api.get(`/quality/forms/${qid(id)}/versions/${qid(version)}`).then(r => r.data),
+  createForm:   (payload)      => api.post('/quality/forms', payload).then(r => r.data),
+  updateForm:   (id, payload)  => api.put(`/quality/forms/${qid(id)}`, payload).then(r => r.data),
+  publishForm:  (id)           => api.post(`/quality/forms/${qid(id)}/publish`).then(r => r.data),
+  discardDraft: (id)           => api.delete(`/quality/forms/${qid(id)}/draft`).then(r => r.data),
+  retireForm:   (id)           => api.post(`/quality/forms/${qid(id)}/retire`).then(r => r.data),
+  deleteForm:   (id)           => api.delete(`/quality/forms/${qid(id)}`),
+  call:         (callUuid)     => api.get(`/quality/calls/${qid(callUuid)}`).then(r => r.data),
+  evaluations:  (params)       => api.get('/quality/evaluations', { params }).then(r => r.data),
+  evaluation:   (id)           => api.get(`/quality/evaluations/${qid(id)}`).then(r => r.data),
+  createEvaluation: (payload)  => api.post('/quality/evaluations', payload).then(r => r.data),
+  updateEvaluation: (id, payload) => api.put(`/quality/evaluations/${qid(id)}`, payload).then(r => r.data),
+  deleteEvaluation: (id, reason)  => api.delete(`/quality/evaluations/${qid(id)}`, { data: { reason } }),
+  replyDispute: (id, payload)  => api.post(`/quality/evaluations/${qid(id)}/dispute-reply`, payload).then(r => r.data),
+  report:       (params)       => api.get('/quality/report', { params }).then(r => r.data),
+  // CSV through the API (sends the login token); the page saves the Blob.
+  exportReport: (params)       => api.get('/quality/report/export', { params, responseType: 'blob', timeout: 30_000 }).then(r => r.data),
+};
