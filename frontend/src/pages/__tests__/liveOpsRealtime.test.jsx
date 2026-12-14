@@ -146,6 +146,37 @@ describe('Live Operations — LO-1 real-time internals', () => {
     root = createRoot(host); // afterEach unmounts again
   });
 
+  it('a burst of socket events causes one reload after 400 ms', async () => {
+    await mount();
+    expect(Calls.live).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      for (const evt of ['call:enqueued', 'agent:status', 'call:bridged', 'agent:state']) {
+        for (const fn of h.listeners.get(evt)) fn({});
+      }
+      vi.advanceTimersByTime(399);
+    });
+    expect(Calls.live).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(Calls.live).toHaveBeenCalledTimes(2);
+  });
+
+  it('duration sorts: longest in state / longest call first, missing times last', async () => {
+    h.calls = [];
+    h.agents = [
+      agent('a1', 'Short', 'Idle', { state_since: iso(10_000) }),
+      agent('a2', 'NoTime', 'Idle', { state_since: null, status_since: null }),
+      agent('a3', 'Long', 'On Call', { state_since: iso(90_000), current_call: { call_uuid: 'x1', agent_answer_time: iso(20_000) } }),
+      agent('a4', 'Mid', 'On Call', { state_since: iso(50_000), current_call: { call_uuid: 'x2', agent_answer_time: iso(40_000) } }),
+    ];
+    await mount();
+    const sel = host.querySelector('select[aria-label="Sort agents"]');
+    const names = () => rowsOf('Agent Floor Status').map(tr => tr.querySelector('td .font-medium').textContent);
+    await act(async () => { sel.value = 'duration'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(names()).toEqual(['Long', 'Mid', 'Short', 'NoTime']);
+    await act(async () => { sel.value = 'calldur'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(names().slice(0, 2)).toEqual(['Mid', 'Long']);
+  });
+
   it('durations follow the server clock (skew)', async () => {
     h.serverOffset = 60_000;                              // server is 1 min ahead of this PC
     h.agents = [agent('a1009', 'Dee', 'Idle', { state_since: new Date(T0 + 60_000 - 5_000).toISOString() })];
