@@ -40,6 +40,8 @@ const byText = (text) => [...host.querySelectorAll('button')].find(b => b.textCo
 
 beforeEach(() => {
   m.role = 'supervisor';
+  // Listen lives on the Agent floor tab (LO-3); open it as a saved preference would.
+  localStorage.setItem('fscc.liveops.v1:7', JSON.stringify({ v: 1, view: { tab: 'agents' } }));
   m.current.mockResolvedValue({ session: null });
   m.start.mockResolvedValue({ session: { callUuid: CALL, agentId: 'wednesday@default', extension: '2001', mode: 'listen' } });
   m.mode.mockResolvedValue({ session: { callUuid: CALL, agentId: 'wednesday@default', extension: '2001', mode: 'whisper' } });

@@ -49,7 +49,13 @@ let host; let root;
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 const mount = async () => { await act(async () => root.render(createElement(LiveOperations))); await flush(); };
 const advance = async (ms) => { await act(async () => { vi.advanceTimersByTime(ms); }); await flush(); };
-const section = (title) => [...host.querySelectorAll('section')].find(s => s.querySelector('h2')?.textContent.trim() === title);
+const TAB_OF = { 'Agent Floor Status': 'agents', 'Calls waiting & ringing': 'waiting', 'Live calls': 'live', 'Queues': 'queues', 'IVR & Pre-Queue Monitor': 'ivr', 'Queues needing attention': 'overview', 'Alerts': 'overview', 'Calls by hour': 'overview' };
+const findSection = (title) => [...host.querySelectorAll('section')].find(s => s.querySelector('h2')?.textContent.trim() === title);
+// Lists live in workspace tabs (LO-3): open the tab that holds the section first.
+const section = (title) => {
+  if (!findSection(title) && TAB_OF[title]) act(() => { host.querySelector('#lo-tab-' + TAB_OF[title])?.click(); });
+  return findSection(title);
+};
 const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr') || [])];
 const cellText = (tr, i) => tr.querySelectorAll('td')[i].textContent;
 
@@ -116,7 +122,7 @@ describe('Live Operations — LO-1 real-time internals', () => {
 
   it('"Newest" keeps a ringing call in place (no jump every second)', async () => {
     await mount();
-    const sel = host.querySelector('select[aria-label="Sort calls"]');
+    const sel = section('Calls waiting & ringing').querySelector('select[aria-label="Sort calls"]');
     await act(async () => { sel.value = 'newest'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
     const order = () => rowsOf('Calls waiting & ringing').map(tr => cellText(tr, 1));
     // c-new (10 s) → c-ring (entered queue 20 s ago) → c-edge (28 s) → c-old (30 s)
@@ -169,7 +175,7 @@ describe('Live Operations — LO-1 real-time internals', () => {
       agent('a4', 'Mid', 'On Call', { state_since: iso(50_000), current_call: { call_uuid: 'x2', agent_answer_time: iso(40_000) } }),
     ];
     await mount();
-    const sel = host.querySelector('select[aria-label="Sort agents"]');
+    const sel = section('Agent Floor Status').querySelector('select[aria-label="Sort agents"]');
     const names = () => rowsOf('Agent Floor Status').map(tr => tr.querySelector('td .font-medium').textContent);
     await act(async () => { sel.value = 'duration'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(names()).toEqual(['Long', 'Mid', 'Short', 'NoTime']);

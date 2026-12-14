@@ -14,18 +14,22 @@ const HEALTH = {
   warning:  { dot: 'bg-status-ringing', label: 'Attention' },
   ok:       { dot: 'bg-status-available', label: 'Healthy' },
   idle:     { dot: 'bg-status-loggedout', label: 'No agents' },
+  closed:   { dot: 'bg-ink-faint', label: 'Closed' },
 };
 
-export function QueuePerformance({ rows, selected, onSelect, hours = {} }) {
+// checked/onCheck (LO-3 Queues tab): tick queues to focus the screen on them. onSelect is optional.
+export function QueuePerformance({ rows, selected, onSelect, hours = {}, checked, onCheck, title = 'Queue performance',
+  count, action, footer, emptyTitle = 'No queue statistics', emptyBody = 'queue figures appear once the statistics load' }) {
   return (
-    <Panel title="Queue performance" eyebrow="Live + today" count={rows.length} noPad>
+    <Panel title={title} eyebrow="Live + today" count={count ?? rows.length} noPad action={action}>
       {rows.length === 0 ? (
-        <EmptyState compact title="No queue statistics" body="queue figures appear once the statistics load" />
+        <EmptyState compact title={emptyTitle} body={emptyBody} />
       ) : (
         <div className="overflow-auto">
           <table className="data-table" style={{ minWidth: 640 }}>
             <thead>
               <tr>
+                {onCheck && <th scope="col" className="th w-8"><span className="sr-only">Select</span></th>}
                 {['Queue', 'Waiting', 'Longest', 'Service level', 'Calls / abandoned', 'Agents avail / in', 'Health'].map((h) => (
                   <th key={h} scope="col" className="th">{h}</th>
                 ))}
@@ -35,10 +39,16 @@ export function QueuePerformance({ rows, selected, onSelect, hours = {} }) {
               {rows.map((q) => {
                 const h = HEALTH[q.health];
                 const active = selected === q.name;
+                const tick = checked?.has(q.name);
                 return (
-                  <tr key={q.name} className={`tr-row cursor-pointer ${active ? 'bg-primary/5' : ''}`}
-                    onClick={() => onSelect(active ? 'All' : q.name)} aria-selected={active}
-                    title={active ? 'Show all queues' : `Show only ${q.display}`}>
+                  <tr key={q.name} className={`tr-row ${onSelect ? 'cursor-pointer' : ''} ${active || tick ? 'bg-primary/5' : ''}`}
+                    onClick={onSelect ? () => onSelect(active ? 'All' : q.name) : undefined} aria-selected={onSelect ? active : undefined}
+                    title={onSelect ? (active ? 'Show all queues' : `Show only ${q.display}`) : undefined}>
+                    {onCheck && (
+                      <td className="td w-8">
+                        <input type="checkbox" checked={!!tick} onChange={() => onCheck(q.name)} aria-label={`Select ${q.display}`} />
+                      </td>
+                    )}
                     <td className="td font-medium">
                       {q.display}
                       {hours[q.name] && <span className="ml-2 align-middle" data-testid="queue-hours-badge"><HoursBadge now={hours[q.name]} /></span>}
@@ -65,6 +75,7 @@ export function QueuePerformance({ rows, selected, onSelect, hours = {} }) {
           </table>
         </div>
       )}
+      {footer}
     </Panel>
   );
 }
