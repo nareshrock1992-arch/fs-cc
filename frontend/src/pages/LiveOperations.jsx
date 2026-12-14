@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Headphones, Search, AlertTriangle, RefreshCw,
+  Headphones, AlertTriangle, RefreshCw,
   ChevronDown, ChevronRight, ListTree, CheckCircle2,
 } from 'lucide-react';
 import { Calls, Stats, Schedules, Agents as AgentsApi } from '../api/client.js';
@@ -13,11 +13,13 @@ import PhoneStatus from '../components/PhoneStatus.jsx';
 import MonitorBar from './liveops/MonitorBar.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liveops/Panels.jsx';
-import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope } from './liveops/model.js';
+import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope,
+  withClosedHealth, sortQueues, QUEUE_SORTS } from './liveops/model.js';
+import { WorkspaceTabs, TabPanel, TabToolbar, Chips, ToggleChip } from './liveops/Workspace.jsx';
 import KpiHeader from './liveops/KpiHeader.jsx';
 import StatusLine from './liveops/StatusLine.jsx';
 import ScopeBar from './liveops/ScopeBar.jsx';
-import { useWorkspacePrefs } from './liveops/useWorkspacePrefs.js';
+import { useWorkspacePrefs, VIEW_DEFAULTS } from './liveops/useWorkspacePrefs.js';
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
 import { useNow, setClockSkew } from './liveops/clock.js';
 import Elapsed from './liveops/Elapsed.jsx';
@@ -39,19 +41,10 @@ const STALE_MS = 15_000; // real-time feed considered STALE if no refresh in thi
 // Connected → "On Call". Labels are unchanged from the previous UI.
 const AGENT_STATE_ORDER = { 'On Call': 0, 'Ringing': 1, 'Idle': 2, 'On Break': 3, 'Offline': 4 };
 
-const QUICK = ['All', 'Attention', 'Waiting', 'Ringing', 'On Call', 'Available', 'Break', 'Offline'];
-
-// Which call/agent states each quick filter reveals (single page-wide lens).
-const CALL_STATES_FOR = {
-  All: ['Waiting', 'Ringing'], Attention: ['Waiting', 'Ringing'],
-  Waiting: ['Waiting'], Ringing: ['Ringing'], 'On Call': ['Connected'],
-  Available: [], Break: [], Offline: [],
-};
-const AGENT_STATES_FOR = {
-  All: ['Idle', 'Ringing', 'On Call', 'On Break', 'Offline'], Attention: ['Ringing'],
-  Waiting: [], Ringing: ['Ringing'], 'On Call': ['On Call'],
-  Available: ['Idle'], Break: ['On Break'], Offline: ['Offline'],
-};
+// Agent floor state chips (the 5 states the backend derives; LO-3).
+const AGENT_CHIPS = [['Idle', 'Available'], ['On Call', 'On call'], ['Ringing', 'Ringing'], ['On Break', 'On break'], ['Offline', 'Offline']];
+const LIVE_SORTS = [['talk', 'Longest talking'], ['newest', 'Newest'], ['queue', 'Queue'], ['agent', 'Agent']];
+const callText = (r) => `${r.caller_name || ''} ${r.ani || ''} ${r.agent_name || ''} ${r.agent_ext || ''} ${r.queue || ''}`.toLowerCase();
 
 // ── Ordering by timestamp (LO-1) ─────────────────────────────────────────────
 // Rows keep timestamps, not durations, so they do not change every second. "Longest first" = oldest
@@ -126,18 +119,20 @@ const CallRow = memo(function CallRow({ r, breached }) {
   );
 });
 
-function CallsTable({ rows, breached, allEmpty, sort, onSort }) {
+function CallsTable({ rows, breached, allEmpty, sort, onSort, title = 'Calls waiting & ringing', sorts = CALL_SORTS,
+  emptyTitle = 'No callers waiting',
+  emptyBody = 'callers waiting in a queue or ringing an agent appear here; calls in progress are in Live calls' }) {
   return (
-    <Panel title="Calls waiting & ringing" count={rows.length} noPad
-      action={<SortControl value={sort} onChange={onSort} options={CALL_SORTS} label="Sort calls" />}>
+    <Panel title={title} count={rows.length} noPad
+      action={<SortControl value={sort} onChange={onSort} options={sorts} label="Sort calls" />}>
       {rows.length === 0 ? (
         /* Compact empty state — collapses to one row so the agent floor rises
            immediately when the floor is quiet. */
         <EmptyState compact tone={allEmpty ? 'ok' : 'neutral'}
-          title={allEmpty ? 'No callers waiting' : 'No calls match the current filters'}
-          body={allEmpty ? 'callers waiting in a queue or ringing an agent appear here; calls in progress are in the agent floor' : 'adjust the filters or search'} />
+          title={allEmpty ? emptyTitle : 'No calls match the current filters'}
+          body={allEmpty ? emptyBody : 'adjust the filters or search'} />
       ) : (
-        <div className="overflow-auto tall:max-h-[46vh]">
+        <div className="overflow-auto tall:max-h-[64vh]">
           <table className="data-table" style={{ minWidth: 720 }}>
             <thead className="sticky top-0 z-10">
               <tr>
@@ -241,7 +236,7 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
           title={allEmpty ? 'No agents configured' : 'No agents match the current filters'}
           body={allEmpty ? 'Agent states will appear here in real time.' : 'Adjust the filters or search to see agents.'} />
       ) : (
-        <div className="overflow-auto tall:max-h-[46vh]">
+        <div className="overflow-auto tall:max-h-[64vh]">
           <table className="data-table" style={{ minWidth: 760 }}>
             <thead className="sticky top-0 z-10">
               <tr>
@@ -386,22 +381,28 @@ export default function LiveOperations() {
   const [lastOk, setLastOk] = useState(0);
   const trendAtRef = useRef(0);
 
-  // Controls (state preserved across refetches — data is swapped underneath).
-  const [search, setSearch] = useState('');
-  const [queue,  setQueue]  = useState('All');
-  const [quick,  setQuick]  = useState('All');
-  const [callSort,  setCallSort]  = useState('attention');
-  const [agentSort, setAgentSort] = useState('state');
+  // Workspace view (LO-3): open tab + each tab's chips and sort (saved), search text per tab (not saved).
+  // State lives here, so data refreshes and tab switches never reset it.
+  const [searches, setSearches] = useState({ queues: '', waiting: '', live: '', agents: '' });
+  const setSearch = useCallback((tab, v) => setSearches(p => ({ ...p, [tab]: v })), []);
+  const [queueTicks, setQueueTicks] = useState(() => new Set());
 
   // Queue scope + saved queue sets (LO-2), kept in this browser per user.
   const [prefs, updatePrefs] = useWorkspacePrefs(user?.id);
+  const view = prefs.view;
+  const setTab = useCallback((tab) => updatePrefs(p => ({ view: { ...p.view, tab } })), [updatePrefs]);
+  const setFilter = useCallback((tab, patch) => updatePrefs(p => ({ view: { ...p.view, [tab]: { ...p.view[tab], ...patch } } })), [updatePrefs]);
+  const resetTab = useCallback((tab) => { setFilter(tab, VIEW_DEFAULTS[tab]); setSearch(tab, ''); }, [setFilter, setSearch]);
+  // "+N more critical" → Overview, then focus the Alerts panel once it is on screen.
   const alertsRef = useRef(null);
-  const showAlerts = useCallback(() => {
+  const [focusAlerts, setFocusAlerts] = useState(0);
+  const showAlerts = useCallback(() => { setTab('overview'); setFocusAlerts(n => n + 1); }, [setTab]);
+  useEffect(() => {
     const el = alertsRef.current;
-    if (!el) return;
+    if (!focusAlerts || !el) return;
     el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     el.focus({ preventScroll: true });
-  }, []);
+  }, [focusAlerts]);
 
   // ── Single load: three canonical sources, resilient to partial failure ──────
   const load = useCallback(async () => {
@@ -524,7 +525,7 @@ export default function LiveOperations() {
     return prefs.scope.filter(n => known.has(n));
   }, [prefs.scope, queueList]);
   const scopeSet = useMemo(() => (scope.length ? new Set(scope) : null), [scope]);
-  const setScope = useCallback((next) => { updatePrefs({ scope: next }); setQueue('All'); }, [updatePrefs]);
+  const setScope = useCallback((next) => updatePrefs({ scope: next }), [updatePrefs]);
   const saveSet = useCallback((name, queues) => updatePrefs(p => ({ sets: [...p.sets.filter(s => s.name !== name), { name, queues }] })), [updatePrefs]);
   const deleteSet = useCallback((name) => updatePrefs(p => ({ sets: p.sets.filter(s => s.name !== name) })), [updatePrefs]);
   const scopedAgents = useMemo(() => agentRows.filter(a => agentInScope(scopeSet, a)), [agentRows, scopeSet]);
@@ -605,18 +606,15 @@ export default function LiveOperations() {
     return k;
   }, [scopedAgents, callRows]);
 
-  const waitingExists = kpi.waiting > 0;
-
   // Ringing agents with their ring time (the only agents whose duration feeds an alert).
   const ringingTimed = useMemo(() => scopedAgents
     .filter(a => a.operational_state === 'Ringing')
     .map(a => ({ ...a, _stateDur: secsSince(a._stateAt, nowMs) })), [scopedAgents, nowMs]);
 
-  const queueRows = useMemo(() => buildQueueRows(scopedStats, callRows, scopedAgents), [scopedStats, callRows, scopedAgents]);
+  const queueRows = useMemo(() => withClosedHealth(buildQueueRows(scopedStats, callRows, scopedAgents), hoursByQueue), [scopedStats, callRows, scopedAgents, hoursByQueue]);
   const alerts = useMemo(() => buildAlerts({ health, pqFailed, queueRows, agentRows: ringingTimed }), [health, pqFailed, queueRows, ringingTimed]);
   const stateCounts = useMemo(() => agentStateCounts(scopedAgents), [scopedAgents]);
   const activeCalls = useMemo(() => calls.filter(c => c.agent_id && c.disposition === 'answered' && inScope(scopeSet, qn(c.queue_name))).length, [calls, scopeSet]);
-  const PICK = { Idle: 'Available', 'On Call': 'On Call', Ringing: 'Ringing', 'On Break': 'Break', Offline: 'Offline', Other: 'All' };
 
   // Pre-queue rows (oldest first — longest in the IVR at the top).
   const prequeueRows = useMemo(
@@ -624,51 +622,55 @@ export default function LiveOperations() {
     [prequeue],
   );
 
-  // ── Filtered / sorted CALL view (rebuilt on data, filter or breach changes — not every second) ──
-  const callView = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const allowed = CALL_STATES_FOR[quick] || CALL_STATES_FOR.All;
-    let list = scopedCallBase.filter(r => {
-      if (!allowed.includes(r.state)) return false;
-      if (quick === 'Attention' && !(r.state === 'Waiting' || r.state === 'Ringing')) return false;
-      if (queue !== 'All' && r.queue !== queue) return false;
-      if (term) {
-        const hay = `${r.caller_name || ''} ${r.ani || ''} ${r.agent_name || ''} ${r.agent_ext || ''} ${r.queue || ''}`.toLowerCase();
-        if (!hay.includes(term)) return false;
-      }
-      return true;
-    });
-    const stateRank = { Waiting: 0, Ringing: 1, Connected: 2 };
+  // ── Waiting & ringing tab (rebuilt on data, filter or breach changes — not every second) ──
+  const waitBase = useMemo(() => scopedCallBase.filter(r => r.state === 'Waiting' || r.state === 'Ringing'), [scopedCallBase]);
+  const waitView = useMemo(() => {
+    const f = view.waiting;
+    const term = searches.waiting.trim().toLowerCase();
     const br = (r) => (breached.has(r.uuid) ? 1 : 0);
-    list = [...list].sort((a, b) => {
-      switch (callSort) {
+    const list = waitBase.filter(r => (f.state === 'all' || r.state === f.state)
+      && (!f.over || br(r)) && (!term || callText(r).includes(term)));
+    const stateRank = { Waiting: 0, Ringing: 1, Connected: 2 };
+    return list.sort((a, b) => {
+      switch (f.sort) {
         case 'newest':  return b._enter - a._enter;
         case 'sla':     return br(b) - br(a) || oldestFirst(a._waitAt, b._waitAt);
         case 'queue':   return (a.queue || '').localeCompare(b.queue || '');
         case 'agent':   return (a.agent_name || '').localeCompare(b.agent_name || '');
         case 'wait':    return oldestFirst(a._waitAt, b._waitAt);
         case 'attention':
-        default:        // breached → waiting(longest) → ringing → connected
+        default:        // breached → waiting(longest) → ringing
           return br(b) - br(a)
               || (stateRank[a.state] - stateRank[b.state])
               || oldestFirst(a._waitAt, b._waitAt);
       }
     });
-    return list;
-  }, [scopedCallBase, search, queue, quick, callSort, breached]);
+  }, [waitBase, view.waiting, searches.waiting, breached]);
 
-  // ── Filtered / sorted AGENT view (not rebuilt every second) ───────────────────
-  const agentView = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const inQueue = (r) => queue === 'All' || (r.queues || []).some(q => (q.display_name || q.queue) === queue || qn(q.queue) === queue);
-    const matches = (r) => !term || `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase().includes(term);
-    // Attention = agents ringing, plus idle agents while callers are waiting (staffing).
-    const inState = quick === 'Attention'
-      ? (r) => r.operational_state === 'Ringing' || (r.operational_state === 'Idle' && waitingExists)
-      : (r) => (AGENT_STATES_FOR[quick] || AGENT_STATES_FOR.All).includes(r.operational_state);
-    const list = scopedAgents.filter(r => inState(r) && inQueue(r) && matches(r));
+  // ── Live calls tab: calls in progress ──
+  const liveBase = useMemo(() => scopedCallBase.filter(r => r.state === 'Connected'), [scopedCallBase]);
+  const liveView = useMemo(() => {
+    const term = searches.live.trim().toLowerCase();
+    const list = liveBase.filter(r => !term || callText(r).includes(term));
     return list.sort((a, b) => {
-      switch (agentSort) {
+      switch (view.live.sort) {
+        case 'newest': return oldestFirst(b._durAt, a._durAt);
+        case 'queue':  return (a.queue || '').localeCompare(b.queue || '');
+        case 'agent':  return (a.agent_name || '').localeCompare(b.agent_name || '');
+        case 'talk':
+        default:       return oldestFirst(a._durAt, b._durAt);   // longest talking first
+      }
+    });
+  }, [liveBase, view.live.sort, searches.live]);
+
+  // ── Agent floor tab (not rebuilt every second) ──
+  const agentView = useMemo(() => {
+    const f = view.agents;
+    const term = searches.agents.trim().toLowerCase();
+    const matches = (r) => !term || `${r.full_name || ''} ${r.avaya_extension || ''} ${r.agent_id || ''}`.toLowerCase().includes(term);
+    const list = scopedAgents.filter(r => (f.state === 'all' || r.operational_state === f.state) && matches(r));
+    return list.sort((a, b) => {
+      switch (f.sort) {
         case 'agent':    return (a.full_name || '').localeCompare(b.full_name || '');
         case 'ext':      return String(a.avaya_extension || '').localeCompare(String(b.avaya_extension || ''), undefined, { numeric: true });
         case 'duration': return oldestFirst(a._stateAt, b._stateAt);   // longest in state first
@@ -678,15 +680,22 @@ export default function LiveOperations() {
                              || (a.full_name || '').localeCompare(b.full_name || '');
       }
     });
-  }, [scopedAgents, search, queue, quick, agentSort, waitingExists]);
+  }, [scopedAgents, view.agents, searches.agents]);
 
-  // Queue options from both sources.
-  const queueOptions = useMemo(() => {
-    const set = new Set();
-    for (const a of scopedAgents) for (const q of (a.queues || [])) if (inScope(scopeSet, qn(q.queue))) set.add(q.display_name || q.queue);
-    for (const r of scopedCallBase) if (r.queue) set.add(r.queue);
-    return ['All', ...Array.from(set).sort()];
-  }, [scopedAgents, scopedCallBase, scopeSet]);
+  // ── Queues tab and the Overview's "needing attention" list ──
+  const queueView = useMemo(() => {
+    const term = searches.queues.trim().toLowerCase();
+    const list = queueRows.filter(q => (view.queues.health === 'all' || q.health === view.queues.health)
+      && (!term || `${q.display} ${q.name}`.toLowerCase().includes(term)));
+    return sortQueues(list, view.queues.sort);
+  }, [queueRows, view.queues, searches.queues]);
+  const attentionQueues = useMemo(() => sortQueues(queueRows, 'attention').slice(0, 8), [queueRows]);
+  const healthCount = (h) => queueRows.filter(q => q.health === h).length;
+  const criticalQueues = healthCount('critical');
+  const toggleTick = useCallback((name) => setQueueTicks(prev => {
+    const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n;
+  }), []);
+  const stateCount = (st) => scopedAgents.filter(a => a.operational_state === st).length;
 
   // BUG-007: supervisors can end a call stuck in FreeSWITCH (audited server-side).
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
@@ -776,68 +785,125 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
         activeCalls={activeCalls} scoped={!!scopeSet}
         asOf={health !== 'connected' && lastOk ? fmtDur(Math.max(0, Math.floor((Date.now() - lastOk) / 1000))) : null} />
 
-      {/* Queues + alerts */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-        <QueuePerformance rows={queueRows} selected={queue} onSelect={setQueue} hours={hoursByQueue} />
-        <div ref={alertsRef} tabIndex={-1} className="focus:outline-none"><AlertsPanel alerts={alerts} /></div>
-      </div>
+      {error && (
+        <p role="alert" className="inline-flex items-center gap-1.5 text-xs text-status-error">
+          <RefreshCw size={13} aria-hidden="true" /> {error}
+        </p>
+      )}
 
-      {/* Trend + agent overview */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-        <CallsByHour data={trend} failed={trendFailed} scoped={!!scopeSet} />
-        <AgentOverview counts={stateCounts} onPick={(st) => setQuick(PICK[st] || 'All')} />
-      </div>
-
-      {/* IVR & Pre-Queue Monitor — callers observed before queue entry */}
-      <PreQueuePanel rows={prequeueRows} open={pqOpen} scoped={!!scopeSet}
-        onToggle={() => setPqOpen(o => !o)} loadFailed={pqFailed} health={health} />
-
-      {/* Toolbar: feed health · quick filters · search · queue (one compact row) */}
-      <div className="card px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div role="group" aria-label="Quick filter" className="flex flex-wrap items-center gap-0.5">
-          {QUICK.map(f => (
-            <button key={f} type="button" onClick={() => setQuick(f)} aria-pressed={quick === f} className="chip">
-              {f}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" aria-hidden="true" />
-            <input value={search} onChange={e => setSearch(e.target.value)}
-              type="search" aria-label="Search calls and agents"
-              placeholder="Search caller, agent or ext"
-              className="input-sm pl-8 w-60 max-w-full" />
-          </div>
-          <select value={queue} onChange={e => setQueue(e.target.value)} aria-label="Filter by queue"
-            className="input-sm pr-7 max-w-[200px]">
-            {queueOptions.map(q => <option key={q} value={q}>{q === 'All' ? 'All queues' : q}</option>)}
-          </select>
-        </div>
-        {error && (
-          <p role="alert" className="basis-full inline-flex items-center gap-1.5 text-xs text-status-error">
-            <RefreshCw size={13} aria-hidden="true" /> {error}
-          </p>
-        )}
-      </div>
-
-      {/* Calls */}
-      <CallsTable rows={callView} breached={breached} allEmpty={scopedCallBase.length === 0}
-        sort={callSort} onSort={setCallSort} />
-
-      {/* Monitoring bar (M3) */}
+      {/* Monitoring bar (M3) — stays visible whichever tab is open */}
       {canMonitor && (
         <MonitorBar session={monitor} agentName={monitorAgentName} busy={monitorBusy}
           onMode={changeMonitorMode} onStop={stopListen} />
       )}
 
-      {/* Agents */}
-      <AgentsTable rows={agentView} allEmpty={scopedAgents.length === 0}
-        canChangeState={canChangeState} onSetStatus={setStatus}
-        canHangup={canHangup} onHangup={forceHangup}
-        canMonitor={canMonitor} onListen={startListen}
-        monitorCallUuid={monitor?.callUuid} monitorBusy={monitorBusy}
-        sort={agentSort} onSort={setAgentSort} />
+      {/* Workspace tabs (LO-3): each tab owns its search, chips and sort */}
+      <WorkspaceTabs active={view.tab} onChange={setTab} tabs={[
+        { id: 'overview', label: 'Overview' },
+        { id: 'queues', label: 'Queues', count: queueView.length, alert: criticalQueues, alertLabel: 'critical', alertTitle: 'Queues in critical state' },
+        { id: 'waiting', label: 'Waiting & ringing', count: waitView.length, alert: kpi.slaBreached, alertLabel: 'over', alertTitle: 'Callers waiting over target' },
+        { id: 'live', label: 'Live calls', count: liveView.length },
+        { id: 'ivr', label: 'IVR', count: prequeueRows.length },
+        { id: 'agents', label: 'Agent floor', count: agentView.length },
+      ]} />
+
+      {view.tab === 'overview' && (
+        <TabPanel id="overview">
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+            <QueuePerformance rows={attentionQueues} hours={hoursByQueue} title="Queues needing attention" count={criticalQueues ? `${criticalQueues} critical` : null}
+              footer={queueRows.length > 0 && (
+                <div className="flex items-center gap-3 px-4 py-2 border-t border-border text-xs text-ink-dim">
+                  Showing {attentionQueues.length} of {queueRows.length} queues, most urgent first.
+                  <button type="button" onClick={() => setTab('queues')} className="ml-auto font-medium text-primary hover:underline">
+                    View all {queueRows.length} queues →
+                  </button>
+                </div>
+              )} />
+            <div ref={alertsRef} tabIndex={-1} className="focus:outline-none"><AlertsPanel alerts={alerts} /></div>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+            <CallsByHour data={trend} failed={trendFailed} scoped={!!scopeSet} />
+            <AgentOverview counts={stateCounts} onPick={(st) => {
+              setFilter('agents', { state: st === 'Other' ? 'all' : st }); setTab('agents');
+            }} />
+          </div>
+        </TabPanel>
+      )}
+
+      {view.tab === 'queues' && (
+        <TabPanel id="queues">
+          <TabToolbar search={searches.queues} onSearch={(v) => setSearch('queues', v)} placeholder="Search queue name"
+            shown={queueView.length} total={queueRows.length} onReset={() => resetTab('queues')}
+            right={queueTicks.size > 0 ? (
+              <>
+                <button type="button" className="btn-primary h-8 px-3 text-xs"
+                  onClick={() => { setScope([...queueTicks]); setQueueTicks(new Set()); }}>
+                  Show only these {queueTicks.size} queue{queueTicks.size === 1 ? '' : 's'}
+                </button>
+                <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setQueueTicks(new Set())}>Clear ticks</button>
+              </>
+            ) : <span className="text-xs text-ink-faint">Tick queues to focus the whole screen on them</span>}>
+            <Chips label="Queue health" value={view.queues.health} onChange={(v) => setFilter('queues', { health: v })} options={[
+              ['all', 'All', queueRows.length], ['critical', 'Critical', healthCount('critical')], ['warning', 'Attention', healthCount('warning')],
+              ['ok', 'Healthy', healthCount('ok')], ['idle', 'No agents', healthCount('idle')], ['closed', 'Closed', healthCount('closed')],
+            ]} />
+          </TabToolbar>
+          <QueuePerformance rows={queueView} hours={hoursByQueue} checked={queueTicks} onCheck={toggleTick}
+            title="Queues" emptyTitle={queueRows.length ? 'No queues match the current filters' : undefined}
+            emptyBody={queueRows.length ? 'adjust the filters or search' : undefined}
+            action={<SortControl value={view.queues.sort} onChange={(v) => setFilter('queues', { sort: v })} options={QUEUE_SORTS} label="Sort queues" />} />
+        </TabPanel>
+      )}
+
+      {view.tab === 'waiting' && (
+        <TabPanel id="waiting">
+          <TabToolbar search={searches.waiting} onSearch={(v) => setSearch('waiting', v)} placeholder="Search caller, queue or agent"
+            shown={waitView.length} total={waitBase.length} onReset={() => resetTab('waiting')}>
+            <Chips label="Call state" value={view.waiting.state} onChange={(v) => setFilter('waiting', { state: v })} options={[
+              ['all', 'All', waitBase.length], ['Waiting', 'Waiting', waitBase.filter(r => r.state === 'Waiting').length],
+              ['Ringing', 'Ringing', waitBase.filter(r => r.state === 'Ringing').length],
+            ]} />
+            <ToggleChip on={view.waiting.over} onChange={(v) => setFilter('waiting', { over: v })}>
+              Over target only <span className="tabular-nums text-ink-faint">{kpi.slaBreached}</span>
+            </ToggleChip>
+          </TabToolbar>
+          <CallsTable rows={waitView} breached={breached} allEmpty={waitBase.length === 0}
+            sort={view.waiting.sort} onSort={(v) => setFilter('waiting', { sort: v })} />
+        </TabPanel>
+      )}
+
+      {view.tab === 'live' && (
+        <TabPanel id="live">
+          <TabToolbar search={searches.live} onSearch={(v) => setSearch('live', v)} placeholder="Search caller, queue, agent or ext"
+            shown={liveView.length} total={liveBase.length} onReset={() => resetTab('live')} />
+          <CallsTable rows={liveView} breached={breached} allEmpty={liveBase.length === 0} title="Live calls" sorts={LIVE_SORTS}
+            emptyTitle="No calls in progress" emptyBody="answered calls appear here while the agent is talking"
+            sort={view.live.sort} onSort={(v) => setFilter('live', { sort: v })} />
+        </TabPanel>
+      )}
+
+      {view.tab === 'ivr' && (
+        <TabPanel id="ivr">
+          <PreQueuePanel rows={prequeueRows} open={pqOpen} scoped={!!scopeSet}
+            onToggle={() => setPqOpen(o => !o)} loadFailed={pqFailed} health={health} />
+        </TabPanel>
+      )}
+
+      {view.tab === 'agents' && (
+        <TabPanel id="agents">
+          <TabToolbar search={searches.agents} onSearch={(v) => setSearch('agents', v)} placeholder="Search name, extension or agent ID"
+            shown={agentView.length} total={scopedAgents.length} onReset={() => resetTab('agents')}>
+            <Chips label="Agent state" value={view.agents.state} onChange={(v) => setFilter('agents', { state: v })}
+              options={[['all', 'All', scopedAgents.length], ...AGENT_CHIPS.map(([st, l]) => [st, l, stateCount(st)])]} />
+          </TabToolbar>
+          <AgentsTable rows={agentView} allEmpty={scopedAgents.length === 0}
+            canChangeState={canChangeState} onSetStatus={setStatus}
+            canHangup={canHangup} onHangup={forceHangup}
+            canMonitor={canMonitor} onListen={startListen}
+            monitorCallUuid={monitor?.callUuid} monitorBusy={monitorBusy}
+            sort={view.agents.sort} onSort={(v) => setFilter('agents', { sort: v })} />
+        </TabPanel>
+      )}
 
     </div>
   );

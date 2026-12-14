@@ -5,7 +5,33 @@ import { useCallback, useEffect, useState } from 'react';
 
 export const PREFS_KEY = 'fscc.liveops.v1';
 export const MAX_SETS = 10;
-const DEFAULTS = { scope: [], sets: [] };
+// Workspace tabs (LO-3): which tab is open and each tab's chips and sort. Search text is never saved.
+export const TAB_IDS = ['overview', 'queues', 'waiting', 'live', 'ivr', 'agents'];
+export const VIEW_DEFAULTS = {
+  tab: 'overview',
+  queues:  { health: 'all', sort: 'attention' },
+  waiting: { state: 'all', over: false, sort: 'attention' },
+  live:    { sort: 'talk' },
+  agents:  { state: 'all', sort: 'state' },
+};
+const VIEW_ALLOWED = {
+  queues:  { health: ['all', 'critical', 'warning', 'ok', 'idle', 'closed'], sort: ['attention', 'waiting', 'longest', 'sl', 'abandon', 'available', 'name'] },
+  waiting: { state: ['all', 'Waiting', 'Ringing'], over: [true, false], sort: ['attention', 'wait', 'newest', 'sla', 'queue', 'agent'] },
+  live:    { sort: ['talk', 'newest', 'queue', 'agent'] },
+  agents:  { state: ['all', 'Idle', 'On Call', 'Ringing', 'On Break', 'Offline'], sort: ['state', 'duration', 'agent', 'ext', 'calldur'] },
+};
+export function sanitizeView(raw) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  const out = { tab: TAB_IDS.includes(v.tab) ? v.tab : VIEW_DEFAULTS.tab };
+  for (const [tab, fields] of Object.entries(VIEW_ALLOWED)) {
+    const src = v[tab] && typeof v[tab] === 'object' ? v[tab] : {};
+    out[tab] = {};
+    for (const [k, allowed] of Object.entries(fields)) out[tab][k] = allowed.includes(src[k]) ? src[k] : VIEW_DEFAULTS[tab][k];
+  }
+  return out;
+}
+
+const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null) };
 
 const strList = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x))] : []);
 
@@ -16,7 +42,7 @@ export function sanitizePrefs(raw) {
     .map((s) => ({ name: s.name.trim().slice(0, 40), queues: strList(s.queues) }))
     .filter((s) => s.queues.length)
     .slice(0, MAX_SETS);
-  return { scope: strList(raw.scope), sets };
+  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view) };
 }
 
 const keyFor = (userId) => `${PREFS_KEY}:${userId ?? 'anon'}`;

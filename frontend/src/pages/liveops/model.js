@@ -115,3 +115,42 @@ export function agentStateCounts(agentRows) {
   if (other) counts.push({ state: 'Other', label: 'Other', n: other });
   return counts;
 }
+
+// ── Queues tab (LO-3) ────────────────────────────────────────────────────────
+/**
+ * A queue closed by its business hours with nobody waiting is "closed" (not "no agents" / "healthy").
+ * Callers waiting in a closed queue keep their critical / attention health. hours: { name: queue-status row }.
+ */
+export function withClosedHealth(rows, hours = {}) {
+  return rows.map((r) => {
+    const h = hours[r.name];
+    const closed = h && (h.reason === 'holiday' || (!h.open && h.reason !== 'special_hours'));
+    return closed && !r.waiting ? { ...r, health: 'closed' } : r;
+  });
+}
+
+const HEALTH_RANK = { critical: 0, warning: 1, ok: 2, idle: 3, closed: 4 };
+const desc = (a, b) => (b ?? -1) - (a ?? -1);
+const abandonRate = (q) => (q.offered ? q.abandoned / q.offered : null);
+
+export const QUEUE_SORTS = [
+  ['attention', 'Needs attention first'], ['waiting', 'Highest waiting'], ['longest', 'Longest wait'],
+  ['sl', 'Lowest service level'], ['abandon', 'Highest abandonment'], ['available', 'Most available agents'],
+  ['name', 'Queue name'],
+];
+
+/** Sorted copy of queue rows. "attention" = health rank, then longest wait, then most waiting, then name. */
+export function sortQueues(rows, sort = 'attention') {
+  const byName = (a, b) => a.display.localeCompare(b.display);
+  const cmp = {
+    attention: (a, b) => (HEALTH_RANK[a.health] ?? 9) - (HEALTH_RANK[b.health] ?? 9)
+      || desc(a.longest, b.longest) || b.waiting - a.waiting || byName(a, b),
+    waiting: (a, b) => b.waiting - a.waiting || desc(a.longest, b.longest) || byName(a, b),
+    longest: (a, b) => desc(a.longest, b.longest) || byName(a, b),
+    sl: (a, b) => (a.sl ?? Infinity) - (b.sl ?? Infinity) || byName(a, b),
+    abandon: (a, b) => desc(abandonRate(a), abandonRate(b)) || byName(a, b),
+    available: (a, b) => b.available - a.available || byName(a, b),
+    name: byName,
+  }[sort] || byName;
+  return [...rows].sort(cmp);
+}
