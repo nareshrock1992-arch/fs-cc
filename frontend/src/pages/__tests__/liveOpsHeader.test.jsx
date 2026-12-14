@@ -158,6 +158,25 @@ describe('Live Operations — LO-2 header', () => {
     expect(pop).not.toBeNull();
   });
 
+  it('alerts follow the scope; quiet line when the scope has no critical problem', async () => {
+    await mount();
+    const pop = await openPicker();
+    await act(async () => { checkbox(pop, 'Support').click(); });   // Billing's breached caller is out of scope
+    const line = host.querySelector('[data-testid="status-line"]').textContent;
+    expect(line).toContain('No critical alerts');
+    expect(section('Alerts').textContent).not.toContain('Billing');
+  });
+
+  it('saved sets survive a reload; a scope keeps its queues that still exist', async () => {
+    localStorage.setItem('fscc.liveops.v1:7', JSON.stringify({ v: 1, scope: ['billing', 'gone'], sets: [{ name: 'Money', queues: ['billing'] }] }));
+    await mount();
+    expect(scopeBtn().textContent).toContain('1 of 2 queues');
+    expect(kpi('Waiting').value).toBe('2');
+    const pop = await openPicker();
+    const money = [...pop.querySelectorAll('[aria-label="Saved queue sets"] button')].find(b => b.textContent === 'Money');
+    expect(money.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('Esc closes the picker and returns focus to the scope button', async () => {
     await mount();
     await openPicker();
