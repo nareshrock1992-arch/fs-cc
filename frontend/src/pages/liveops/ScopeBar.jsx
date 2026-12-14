@@ -89,7 +89,7 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
             ))}
           </ul>
           <div className="flex items-center gap-3 text-xs">
-            <span className="text-ink-dim">{scope.length || 'All'} selected</span>
+            <span className="text-ink-dim">{scope.length ? `${scope.length} selected` : 'None ticked: all queues shown'}</span>
             {term && shown.length > 0 && (
               <button type="button" className="font-medium text-primary hover:underline"
                 onClick={() => onScope([...new Set([...scope, ...shown.map((q) => q.name)])])}>Select shown</button>
