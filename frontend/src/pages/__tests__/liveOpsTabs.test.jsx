@@ -104,6 +104,7 @@ describe('Live Operations — LO-3 workspace tabs', () => {
     await act(async () => { viewAll.click(); });
     expect(tab('queues').getAttribute('aria-selected')).toBe('true');
     expect(rows()).toHaveLength(10);
+    expect(document.activeElement).toBe(tab('queues'));                     // focus follows, not lost to <body>
   });
 
   it('Queues tab: health chips with counts, Closed from business hours, sorts', async () => {
@@ -138,6 +139,7 @@ describe('Live Operations — LO-3 workspace tabs', () => {
     await mount();
     await open('agents');
     await act(async () => { chip('Agent state', 'Available').click(); });
+    await pickSort('Sort agents', 'agent');
     await typeInto(panel().querySelector('input[type="search"]'), 'amy');
     expect(names()).toEqual(['Amy']);
     expect(panel().textContent).toContain('1 of 10');
@@ -148,6 +150,8 @@ describe('Live Operations — LO-3 workspace tabs', () => {
     await remount();
     expect(tab('agents').getAttribute('aria-selected')).toBe('true');
     expect(chip('Agent state', 'Available').getAttribute('aria-pressed')).toBe('true');
+    expect(panel().querySelector('select[aria-label="Sort agents"]').value).toBe('agent');
+    expect(chip('Agent state', 'On break').textContent).toBe('On break1');   // chip counts = agents in scope
     expect(panel().querySelector('input[type="search"]').value).toBe('');
     expect(count('agents')).toBe(String(rows().length));                     // 8 available agents
     expect(rows()).toHaveLength(8);
@@ -170,6 +174,7 @@ describe('Live Operations — LO-3 workspace tabs', () => {
     await act(async () => { onBreak.click(); });
     expect(tab('agents').getAttribute('aria-selected')).toBe('true');
     expect(names()).toEqual(['Ali']);
+    expect(document.activeElement).toBe(tab('agents'));
   });
 
   it('keyboard: arrow keys move between tabs', async () => {

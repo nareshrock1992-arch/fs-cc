@@ -29,7 +29,7 @@ export function WorkspaceTabs({ tabs, active, onChange }) {
               ${on ? 'border-primary text-ink font-semibold' : 'border-transparent text-ink-dim hover:text-ink'}`}>
             {t.label}
             {t.alert != null && t.alert > 0 && (
-              <span className="count-pill !bg-status-error/10 !text-status-error" title={t.alertTitle}>{t.alert} {t.alertLabel}</span>
+              <span className="count-pill !text-xs !bg-status-error/10 !text-status-error" title={t.alertTitle}>{t.alert} {t.alertLabel}</span>
             )}
             {t.count != null && <span className="count-pill">{t.count}</span>}
           </button>

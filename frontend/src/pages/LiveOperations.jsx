@@ -392,6 +392,10 @@ export default function LiveOperations() {
   const view = prefs.view;
   const setTab = useCallback((tab) => updatePrefs(p => ({ view: { ...p.view, tab } })), [updatePrefs]);
   const setFilter = useCallback((tab, patch) => updatePrefs(p => ({ view: { ...p.view, [tab]: { ...p.view[tab], ...patch } } })), [updatePrefs]);
+  // Switching tab from a button inside the old tab: move keyboard focus to the new tab (the button disappears).
+  const [focusTab, setFocusTab] = useState(null);
+  const goTab = useCallback((tab) => { setTab(tab); setFocusTab({ tab }); }, [setTab]);
+  useEffect(() => { if (focusTab) document.getElementById(`lo-tab-${focusTab.tab}`)?.focus(); }, [focusTab]);
   const resetTab = useCallback((tab) => { setFilter(tab, VIEW_DEFAULTS[tab]); setSearch(tab, ''); }, [setFilter, setSearch]);
   // "+N more critical" → Overview, then focus the Alerts panel once it is on screen.
   const alertsRef = useRef(null);
@@ -525,7 +529,7 @@ export default function LiveOperations() {
     return prefs.scope.filter(n => known.has(n));
   }, [prefs.scope, queueList]);
   const scopeSet = useMemo(() => (scope.length ? new Set(scope) : null), [scope]);
-  const setScope = useCallback((next) => updatePrefs({ scope: next }), [updatePrefs]);
+  const setScope = useCallback((next) => { updatePrefs({ scope: next }); setQueueTicks(new Set()); }, [updatePrefs]);
   const saveSet = useCallback((name, queues) => updatePrefs(p => ({ sets: [...p.sets.filter(s => s.name !== name), { name, queues }] })), [updatePrefs]);
   const deleteSet = useCallback((name) => updatePrefs(p => ({ sets: p.sets.filter(s => s.name !== name) })), [updatePrefs]);
   const scopedAgents = useMemo(() => agentRows.filter(a => agentInScope(scopeSet, a)), [agentRows, scopeSet]);
@@ -690,12 +694,14 @@ export default function LiveOperations() {
     return sortQueues(list, view.queues.sort);
   }, [queueRows, view.queues, searches.queues]);
   const attentionQueues = useMemo(() => sortQueues(queueRows, 'attention').slice(0, 8), [queueRows]);
-  const healthCount = (h) => queueRows.filter(q => q.health === h).length;
+  const healthCounts = useMemo(() => { const c = {}; for (const q of queueRows) c[q.health] = (c[q.health] || 0) + 1; return c; }, [queueRows]);
+  const healthCount = (h) => healthCounts[h] || 0;
   const criticalQueues = healthCount('critical');
   const toggleTick = useCallback((name) => setQueueTicks(prev => {
     const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n;
   }), []);
-  const stateCount = (st) => scopedAgents.filter(a => a.operational_state === st).length;
+  const stateCounts2 = useMemo(() => { const c = {}; for (const a of scopedAgents) c[a.operational_state] = (c[a.operational_state] || 0) + 1; return c; }, [scopedAgents]);
+  const stateCount = (st) => stateCounts2[st] || 0;
 
   // BUG-007: supervisors can end a call stuck in FreeSWITCH (audited server-side).
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
@@ -814,7 +820,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
               footer={queueRows.length > 0 && (
                 <div className="flex items-center gap-3 px-4 py-2 border-t border-border text-xs text-ink-dim">
                   Showing {attentionQueues.length} of {queueRows.length} queues, most urgent first.
-                  <button type="button" onClick={() => setTab('queues')} className="ml-auto font-medium text-primary hover:underline">
+                  <button type="button" onClick={() => goTab('queues')} className="ml-auto font-medium text-primary hover:underline">
                     View all {queueRows.length} queues →
                   </button>
                 </div>
@@ -824,7 +830,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
           <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
             <CallsByHour data={trend} failed={trendFailed} scoped={!!scopeSet} />
             <AgentOverview counts={stateCounts} onPick={(st) => {
-              setFilter('agents', { state: st === 'Other' ? 'all' : st }); setTab('agents');
+              setFilter('agents', { state: st === 'Other' ? 'all' : st }); goTab('agents');
             }} />
           </div>
         </TabPanel>
