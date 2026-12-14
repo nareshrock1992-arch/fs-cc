@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Headphones, Search, WifiOff, AlertTriangle, RefreshCw,
+  Headphones, Search, AlertTriangle, RefreshCw,
   ChevronDown, ChevronRight, ListTree, CheckCircle2,
 } from 'lucide-react';
 import { Calls, Stats, Schedules, Agents as AgentsApi } from '../api/client.js';
@@ -12,8 +12,12 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
 import MonitorBar from './liveops/MonitorBar.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
-import { HealthStrip, QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liveops/Panels.jsx';
-import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday } from './liveops/model.js';
+import { QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liveops/Panels.jsx';
+import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope } from './liveops/model.js';
+import KpiHeader from './liveops/KpiHeader.jsx';
+import StatusLine from './liveops/StatusLine.jsx';
+import ScopeBar from './liveops/ScopeBar.jsx';
+import { useWorkspacePrefs } from './liveops/useWorkspacePrefs.js';
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
 import { useNow, setClockSkew } from './liveops/clock.js';
 import Elapsed from './liveops/Elapsed.jsx';
@@ -80,35 +84,6 @@ function SortControl({ value, onChange, options, label }) {
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </label>
-  );
-}
-
-// ── Connection / data-health indicator ───────────────────────────────────────
-// Healthy is quiet (green dot + "Live"); stale and disconnected escalate.
-function HealthIndicator({ health, lastOk }) {
-  const ago = lastOk ? Math.max(0, Math.floor((Date.now() - lastOk) / 1000)) : null;
-  if (health === 'disconnected') {
-    return (
-      <span role="status" className="inline-flex items-center gap-1.5 rounded-md px-2 h-8 text-xs font-semibold
-        border border-status-error/35 bg-status-error/10 text-status-error whitespace-nowrap">
-        <WifiOff size={13} aria-hidden="true" /> Disconnected
-      </span>
-    );
-  }
-  if (health === 'stale') {
-    return (
-      <span role="status" className="inline-flex items-center gap-1.5 rounded-md px-2 h-8 text-xs font-semibold
-        border border-status-ringing/35 bg-status-ringing/10 text-status-ringing whitespace-nowrap">
-        <AlertTriangle size={13} aria-hidden="true" /> Stale — reconnecting
-        {ago != null && <span className="font-normal tabular-nums">· {fmtDur(ago)} ago</span>}
-      </span>
-    );
-  }
-  return (
-    <span role="status" className="inline-flex items-center gap-2 h-8 whitespace-nowrap">
-      <LiveIndicator state="live" />
-      {ago != null && <span className="text-xs text-ink-faint tabular-nums hidden lg:inline">updated {fmtDur(ago)} ago</span>}
-    </span>
   );
 }
 
@@ -417,6 +392,16 @@ export default function LiveOperations() {
   const [callSort,  setCallSort]  = useState('attention');
   const [agentSort, setAgentSort] = useState('state');
 
+  // Queue scope + saved queue sets (LO-2), kept in this browser per user.
+  const [prefs, updatePrefs] = useWorkspacePrefs(user?.id);
+  const alertsRef = useRef(null);
+  const showAlerts = useCallback(() => {
+    const el = alertsRef.current;
+    if (!el) return;
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    el.focus({ preventScroll: true });
+  }, []);
+
   // ── Single load: three canonical sources, resilient to partial failure ──────
   const load = useCallback(async () => {
     const [cRes, aRes, qRes, pqRes, tRes, hRes] = await Promise.allSettled([
@@ -527,6 +512,23 @@ export default function LiveOperations() {
     return m;
   }, [agentRows]);
 
+  // ── Queue scope (LO-2): configured queues, and which of them this screen is about ──
+  const queueList = useMemo(() => queueStats
+    .map(q => ({ name: qn(q.queue_name), display: q.display_name || qn(q.queue_name) }))
+    .sort((a, b) => a.display.localeCompare(b.display)), [queueStats]);
+  // A saved queue that no longer exists is dropped; nothing left → all queues.
+  const scope = useMemo(() => {
+    if (!queueList.length) return prefs.scope;
+    const known = new Set(queueList.map(q => q.name));
+    return prefs.scope.filter(n => known.has(n));
+  }, [prefs.scope, queueList]);
+  const scopeSet = useMemo(() => (scope.length ? new Set(scope) : null), [scope]);
+  const setScope = useCallback((next) => { updatePrefs({ scope: next }); setQueue('All'); }, [updatePrefs]);
+  const saveSet = useCallback((name, queues) => updatePrefs(p => ({ sets: [...p.sets.filter(s => s.name !== name), { name, queues }] })), [updatePrefs]);
+  const deleteSet = useCallback((name) => updatePrefs(p => ({ sets: p.sets.filter(s => s.name !== name) })), [updatePrefs]);
+  const scopedAgents = useMemo(() => agentRows.filter(a => agentInScope(scopeSet, a)), [agentRows, scopeSet]);
+  const scopedStats = useMemo(() => queueStats.filter(q => inScope(scopeSet, qn(q.queue_name))), [queueStats, scopeSet]);
+
   // ── Correlated call rows (Waiting + Connected from /calls/live; Ringing
   //    synthesized from agents in Ringing that hold a current_call). Timestamps only. ──
   const callBase = useMemo(() => {
@@ -569,12 +571,13 @@ export default function LiveOperations() {
     }
     return out;
   }, [calls, agentRows, agentsById, queueMax]);
+  const scopedCallBase = useMemo(() => callBase.filter(r => inScope(scopeSet, r.queue)), [callBase, scopeSet]);
 
   // Time-dependent figures (wait seconds, breached) for the summaries — cheap arithmetic each second.
-  const callRows = useMemo(() => callBase.map(r => {
+  const callRows = useMemo(() => scopedCallBase.map(r => {
     const wait = secsSince(r._waitAt, nowMs);
     return { ...r, _wait: wait ?? 0, sla: (r._slaMax != null && wait != null && wait > r._slaMax) ? 'breached' : null };
-  }), [callBase, nowMs]);
+  }), [scopedCallBase, nowMs]);
 
   // Which calls are over target right now. The key only changes when a call crosses its target, so the
   // sorted call list (and its memoized rows) is not rebuilt every second.
@@ -584,7 +587,7 @@ export default function LiveOperations() {
   // ── KPI counts (canonical: calls for waiting/SLA/longest; agents for states) ─
   const kpi = useMemo(() => {
     const k = { waiting: 0, ringing: 0, onCall: 0, available: 0, onBreak: 0, offline: 0, slaBreached: 0, longestWait: 0 };
-    for (const a of agentRows) {
+    for (const a of scopedAgents) {
       if (a.operational_state === 'Ringing')  k.ringing++;
       else if (a.operational_state === 'On Call') k.onCall++;
       else if (a.operational_state === 'Idle')  k.available++;
@@ -599,19 +602,19 @@ export default function LiveOperations() {
       }
     }
     return k;
-  }, [agentRows, callRows]);
+  }, [scopedAgents, callRows]);
 
   const waitingExists = kpi.waiting > 0;
 
   // Ringing agents with their ring time (the only agents whose duration feeds an alert).
-  const ringingTimed = useMemo(() => agentRows
+  const ringingTimed = useMemo(() => scopedAgents
     .filter(a => a.operational_state === 'Ringing')
-    .map(a => ({ ...a, _stateDur: secsSince(a._stateAt, nowMs) })), [agentRows, nowMs]);
+    .map(a => ({ ...a, _stateDur: secsSince(a._stateAt, nowMs) })), [scopedAgents, nowMs]);
 
-  const queueRows = useMemo(() => buildQueueRows(queueStats, callRows, agentRows), [queueStats, callRows, agentRows]);
+  const queueRows = useMemo(() => buildQueueRows(scopedStats, callRows, scopedAgents), [scopedStats, callRows, scopedAgents]);
   const alerts = useMemo(() => buildAlerts({ health, pqFailed, queueRows, agentRows: ringingTimed }), [health, pqFailed, queueRows, ringingTimed]);
-  const stateCounts = useMemo(() => agentStateCounts(agentRows), [agentRows]);
-  const activeCalls = useMemo(() => calls.filter(c => c.agent_id && c.disposition === 'answered').length, [calls]);
+  const stateCounts = useMemo(() => agentStateCounts(scopedAgents), [scopedAgents]);
+  const activeCalls = useMemo(() => calls.filter(c => c.agent_id && c.disposition === 'answered' && inScope(scopeSet, qn(c.queue_name))).length, [calls, scopeSet]);
   const PICK = { Idle: 'Available', 'On Call': 'On Call', Ringing: 'Ringing', 'On Break': 'Break', Offline: 'Offline', Other: 'All' };
 
   // Pre-queue rows (oldest first — longest in the IVR at the top).
@@ -624,7 +627,7 @@ export default function LiveOperations() {
   const callView = useMemo(() => {
     const term = search.trim().toLowerCase();
     const allowed = CALL_STATES_FOR[quick] || CALL_STATES_FOR.All;
-    let list = callBase.filter(r => {
+    let list = scopedCallBase.filter(r => {
       if (!allowed.includes(r.state)) return false;
       if (quick === 'Attention' && !(r.state === 'Waiting' || r.state === 'Ringing')) return false;
       if (queue !== 'All' && r.queue !== queue) return false;
@@ -651,7 +654,7 @@ export default function LiveOperations() {
       }
     });
     return list;
-  }, [callBase, search, queue, quick, callSort, breached]);
+  }, [scopedCallBase, search, queue, quick, callSort, breached]);
 
   // ── Filtered / sorted AGENT view (not rebuilt every second) ───────────────────
   const agentView = useMemo(() => {
@@ -662,7 +665,7 @@ export default function LiveOperations() {
     const inState = quick === 'Attention'
       ? (r) => r.operational_state === 'Ringing' || (r.operational_state === 'Idle' && waitingExists)
       : (r) => (AGENT_STATES_FOR[quick] || AGENT_STATES_FOR.All).includes(r.operational_state);
-    const list = agentRows.filter(r => inState(r) && inQueue(r) && matches(r));
+    const list = scopedAgents.filter(r => inState(r) && inQueue(r) && matches(r));
     return list.sort((a, b) => {
       switch (agentSort) {
         case 'agent':    return (a.full_name || '').localeCompare(b.full_name || '');
@@ -674,15 +677,15 @@ export default function LiveOperations() {
                              || (a.full_name || '').localeCompare(b.full_name || '');
       }
     });
-  }, [agentRows, search, queue, quick, agentSort, waitingExists]);
+  }, [scopedAgents, search, queue, quick, agentSort, waitingExists]);
 
   // Queue options from both sources.
   const queueOptions = useMemo(() => {
     const set = new Set();
-    for (const a of agents) for (const q of (a.queues || [])) set.add(q.display_name || q.queue);
-    for (const c of calls) if (c.queue_name) set.add(qn(c.queue_name));
+    for (const a of scopedAgents) for (const q of (a.queues || [])) if (inScope(scopeSet, qn(q.queue))) set.add(q.display_name || q.queue);
+    for (const r of scopedCallBase) if (r.queue) set.add(r.queue);
     return ['All', ...Array.from(set).sort()];
-  }, [agents, calls]);
+  }, [scopedAgents, scopedCallBase, scopeSet]);
 
   // BUG-007: supervisors can end a call stuck in FreeSWITCH (audited server-side).
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
@@ -743,6 +746,8 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
   if (loading) {
     return (
       <div className="space-y-4" aria-busy="true">
+        <div className="skeleton h-9 rounded-md" />
+        <div className="skeleton h-8 rounded-md" />
         <div className="skeleton h-16 rounded-md" />
         <div className="skeleton h-40 rounded-md" />
         <div className="skeleton h-11 rounded-md" />
@@ -756,20 +761,29 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
   return (
     <div className="space-y-4">
 
-      {/* Health strip — the numbers a supervisor reads first */}
-      <HealthStrip k={kpi} sl={overallServiceLevel(queueStats)} avgWait={overallAvgWait(queueStats)}
-        abandoned={sumToday(queueStats, 'abandoned_today')} offered={sumToday(queueStats, 'offered_today')}
-        activeCalls={activeCalls} />
+      {/* Status line — is the data live, is anything critical (LO-2) */}
+      <StatusLine health={health} lastOk={lastOk} alerts={alerts} onShowAlerts={showAlerts} />
+
+      {/* Queue scope — every figure and list below follows it (LO-2) */}
+      <ScopeBar queues={queueList} scope={scope} onScope={setScope}
+        sets={prefs.sets} onSaveSet={saveSet} onDeleteSet={deleteSet}
+        agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} />
+
+      {/* KPI header — the numbers a supervisor reads first, for the queues in scope */}
+      <KpiHeader k={kpi} sl={overallServiceLevel(scopedStats)} avgWait={overallAvgWait(scopedStats)}
+        abandoned={sumToday(scopedStats, 'abandoned_today')} offered={sumToday(scopedStats, 'offered_today')}
+        activeCalls={activeCalls} scoped={!!scopeSet}
+        asOf={health !== 'connected' && lastOk ? fmtDur(Math.max(0, Math.floor((Date.now() - lastOk) / 1000))) : null} />
 
       {/* Queues + alerts */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
         <QueuePerformance rows={queueRows} selected={queue} onSelect={setQueue} hours={hoursByQueue} />
-        <AlertsPanel alerts={alerts} />
+        <div ref={alertsRef} tabIndex={-1} className="focus:outline-none"><AlertsPanel alerts={alerts} /></div>
       </div>
 
       {/* Trend + agent overview */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-        <CallsByHour data={trend} failed={trendFailed} />
+        <CallsByHour data={trend} failed={trendFailed} scoped={!!scopeSet} />
         <AgentOverview counts={stateCounts} onPick={(st) => setQuick(PICK[st] || 'All')} />
       </div>
 
@@ -779,8 +793,6 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
 
       {/* Toolbar: feed health · quick filters · search · queue (one compact row) */}
       <div className="card px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <HealthIndicator health={health} lastOk={lastOk} />
-        <span className="hidden sm:block h-5 w-px bg-border" aria-hidden="true" />
         <div role="group" aria-label="Quick filter" className="flex flex-wrap items-center gap-0.5">
           {QUICK.map(f => (
             <button key={f} type="button" onClick={() => setQuick(f)} aria-pressed={quick === f} className="chip">
@@ -809,7 +821,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       </div>
 
       {/* Calls */}
-      <CallsTable rows={callView} breached={breached} allEmpty={callBase.length === 0}
+      <CallsTable rows={callView} breached={breached} allEmpty={scopedCallBase.length === 0}
         sort={callSort} onSort={setCallSort} />
 
       {/* Monitoring bar (M3) */}
@@ -819,7 +831,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
       {/* Agents */}
-      <AgentsTable rows={agentView} allEmpty={agentRows.length === 0}
+      <AgentsTable rows={agentView} allEmpty={scopedAgents.length === 0}
         canChangeState={canChangeState} onSetStatus={setStatus}
         canHangup={canHangup} onHangup={forceHangup}
         canMonitor={canMonitor} onListen={startListen}

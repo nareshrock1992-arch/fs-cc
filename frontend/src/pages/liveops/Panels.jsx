@@ -6,38 +6,7 @@ import HoursBadge from '../../components/HoursBadge.jsx';
 import { fmtDur } from './format.js';
 
 export { fmtDur }; // kept for existing importers (Dashboard)
-
-// ── Health strip: one compact row, the numbers a supervisor reads first ──────
-export function Metric({ label, value, sub, tone = 'default', title }) {
-  const color = { default: 'text-ink', bad: 'text-status-error', warn: 'text-status-ringing', good: 'text-status-available' }[tone];
-  return (
-    <div className="bg-surface px-4 py-2.5 min-w-0 last:col-span-2 sm:last:col-span-2 xl:last:col-span-1" title={title}>
-      <div className="text-[0.6875rem] font-medium text-ink-dim whitespace-nowrap">{label}</div>
-      <div className={`text-xl font-semibold tabular-nums leading-tight ${color}`}>{value}</div>
-      {sub && <div className="text-[0.6875rem] text-ink-faint whitespace-nowrap">{sub}</div>}
-    </div>
-  );
-}
-
-export function HealthStrip({ k, sl, avgWait, abandoned, offered, activeCalls }) {
-  return (
-    <section aria-label="Contact center health" className="card overflow-hidden grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-px bg-border">
-      <Metric label="Waiting" value={k.waiting} tone={k.waiting ? 'warn' : 'default'}
-        sub={k.slaBreached ? `${k.slaBreached} over target` : k.waiting ? 'in queue' : 'none'} />
-      <Metric label="Longest wait" value={k.waiting ? fmtDur(k.longestWait) : '—'} tone={k.slaBreached ? 'bad' : 'default'} />
-      <Metric label="Service level today" value={sl == null ? '—' : `${sl}%`}
-        tone={sl == null ? 'default' : sl >= 80 ? 'good' : sl >= 60 ? 'warn' : 'bad'}
-        sub={sl == null ? 'no calls yet' : 'answered within target'}
-        title="Calls answered within each queue's service level target ÷ (answered + abandoned), today" />
-      <Metric label="Avg wait today" value={avgWait == null ? '—' : fmtDur(avgWait)} sub="answered calls" />
-      <Metric label="Calls today" value={offered ?? '—'}
-        sub={abandoned == null ? null : `${abandoned} abandoned`} tone={abandoned ? 'warn' : 'default'} />
-      <Metric label="Active calls" value={activeCalls} sub="talking now" />
-      <Metric label="Agents available" value={k.available} tone={k.waiting && !k.available ? 'bad' : 'default'}
-        sub={`${k.onCall} on call · ${k.onBreak} break`} />
-    </section>
-  );
-}
+export { Metric } from './KpiHeader.jsx'; // moved in LO-2; Dashboard still imports it from here
 
 // ── Queue performance ────────────────────────────────────────────────────────
 const HEALTH = {
@@ -129,10 +98,10 @@ export function AlertsPanel({ alerts }) {
 }
 
 // ── Calls by hour (today) ────────────────────────────────────────────────────
-export function CallsByHour({ data, failed }) {
+export function CallsByHour({ data, failed, scoped = false }) {
   const total = (data || []).reduce((s, r) => s + (r.offered || 0), 0);
   return (
-    <Panel title="Calls by hour" eyebrow="Today">
+    <Panel title="Calls by hour" eyebrow={scoped ? 'Today · all queues' : 'Today'}>
       {failed ? (
         <EmptyState compact tone="warn" title="Hourly figures unavailable" body="retrying with the next refresh" />
       ) : !total ? (
