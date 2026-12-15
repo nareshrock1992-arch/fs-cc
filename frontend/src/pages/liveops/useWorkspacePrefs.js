@@ -33,7 +33,8 @@ export function sanitizeView(raw) {
     for (const [k, allowed] of Object.entries(fields)) out[tab][k] = allowed.includes(src[k]) ? src[k] : VIEW_DEFAULTS[tab][k];
   }
   const cols = AGENT_COLUMNS.map(([id]) => id);
-  out.agents.hidden = Array.isArray(v.agents?.hidden) ? [...new Set(v.agents.hidden.filter((c) => cols.includes(c)))] : [];
+  // Kept in column order, so the same columns hidden in any click order are the same view.
+  out.agents.hidden = Array.isArray(v.agents?.hidden) ? cols.filter((c) => v.agents.hidden.includes(c)) : [];
   return out;
 }
 

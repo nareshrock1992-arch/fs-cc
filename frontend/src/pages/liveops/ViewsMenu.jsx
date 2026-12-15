@@ -10,6 +10,15 @@ export default function ViewsMenu({ views, current, landing, onApply, onSave, on
   const [name, setName] = useState('');
   const btnRef = useRef(null);
   const popRef = useRef(null);
+  const nameRef = useRef(null);
+  // After a delete the focused button is gone: move focus to the next view, or to the name field.
+  const [refocus, setRefocus] = useState(null);
+  useEffect(() => {
+    if (refocus == null || !popRef.current) return;
+    const items = popRef.current.querySelectorAll('li > button:first-child');
+    (items[Math.min(refocus, items.length - 1)] || nameRef.current)?.focus();
+    setRefocus(null);
+  }, [refocus, views]);
 
   const close = (focus = true) => { setOpen(false); setName(''); if (focus) btnRef.current?.focus(); };
   useEffect(() => {
@@ -62,10 +71,10 @@ export default function ViewsMenu({ views, current, landing, onApply, onSave, on
                     <button type="button" onClick={() => onLanding(isLanding ? null : v.name)} aria-pressed={isLanding}
                       aria-label={isLanding ? `Stop opening on ${v.name}` : `Open the page on ${v.name}`}
                       title={isLanding ? 'The page opens on this view' : 'Open the page on this view'}
-                      className={`h-7 w-7 inline-flex items-center justify-center rounded hover:bg-surface-2 ${isLanding ? 'text-status-ringing' : 'text-ink-faint hover:text-ink'}`}>
+                      className={`h-7 w-7 inline-flex items-center justify-center rounded hover:bg-surface-2 ${isLanding ? 'text-primary' : 'text-ink-faint hover:text-ink'}`}>
                       <Star size={14} aria-hidden="true" fill={isLanding ? 'currentColor' : 'none'} />
                     </button>
-                    <button type="button" onClick={() => onDelete(v.name)} aria-label={`Delete view ${v.name}`}
+                    <button type="button" onClick={() => { onDelete(v.name); setRefocus(views.indexOf(v)); }} aria-label={`Delete view ${v.name}`}
                       className="h-7 w-7 inline-flex items-center justify-center rounded text-ink-faint hover:text-status-error hover:bg-surface-2">
                       <X size={14} aria-hidden="true" />
                     </button>
@@ -80,7 +89,7 @@ export default function ViewsMenu({ views, current, landing, onApply, onSave, on
           <form onSubmit={save} className="border-t border-border pt-3 space-y-1.5">
             <label htmlFor="lo-view-name" className="block text-xs font-semibold text-ink-dim">Save this screen as</label>
             <div className="flex gap-2">
-              <input id="lo-view-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40}
+              <input ref={nameRef} id="lo-view-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40}
                 autoFocus={views.length === 0} placeholder="e.g. Billing — waiting" className="input-sm flex-1 min-w-0" />
               <button type="submit" disabled={!trimmed || full} className="btn-primary h-8 px-3 text-xs">
                 {replacing ? 'Replace' : 'Save'}

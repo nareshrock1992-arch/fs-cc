@@ -190,9 +190,30 @@ describe('Live Operations — LO-5 saved views', () => {
     await mount();
     await apply('Old');
     expect(scopeLabel()).toContain('1 of 10 queues');
+    expect(viewsBtn().textContent).toContain('Old');            // still named, not "Custom"
     await apply('All gone');
     expect(scopeLabel()).toContain('All queues');
     expect(tab('live').getAttribute('aria-selected')).toBe('true');
+    expect(viewsBtn().textContent).toContain('All gone');
+  });
+
+  it('after a delete, focus moves to the next view, then to the name field', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, views: [{ name: 'One' }, { name: 'Two' }] }));
+    await mount();
+    await click(viewsBtn());
+    btn('Delete view One').focus();
+    await click(btn('Delete view One'));
+    expect(document.activeElement.textContent).toBe('Two');
+    await click(btn('Delete view Two'));
+    expect(document.activeElement.id).toBe('lo-view-name');
+    expect(menu()).not.toBeNull();
+  });
+
+  it('the same hidden columns in any click order count as the same view', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, view: { tab: 'agents', agents: { hidden: ['call', 'queues'] } },
+      views: [{ name: 'Lean', view: { tab: 'agents', agents: { hidden: ['queues', 'call'] } } }] }));
+    await mount();
+    expect(viewsBtn().textContent).toContain('Lean');
   });
 
   it('bad saved data is cleaned: max 10 views, names trimmed to 40, duplicates and junk dropped, ★ must exist', async () => {

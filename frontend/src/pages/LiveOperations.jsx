@@ -619,15 +619,15 @@ export default function LiveOperations() {
   const scopeSet = useMemo(() => (scope.length ? new Set(scope) : null), [scope]);
   const setScope = useCallback((next) => { updatePrefs({ scope: next }); setQueueTicks(new Set()); }, [updatePrefs]);
 
-  // Saved views (LO-5): the whole screen under a name. Applying one drops queues that no longer exist.
+  // Saved views (LO-5): the whole screen under a name. Queues that no longer exist stay in the view but are
+  // not shown (the scope memo above drops them), so the label keeps the view name.
   const currentView = useMemo(() => prefs.views.find(v => sameScreen(v, prefs))?.name || null, [prefs]);
   const applyView = useCallback((name) => {
     const v = prefs.views.find(x => x.name === name);
     if (!v) return;
-    const known = new Set(queueList.map(q => q.name));
-    updatePrefs({ scope: v.scope.filter(n => known.has(n)), view: v.view });
+    updatePrefs({ scope: v.scope, view: v.view });
     setQueueTicks(new Set()); setAgentQueue(null);
-  }, [prefs.views, queueList, updatePrefs]);
+  }, [prefs.views, updatePrefs]);
   const saveView = useCallback((name) => updatePrefs(p => ({
     views: [...p.views.filter(v => v.name !== name), { name, scope: p.scope, view: p.view }],
   })), [updatePrefs]);
