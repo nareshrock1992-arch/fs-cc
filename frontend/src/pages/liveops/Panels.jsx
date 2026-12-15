@@ -42,15 +42,18 @@ export function QueuePerformance({ rows, selected, onSelect, hours = {}, checked
                 const tick = checked?.has(q.name);
                 return (
                   <tr key={q.name} className={`tr-row ${onSelect ? 'cursor-pointer' : ''} ${active || tick ? 'bg-primary/5' : ''}`}
-                    onClick={onSelect ? () => onSelect(active ? 'All' : q.name) : undefined} aria-selected={onSelect ? active : undefined}
-                    title={onSelect ? (active ? 'Show all queues' : `Show only ${q.display}`) : undefined}>
+                    onClick={onSelect ? (e) => { if (!e.target.closest('button,input,label,a')) onSelect(q.name); } : undefined}
+                    title={onSelect ? `Details for ${q.display}` : undefined}>
                     {onCheck && (
                       <td className="td w-8">
                         <input type="checkbox" checked={!!tick} onChange={() => onCheck(q.name)} aria-label={`Select ${q.display}`} />
                       </td>
                     )}
                     <td className="td font-medium">
-                      {q.display}
+                      {onSelect ? (
+                        <button type="button" onClick={() => onSelect(q.name)} aria-label={`Details for ${q.display}`}
+                          className="text-left hover:underline rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">{q.display}</button>
+                      ) : q.display}
                       {hours[q.name] && <span className="ml-2 align-middle" data-testid="queue-hours-badge"><HoursBadge now={hours[q.name]} /></span>}
                     </td>
                     <td className={`td tabular-nums font-semibold ${q.waiting ? 'text-status-ringing' : 'text-ink-dim'}`}>{q.waiting}</td>

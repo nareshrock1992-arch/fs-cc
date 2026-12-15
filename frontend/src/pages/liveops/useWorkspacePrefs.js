@@ -12,13 +12,16 @@ export const VIEW_DEFAULTS = {
   queues:  { health: 'all', sort: 'attention' },
   waiting: { state: 'all', over: false, sort: 'attention' },
   live:    { sort: 'talk' },
-  agents:  { state: 'all', sort: 'state' },
+  agents:  { state: 'all', sort: 'state', density: 'standard', hidden: [] },
 };
+// Agent floor columns that can be hidden (LO-4). Agent and Actions are always shown.
+export const AGENT_COLUMNS = [['state', 'State'], ['instate', 'Time in state'], ['queues', 'Queues'], ['call', 'Current call'], ['calltime', 'Call time']];
 const VIEW_ALLOWED = {
   queues:  { health: ['all', 'critical', 'warning', 'ok', 'idle', 'closed'], sort: ['attention', 'waiting', 'longest', 'sl', 'abandon', 'available', 'name'] },
   waiting: { state: ['all', 'Waiting', 'Ringing'], over: [true, false], sort: ['attention', 'wait', 'newest', 'sla', 'queue', 'agent'] },
   live:    { sort: ['talk', 'newest', 'queue', 'agent'] },
-  agents:  { state: ['all', 'Idle', 'On Call', 'Ringing', 'On Break', 'Offline'], sort: ['state', 'duration', 'agent', 'ext', 'calldur'] },
+  agents:  { state: ['all', 'Idle', 'On Call', 'Ringing', 'On Break', 'Offline'], sort: ['state', 'duration', 'agent', 'ext', 'calldur', 'break', 'idle'],
+             density: ['comfortable', 'standard', 'compact'] },
 };
 export function sanitizeView(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
@@ -28,6 +31,8 @@ export function sanitizeView(raw) {
     out[tab] = {};
     for (const [k, allowed] of Object.entries(fields)) out[tab][k] = allowed.includes(src[k]) ? src[k] : VIEW_DEFAULTS[tab][k];
   }
+  const cols = AGENT_COLUMNS.map(([id]) => id);
+  out.agents.hidden = Array.isArray(v.agents?.hidden) ? [...new Set(v.agents.hidden.filter((c) => cols.includes(c)))] : [];
   return out;
 }
 
