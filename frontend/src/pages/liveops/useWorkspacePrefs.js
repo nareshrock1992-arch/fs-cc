@@ -1,10 +1,11 @@
-// Live Operations workspace preferences (LO-2): the queue scope and saved queue sets.
+// Live Operations workspace preferences (LO-2): the queue scope and saved queue sets; tab view (LO-3/4); saved views (LO-5).
 // Kept in THIS browser only, per signed-in user, under one versioned key. Nothing is sent to the server.
 // Bad, old or foreign data falls back to the defaults silently.
 import { useCallback, useEffect, useState } from 'react';
 
 export const PREFS_KEY = 'fscc.liveops.v1';
 export const MAX_SETS = 10;
+export const MAX_VIEWS = 10;
 // Workspace tabs (LO-3): which tab is open and each tab's chips and sort. Search text is never saved.
 export const TAB_IDS = ['overview', 'queues', 'waiting', 'live', 'ivr', 'agents'];
 export const VIEW_DEFAULTS = {
@@ -32,11 +33,12 @@ export function sanitizeView(raw) {
     for (const [k, allowed] of Object.entries(fields)) out[tab][k] = allowed.includes(src[k]) ? src[k] : VIEW_DEFAULTS[tab][k];
   }
   const cols = AGENT_COLUMNS.map(([id]) => id);
-  out.agents.hidden = Array.isArray(v.agents?.hidden) ? [...new Set(v.agents.hidden.filter((c) => cols.includes(c)))] : [];
+  // Kept in column order, so the same columns hidden in any click order are the same view.
+  out.agents.hidden = Array.isArray(v.agents?.hidden) ? cols.filter((c) => v.agents.hidden.includes(c)) : [];
   return out;
 }
 
-const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null) };
+const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null), views: [], landing: null };
 
 const strList = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x))] : []);
 
@@ -47,7 +49,24 @@ export function sanitizePrefs(raw) {
     .map((s) => ({ name: s.name.trim().slice(0, 40), queues: strList(s.queues) }))
     .filter((s) => s.queues.length)
     .slice(0, MAX_SETS);
-  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view) };
+  // Saved views (LO-5): a name + the whole screen (scope + tab + every tab's chips, sort, density, columns).
+  const seen = new Set();
+  const views = (Array.isArray(raw.views) ? raw.views : [])
+    .filter((v) => v && typeof v.name === 'string' && v.name.trim())
+    .map((v) => ({ name: v.name.trim().slice(0, 40), scope: strList(v.scope), view: sanitizeView(v.view) }))
+    .filter((v) => !seen.has(v.name) && seen.add(v.name))
+    .slice(0, MAX_VIEWS);
+  const landing = typeof raw.landing === 'string' && views.some((v) => v.name === raw.landing) ? raw.landing : null;
+  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view), views, landing };
+}
+
+// Same screen? Used to show which saved view is on screen.
+export const sameScreen = (a, b) => JSON.stringify([[...a.scope].sort(), a.view]) === JSON.stringify([[...b.scope].sort(), b.view]);
+
+// On page load: the opening view if one is set, else the last screen.
+export function withLanding(p) {
+  const v = p.landing && p.views.find((x) => x.name === p.landing);
+  return v ? { ...p, scope: v.scope, view: v.view } : p;
 }
 
 const keyFor = (userId) => `${PREFS_KEY}:${userId ?? 'anon'}`;
@@ -58,8 +77,8 @@ export function loadPrefs(userId) {
 }
 
 export function useWorkspacePrefs(userId) {
-  const [prefs, setPrefs] = useState(() => loadPrefs(userId));
-  useEffect(() => { setPrefs(loadPrefs(userId)); }, [userId]);
+  const [prefs, setPrefs] = useState(() => withLanding(loadPrefs(userId)));
+  useEffect(() => { setPrefs(withLanding(loadPrefs(userId))); }, [userId]);
   const update = useCallback((patch) => setPrefs((p) => {
     const next = sanitizePrefs({ v: 1, ...p, ...(typeof patch === 'function' ? patch(p) : patch) });
     try { localStorage.setItem(keyFor(userId), JSON.stringify({ v: 1, ...next })); } catch { /* storage full / blocked: keep in memory */ }
