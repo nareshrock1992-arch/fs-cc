@@ -19,7 +19,8 @@ import { WorkspaceTabs, TabPanel, TabToolbar, Chips, ToggleChip } from './liveop
 import KpiHeader from './liveops/KpiHeader.jsx';
 import StatusLine from './liveops/StatusLine.jsx';
 import ScopeBar from './liveops/ScopeBar.jsx';
-import { useWorkspacePrefs, VIEW_DEFAULTS, AGENT_COLUMNS } from './liveops/useWorkspacePrefs.js';
+import { useWorkspacePrefs, VIEW_DEFAULTS, AGENT_COLUMNS, sameScreen } from './liveops/useWorkspacePrefs.js';
+import ViewsMenu from './liveops/ViewsMenu.jsx';
 import { useVirtualRows } from './liveops/useVirtualRows.js';
 import { Drawer, QueueDetail, AgentDetail, CallDetail } from './liveops/Drawer.jsx';
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
@@ -617,6 +618,23 @@ export default function LiveOperations() {
   }, [prefs.scope, queueList]);
   const scopeSet = useMemo(() => (scope.length ? new Set(scope) : null), [scope]);
   const setScope = useCallback((next) => { updatePrefs({ scope: next }); setQueueTicks(new Set()); }, [updatePrefs]);
+
+  // Saved views (LO-5): the whole screen under a name. Applying one drops queues that no longer exist.
+  const currentView = useMemo(() => prefs.views.find(v => sameScreen(v, prefs))?.name || null, [prefs]);
+  const applyView = useCallback((name) => {
+    const v = prefs.views.find(x => x.name === name);
+    if (!v) return;
+    const known = new Set(queueList.map(q => q.name));
+    updatePrefs({ scope: v.scope.filter(n => known.has(n)), view: v.view });
+    setQueueTicks(new Set()); setAgentQueue(null);
+  }, [prefs.views, queueList, updatePrefs]);
+  const saveView = useCallback((name) => updatePrefs(p => ({
+    views: [...p.views.filter(v => v.name !== name), { name, scope: p.scope, view: p.view }],
+  })), [updatePrefs]);
+  const deleteView = useCallback((name) => updatePrefs(p => ({
+    views: p.views.filter(v => v.name !== name), landing: p.landing === name ? null : p.landing,
+  })), [updatePrefs]);
+  const setLanding = useCallback((name) => updatePrefs({ landing: name }), [updatePrefs]);
   const saveSet = useCallback((name, queues) => updatePrefs(p => ({ sets: [...p.sets.filter(s => s.name !== name), { name, queues }] })), [updatePrefs]);
   const deleteSet = useCallback((name) => updatePrefs(p => ({ sets: p.sets.filter(s => s.name !== name) })), [updatePrefs]);
   const scopedAgents = useMemo(() => agentRows.filter(a => agentInScope(scopeSet, a)), [agentRows, scopeSet]);
@@ -892,9 +910,16 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       <StatusLine health={health} lastOk={lastOk} alerts={alerts} onShowAlerts={showAlerts} />
 
       {/* Queue scope — every figure and list below follows it (LO-2) */}
-      <ScopeBar queues={queueList} scope={scope} onScope={setScope}
-        sets={prefs.sets} onSaveSet={saveSet} onDeleteSet={deleteSet}
-        agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} />
+      {/* + saved views: the whole screen under a name, and which one the page opens on (LO-5) */}
+      <div className="flex items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <ScopeBar queues={queueList} scope={scope} onScope={setScope}
+            sets={prefs.sets} onSaveSet={saveSet} onDeleteSet={deleteSet}
+            agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} />
+        </div>
+        <ViewsMenu views={prefs.views} current={currentView} landing={prefs.landing}
+          onApply={applyView} onSave={saveView} onDelete={deleteView} onLanding={setLanding} />
+      </div>
 
       {/* KPI header — the numbers a supervisor reads first, for the queues in scope */}
       <KpiHeader k={kpi} sl={overallServiceLevel(scopedStats)} avgWait={overallAvgWait(scopedStats)}
