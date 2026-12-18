@@ -10,6 +10,7 @@ import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel from '../components/Panel.jsx';
 import KpiCard from '../components/KpiCard.jsx';
+import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
 
 // ── Operational-state visual config (matches the backend's derived labels) ─────
 const STATE_META = {
@@ -175,6 +176,8 @@ export default function LiveAgents() {
     catch (err) { setError(`Status change failed: ${err.message}`); }
     finally { scheduleRefresh(); } // let the existing socket events + refresh propagate truth
   }, [scheduleRefresh]);
+  // Choosing a state only asks; the change is sent after Confirm.
+  const [pendingState, setPendingState] = useState(null); // { agentId, status, name }
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (loading) return <p className="text-sm text-ink-dim">Loading live agents…</p>;
@@ -299,7 +302,8 @@ export default function LiveAgents() {
                       <td className="td">
                         <select
                           value=""
-                          onChange={e => { if (e.target.value) setStatus(r.agent_id, e.target.value); }}
+                          onChange={e => { if (e.target.value) setPendingState({ agentId: r.agent_id, status: e.target.value, name: r.full_name || r.agent_id }); }}
+                          aria-label={`Set state for ${r.full_name || r.agent_id}`}
                           className="py-1 px-1.5 text-xs rounded border border-border dark:border-panel-border bg-white dark:bg-panel-raised text-ink-dim"
                         >
                           <option value="">Set…</option>
@@ -316,6 +320,11 @@ export default function LiveAgents() {
           </table>
         </div>
       </Panel>
+
+      {/* Agent state change: asked once, sent only after Confirm (same call, same body). */}
+      <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
+        onCancel={() => setPendingState(null)}
+        onConfirm={() => { const p = pendingState; setPendingState(null); setStatus(p.agentId, p.status); }} />
     </div>
   );
 }

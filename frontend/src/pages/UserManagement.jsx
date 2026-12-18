@@ -111,6 +111,14 @@ export default function UserManagement() {
   const [supQueuesFrom, setSupQueuesFrom] = useState(null);
   const [supQueuesErr,  setSupQueuesErr]  = useState(false);
   const editFor = useRef(null);
+  // One save at a time: Enter pressed twice (or Enter + click) before the button disables sends once.
+  const submitting = useRef(false);
+  const once = (fn) => async (e) => {
+    e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    try { await fn(e); } finally { submitting.current = false; }
+  };
 
   // ── Data loading ──────────────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -428,13 +436,14 @@ export default function UserManagement() {
         onClose={() => setCreateOpen(false)}
         footer={
           <>
-            <button className={buttonSecondary} onClick={() => setCreateOpen(false)}>Cancel</button>
-            <button className={buttonPrimary} onClick={handleCreate} disabled={saving}>
+            <button type="button" className={buttonSecondary} onClick={() => setCreateOpen(false)}>Cancel</button>
+            <button type="submit" form="user-create-form" className={buttonPrimary} disabled={saving}>
               {saving ? 'Creating…' : 'Create User'}
             </button>
           </>
         }
       >
+        <form id="user-create-form" onSubmit={once(handleCreate)}>
         {formErr && (
           <div className="mb-4 px-3 py-2 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
             {formErr}
@@ -468,6 +477,7 @@ export default function UserManagement() {
             <option value="admin">Admin</option>
           </select>
         </FormField>
+        </form>
       </Modal>
 
       {/* ── Edit user modal ───────────────────────────────────────────────── */}
@@ -477,13 +487,14 @@ export default function UserManagement() {
         onClose={() => setEditOpen(false)}
         footer={
           <>
-            <button className={buttonSecondary} onClick={() => setEditOpen(false)}>Cancel</button>
-            <button className={buttonPrimary} onClick={handleEdit} disabled={saving}>
+            <button type="button" className={buttonSecondary} onClick={() => setEditOpen(false)}>Cancel</button>
+            <button type="submit" form="user-edit-form" className={buttonPrimary} disabled={saving}>
               {saving ? 'Saving…' : 'Save Changes'}
             </button>
           </>
         }
       >
+        <form id="user-edit-form" onSubmit={once(handleEdit)}>
         {formErr && (
           <div className="mb-4 px-3 py-2 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
             {formErr}
@@ -551,6 +562,7 @@ export default function UserManagement() {
             />
           </FormField>
         )}
+        </form>
       </Modal>
 
       {/* ── Reset password modal ──────────────────────────────────────────── */}
@@ -560,13 +572,14 @@ export default function UserManagement() {
         onClose={() => setResetOpen(false)}
         footer={
           <>
-            <button className={buttonSecondary} onClick={() => setResetOpen(false)}>Cancel</button>
-            <button className={buttonPrimary} onClick={handleReset} disabled={saving}>
+            <button type="button" className={buttonSecondary} onClick={() => setResetOpen(false)}>Cancel</button>
+            <button type="submit" form="user-reset-form" className={buttonPrimary} disabled={saving}>
               {saving ? 'Resetting…' : 'Reset Password'}
             </button>
           </>
         }
       >
+        <form id="user-reset-form" onSubmit={once(handleReset)}>
         {formErr && (
           <div className="mb-4 px-3 py-2 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
             {formErr}
@@ -581,6 +594,7 @@ export default function UserManagement() {
             onChange={e => setNewPassword(e.target.value)}
           />
         </FormField>
+        </form>
       </Modal>
 
       {/* ── Delete confirmation modal ─────────────────────────────────────── */}
@@ -611,13 +625,14 @@ export default function UserManagement() {
         onClose={() => setPermsOpen(false)}
         footer={
           <>
-            <button className={buttonSecondary} onClick={() => setPermsOpen(false)}>Cancel</button>
-            <button className={buttonPrimary} onClick={handlePerms} disabled={saving}>
+            <button type="button" className={buttonSecondary} onClick={() => setPermsOpen(false)}>Cancel</button>
+            <button type="submit" form="user-perms-form" className={buttonPrimary} disabled={saving}>
               {saving ? 'Saving…' : 'Save Permissions'}
             </button>
           </>
         }
       >
+        <form id="user-perms-form" onSubmit={once(handlePerms)}>
         {formErr && (
           <div className="mb-4 px-3 py-2 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
             {formErr}
@@ -658,6 +673,7 @@ export default function UserManagement() {
             </div>
           ))}
         </div>
+        </form>
       </Modal>
     </div>
   );
