@@ -154,3 +154,24 @@ export function sortQueues(rows, sort = 'attention') {
   }[sort] || byName;
   return [...rows].sort(cmp);
 }
+
+/**
+ * Calls by hour with the quiet hours put back. /stats/calls-trend returns one row per business-local
+ * hour that HAD calls ("HH:00"), so an hour without a row is a real 0 (not unknown). Fills every hour
+ * from the first row up to the later of the last row and `nowHour` (0–23, business time; pass null
+ * when the business time zone is not known — then it stops at the last row). Rows keep their order.
+ */
+export function fillHours(rows, nowHour = null) {
+  const list = Array.isArray(rows) ? rows : [];
+  const hourOf = (r) => { const m = /^(\d{1,2})/.exec(String(r?.hour ?? '')); return m ? Number(m[1]) : null; };
+  if (!list.length || list.some((r) => hourOf(r) == null)) return list;
+  const byHour = new Map(list.map((r) => [hourOf(r), r]));
+  const first = Math.min(...byHour.keys());
+  let last = Math.max(...byHour.keys());
+  if (Number.isInteger(nowHour) && nowHour > last && nowHour <= 23) last = nowHour;
+  const out = [];
+  for (let h = first; h <= last; h++) {
+    out.push(byHour.get(h) || { hour: `${String(h).padStart(2, '0')}:00`, offered: 0, answered: 0, abandoned: 0 });
+  }
+  return out;
+}

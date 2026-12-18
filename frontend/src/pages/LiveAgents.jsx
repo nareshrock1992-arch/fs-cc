@@ -10,6 +10,7 @@ import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel from '../components/Panel.jsx';
 import KpiCard from '../components/KpiCard.jsx';
+import { formatTime, useBusinessZone } from '../lib/format.js';
 
 // ── Operational-state visual config (matches the backend's derived labels) ─────
 const STATE_META = {
@@ -36,11 +37,10 @@ function secsSince(iso, nowMs) {
   if (Number.isNaN(t)) return null;
   return Math.max(0, Math.floor((nowMs - t) / 1000));
 }
-function clockTime(iso) {
+// Clock time of a UTC instant in the business time zone (tz undefined = this computer's zone).
+function clockTime(iso, tz) {
   if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—'
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); // browser-local display of a UTC instant
+  return formatTime(iso, tz, { hour: '2-digit', minute: '2-digit' });
 }
 
 export default function LiveAgents() {
@@ -53,6 +53,7 @@ export default function LiveAgents() {
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
   const [tick, setTick]       = useState(Date.now());
+  const zone = useBusinessZone();
   const skewRef = useRef(0); // serverTime - clientTime at last fetch, to align the local timer
 
   const [search, setSearch]   = useState('');
@@ -294,7 +295,7 @@ export default function LiveAgents() {
                         </span>
                       ) : <span className="text-ink-disabled dark:text-ink-faint/50">—</span>}
                     </td>
-                    <td className="td font-mono tnum text-ink-faint">{clockTime(r.state_since || r.status_since)}</td>
+                    <td className="td font-mono tnum text-ink-faint">{clockTime(r.state_since || r.status_since, zone.tz)}</td>
                     {canChangeState && (
                       <td className="td">
                         <select

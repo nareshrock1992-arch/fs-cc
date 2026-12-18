@@ -7,6 +7,7 @@ import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { Metric, CallsByHour, fmtDur } from './liveops/Panels.jsx';
 import { overallServiceLevel, overallAvgWait, sumToday, qn } from './liveops/model.js';
+import { formatTime, useBusinessZone } from '../lib/format.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dashboard — TODAY's summary (business day). Live, second-by-second supervision
@@ -96,10 +97,12 @@ export default function Dashboard() {
   const [trendFailed, setTrendFailed] = useState(false);
   const [util, setUtil] = useState(null);
   const [error, setError] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);   // last good load of today's figures
+  const zone = useBusinessZone();
 
   const load = useCallback(async () => {
     const [qs, tr, ut] = await Promise.allSettled([Stats.queues(), Stats.callsTrend(), Stats.utilization()]);
-    if (qs.status === 'fulfilled') { setQueueStats(Array.isArray(qs.value) ? qs.value : []); setError(null); }
+    if (qs.status === 'fulfilled') { setQueueStats(Array.isArray(qs.value) ? qs.value : []); setError(null); setUpdatedAt(new Date()); }
     else setError(qs.reason?.message || 'Failed to load today\'s figures');
     if (tr.status === 'fulfilled') { setTrend(Array.isArray(tr.value) ? tr.value : []); setTrendFailed(false); }
     else setTrendFailed((f) => f || trend.length === 0);
@@ -141,11 +144,22 @@ export default function Dashboard() {
   const avgWait = overallAvgWait(queueStats);
   const answerRate = pct(answered, offered);
   const abandonRate = pct(abandoned, offered);
+  const asOf = updatedAt ? formatTime(updatedAt, zone.tz, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-ink-dim">Today's totals for the business day. For callers waiting right now, use Live Operations.</p>
+        <div>
+          <p className="text-sm text-ink-dim">Today's totals for the business day. For callers waiting right now, use Live Operations.</p>
+          {/* A failed refresh keeps the last figures but says they are not fresh. */}
+          {error ? (
+            <p role="status" data-testid="dash-freshness" className="text-xs text-lamp-warn mt-0.5">
+              As of {asOf ?? '—'} · could not refresh ({error}). Trying again.
+            </p>
+          ) : asOf && (
+            <p data-testid="dash-freshness" className="text-xs text-ink-faint mt-0.5">Updated {asOf}</p>
+          )}
+        </div>
         <Link to="/live-operations" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
           Live Operations <ArrowRight size={14} aria-hidden="true" />
         </Link>

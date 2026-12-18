@@ -3,7 +3,10 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import Panel from '../../components/Panel.jsx';
 import EmptyState from '../../components/EmptyState.jsx';
 import HoursBadge from '../../components/HoursBadge.jsx';
+import { useMemo } from 'react';
 import { fmtDur } from './format.js';
+import { fillHours } from './model.js';
+import { hourIn, useBusinessZone } from '../../lib/format.js';
 
 export { fmtDur }; // kept for existing importers (Dashboard)
 export { Metric } from './KpiHeader.jsx'; // moved in LO-2; Dashboard still imports it from here
@@ -112,7 +115,11 @@ export function AlertsPanel({ alerts }) {
 }
 
 // ── Calls by hour (today) ────────────────────────────────────────────────────
-export function CallsByHour({ data, failed, scoped = false }) {
+export function CallsByHour({ data: rows, failed, scoped = false }) {
+  // Quiet hours shown as 0 (no row = no calls) so the time axis is true; up to the current business hour.
+  const zone = useBusinessZone();
+  const nowHour = zone.business ? hourIn(Date.now(), zone.tz) : null;
+  const data = useMemo(() => fillHours(rows, nowHour), [rows, nowHour]);
   const total = (data || []).reduce((s, r) => s + (r.offered || 0), 0);
   return (
     <Panel title="Calls by hour" eyebrow={scoped ? 'Today · all queues' : 'Today'}>

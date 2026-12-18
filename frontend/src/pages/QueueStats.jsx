@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stats } from '../api/client.js';
 import { useSocketEvent } from '../api/socket.js';
+import { fmtDur } from './liveops/format.js';
+import { formatTime, useBusinessZone } from '../lib/format.js';
 
-function fmtSeconds(s) {
-  if (!s) return '—';
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return m > 0 ? `${m}m ${r}s` : `${r}s`;
-}
+// Durations as m:ss like everywhere else. A real 0 s stays "0:00"; "—" only when unknown.
+const fmtSeconds = (s) => (s == null || s === '' || Number.isNaN(Number(s)) ? '—' : fmtDur(Math.round(Number(s))));
+const known = (v) => (v == null ? '—' : v);
 
 function SlaBar({ pct }) {
   // null = no answered or abandoned calls yet: show "—", never a fake 0 %.
@@ -41,6 +40,7 @@ function Stat({ label, value, colorClass, title }) {
 
 function QueueCard({ q }) {
   // ── Frontend-derived metrics ────────────────────────────────────────────────
+  // Nothing offered today → rates are unknown ("—"), never a made-up 0 %.
   const offered = q.offered_today ?? 0;
 
   // abandoned_today is returned directly by the API; fall back to breakdown sum
@@ -48,12 +48,12 @@ function QueueCard({ q }) {
     ?? ((q.abandoned_queue_today ?? 0) + (q.abandoned_agent_today ?? 0));
 
   const answerRate = offered > 0
-    ? Math.round(q.answered_today / offered * 100)
-    : 0;
+    ? Math.round((q.answered_today ?? 0) / offered * 100)
+    : null;
 
   const abandonRate = offered > 0
     ? Math.round(abandonedTotal / offered * 100)
-    : 0;
+    : null;
 
   // Color: answer rate — higher is better
   const answerRateColor = offered === 0
@@ -91,9 +91,13 @@ function QueueCard({ q }) {
           {[
             { label: 'Waiting',          value: q.waiting,          tone: q.waiting > 0 ? 'amber' : null },
             { label: 'In Call',           value: q.active,           tone: q.active  > 0 ? 'green' : null },
-            { label: 'Agents Available',  value: q.available_agents, tone: q.available_agents > 0 ? 'green' : 'red' },
-            { label: 'Longest Wait',      value: fmtSeconds(q.longest_wait_seconds), tone: null },
-          ].map(({ label, value, tone }) => {
+            // Counts agents in Available status, which includes agents on a call or ringing
+            // (Live Operations counts only idle agents) — so the label says what it counts.
+            { label: 'In Available status', value: known(q.available_agents), tone: q.available_agents > 0 ? 'green' : 'red',
+              hint: 'includes agents on a call' },
+            // Longest wait only means something while someone is waiting.
+            { label: 'Longest Wait',      value: q.waiting > 0 ? fmtSeconds(q.longest_wait_seconds) : '—', tone: null },
+          ].map(({ label, value, tone, hint }) => {
             const color = tone === 'green' ? 'text-lamp-ok'
               : tone === 'amber' ? 'text-lamp-warn'
               : tone === 'red'   ? 'text-lamp-alert'
@@ -104,6 +108,7 @@ function QueueCard({ q }) {
                   {label}
                 </p>
                 <p className={`text-metric ${color}`}>{value}</p>
+                {hint && <p className="text-[0.6875rem] text-ink-faint leading-tight">{hint}</p>}
               </div>
             );
           })}
@@ -117,30 +122,34 @@ function QueueCard({ q }) {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2.5">
 
             {/* Row 1: volume + efficiency */}
-            <Stat label="Offered"     value={q.offered_today}  />
-            <Stat label="Answered"    value={q.answered_today} colorClass="text-lamp-ok" />
-            <Stat label="Answer Rate" value={`${answerRate}%`} colorClass={answerRateColor} />
-            <Stat label="Avg Wait"    value={fmtSeconds(q.avg_wait_today)} colorClass="text-ink-dim" />
+            <Stat label="Offered"     value={known(q.offered_today)}  />
+            <Stat label="Answered"    value={known(q.answered_today)} colorClass="text-lamp-ok" />
+            <Stat label="Answer Rate" value={answerRate == null ? '—' : `${answerRate}%`} colorClass={answerRateColor}
+              title={answerRate == null ? 'No calls offered yet today' : undefined} />
+            {/* Avg wait of answered calls: unknown until a call is answered (the server sends 0 then). */}
+            <Stat label="Avg Wait"    value={q.answered_today > 0 ? fmtSeconds(q.avg_wait_today) : '—'} colorClass="text-ink-dim"
+              title={q.answered_today > 0 ? undefined : 'No answered calls yet today'} />
 
             {/* Row 2: abandonment + SLA */}
             <Stat
               label="Abandoned Queue"
-              value={q.abandoned_queue_today ?? q.abandoned_today}
+              value={known(q.abandoned_queue_today ?? q.abandoned_today)}
               colorClass="text-lamp-alert"
               title="Caller hung up before any agent was offered"
             />
             <Stat
               label="Missed by Agent"
-              value={q.abandoned_agent_today ?? 0}
+              value={known(q.abandoned_agent_today)}
               colorClass="text-orange-500 dark:text-orange-400"
               title="Agent was offered the call but did not answer"
             />
-            <Stat label="Abandon Rate" value={`${abandonRate}%`} colorClass={abandonRateColor} />
+            <Stat label="Abandon Rate" value={abandonRate == null ? '—' : `${abandonRate}%`} colorClass={abandonRateColor}
+              title={abandonRate == null ? 'No calls offered yet today' : undefined} />
 
-            {/* SLA — keeps the bar visualization */}
+            {/* Service level — measured against the queue's target (sla_seconds), not its max wait. */}
             <div>
               <p className="text-[0.6875rem] font-display font-medium text-ink-faint leading-none mb-0.5">
-                SLA ({q.max_wait_time}s)
+                {q.sla_seconds != null ? `Answered within ${q.sla_seconds} s` : 'Answered within target'}
               </p>
               <SlaBar pct={slaVal} />
             </div>
@@ -153,20 +162,33 @@ function QueueCard({ q }) {
 }
 
 export default function QueueStats() {
-  const [queues, setQueues] = useState([]);
+  const [queues, setQueues] = useState(null);      // null = never loaded
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null); // time of the last good load
+  const zone = useBusinessZone();
 
+  // A failed refresh keeps the last good figures on screen and says they are not fresh.
   const load = useCallback(async () => {
     try {
-      setQueues(await Stats.queues());
+      const rows = await Stats.queues();
+      setQueues(Array.isArray(rows) ? rows : []);
+      setUpdatedAt(new Date());
       setError(null);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Request failed');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  // A burst of call/agent events makes one request (400 ms, same as Live Operations).
+  const debounceRef = useRef(null);
+  const scheduleRefresh = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(load, 400);
+  }, [load]);
+  useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
 
   // Polling — unchanged
   useEffect(() => {
@@ -175,17 +197,19 @@ export default function QueueStats() {
     return () => clearInterval(t);
   }, [load]);
 
-  // Socket.IO live events — unchanged
-  useSocketEvent('call:enqueued',   load);
-  useSocketEvent('call:bridged',    load);
-  useSocketEvent('call:abandoned',  load);
-  useSocketEvent('call:bridge-end', load);
-  useSocketEvent('channel:hangup',  load);
-  useSocketEvent('agent:state',     load);
-  useSocketEvent('agent:status',    load);
+  // Socket.IO live events — same events, now debounced
+  useSocketEvent('call:enqueued',   scheduleRefresh);
+  useSocketEvent('call:bridged',    scheduleRefresh);
+  useSocketEvent('call:abandoned',  scheduleRefresh);
+  useSocketEvent('call:bridge-end', scheduleRefresh);
+  useSocketEvent('channel:hangup',  scheduleRefresh);
+  useSocketEvent('agent:state',     scheduleRefresh);
+  useSocketEvent('agent:status',    scheduleRefresh);
 
-  if (loading) return <p className="text-sm text-ink-dim">Loading queue statistics…</p>;
-  if (error)   return <p className="text-sm text-lamp-alert">{error}</p>;
+  if (loading && queues == null) return <p className="text-sm text-ink-dim">Loading queue statistics…</p>;
+  if (error && queues == null)   return <p role="alert" className="text-sm text-lamp-alert">{error}</p>;
+
+  const asOf = updatedAt ? formatTime(updatedAt, zone.tz, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null;
 
   // Responsive 2-column grid: 1 col on mobile, 2 cols from md (768px) up.
   // Any number of queues flows naturally:
@@ -195,14 +219,23 @@ export default function QueueStats() {
   //   4 queues → 2×2
   //   5+       → continues in 2-col rows
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {queues.length === 0 ? (
-        <div className="col-span-full rounded-lg border shadow-card dark:bg-panel-surface dark:border-panel-border bg-white border-border p-5">
-          <p className="text-sm text-ink-dim">No active queues found.</p>
-        </div>
-      ) : (
-        queues.map(q => <QueueCard key={q.queue_name} q={q} />)
+    <div className="space-y-3">
+      {error ? (
+        <p role="status" data-testid="qs-freshness" className="text-xs text-lamp-warn">
+          As of {asOf} · could not refresh ({error}). Trying again.
+        </p>
+      ) : asOf && (
+        <p data-testid="qs-freshness" className="text-xs text-ink-faint">Updated {asOf}</p>
       )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {queues.length === 0 ? (
+          <div className="col-span-full rounded-lg border shadow-card dark:bg-panel-surface dark:border-panel-border bg-white border-border p-5">
+            <p className="text-sm text-ink-dim">No active queues found.</p>
+          </div>
+        ) : (
+          queues.map(q => <QueueCard key={q.queue_name} q={q} />)
+        )}
+      </div>
     </div>
   );
 }

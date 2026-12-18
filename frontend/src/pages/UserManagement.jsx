@@ -7,6 +7,7 @@ import Panel  from '../components/Panel.jsx';
 import Modal  from '../components/Modal.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary, buttonDanger } from '../components/form.jsx';
 import SupervisorQueuesField, { sameIds } from '../components/SupervisorQueuesField.jsx';
+import { formatDate, useBusinessZone } from '../lib/format.js';
 
 const EMPTY_CREATE = { username: '', password: '', role: 'supervisor' };
 const EMPTY_EDIT   = { username: '', role: 'supervisor', monitor_extension: '', monitor_where: 'local', monitor_gateway: '' };
@@ -87,6 +88,7 @@ export default function UserManagement() {
   const { user: me } = useAuth();
 
   const [users,   setUsers]   = useState([]);
+  const zone = useBusinessZone();   // "Created" is a business-calendar date
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(null);
   const [search,  setSearch]  = useState('');
@@ -370,7 +372,7 @@ export default function UserManagement() {
                     <RoleBadge role={u.role} />
                   </td>
                   <td className="td text-xs text-ink-dim whitespace-nowrap">
-                    {new Date(u.created_at).toLocaleDateString(undefined, {
+                    {formatDate(u.created_at, zone.tz, {
                       month: 'short', day: 'numeric', year: 'numeric'
                     })}
                   </td>

@@ -6,7 +6,7 @@ import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line,
   XAxis, YAxis, CartesianGrid, Tooltip,
 } from 'recharts';
-import { Reports, Agents as AgentsApi } from '../api/client.js';
+import { Reports, Agents as AgentsApi, Stats } from '../api/client.js';
 import KpiCard from '../components/KpiCard.jsx';
 import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
@@ -25,6 +25,22 @@ function fmtSec(s) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 const num = v => (v == null || v === '' || Number.isNaN(Number(v)) ? 0 : Number(v));
+
+// The server turns "no ring time recorded" into 0 (COALESCE), so an agent whose ring total for the
+// period is 0 s has no usable ring data: shown as "—" and never named "Fastest response".
+export const hasRingData = r => r != null && r.avg_ring_seconds != null && num(r.total_ring_seconds) > 0;
+// Avg talk is only known when at least one call was answered (the server sends 0 otherwise).
+const avgTalkOf = r => (num(r.calls_answered) > 0 ? r.avg_talk_seconds : null);
+const avgRingOf = r => (hasRingData(r) ? r.avg_ring_seconds : null);
+
+// Default period = last 7 business days ending today (same rule as the server's dateRange()).
+function localIsoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+export function addDaysStr(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
 const fmtPct = v => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 
 // ── Range-level KPI derivation (from TOTALS, never averages-of-averages) ───────
@@ -38,9 +54,9 @@ function deriveKpis(rows, singleAgentRow) {
     const r = singleAgentRow;
     return {
       offered: num(r.calls_offered), answered: num(r.calls_answered), missed: num(r.calls_missed),
-      answer_rate: r.answer_rate == null ? null : Number(r.answer_rate),
-      avg_talk: num(r.avg_talk_seconds), total_talk: num(r.total_talk_seconds),
-      avg_ring: num(r.avg_ring_seconds),
+      answer_rate: num(r.calls_offered) > 0 && r.answer_rate != null ? Number(r.answer_rate) : null,
+      avg_talk: avgTalkOf(r), total_talk: num(r.total_talk_seconds),
+      avg_ring: avgRingOf(r),
     };
   }
   const t = rows.reduce((a, r) => ({
@@ -53,9 +69,9 @@ function deriveKpis(rows, singleAgentRow) {
   return {
     offered: t.offered, answered: t.answered, missed: t.missed,
     answer_rate: t.offered ? Math.round((t.answered / t.offered) * 1000) / 10 : null,
-    avg_talk: t.answered ? Math.round(t.total_talk / t.answered) : 0,
+    avg_talk: t.answered ? Math.round(t.total_talk / t.answered) : null,
     total_talk: t.total_talk,
-    avg_ring: t.offered ? Math.round(t.total_ring / t.offered) : 0,
+    avg_ring: t.offered && t.total_ring > 0 ? Math.round(t.total_ring / t.offered) : null,
   };
 }
 
@@ -66,8 +82,9 @@ function buildDaily(dailyRows, singleAgent) {
       .sort((a, b) => String(a.day).localeCompare(String(b.day)))
       .map(r => ({
         day: String(r.day), offered: num(r.calls_offered), answered: num(r.calls_answered),
-        missed: num(r.calls_missed), answer_rate: r.answer_rate == null ? 0 : Number(r.answer_rate),
-        avg_talk: num(r.avg_talk_seconds), avg_ring: num(r.avg_ring_seconds),
+        // null = no data that day → a gap in the chart, never a drop to 0.
+        missed: num(r.calls_missed), answer_rate: num(r.calls_offered) > 0 && r.answer_rate != null ? Number(r.answer_rate) : null,
+        avg_talk: avgTalkOf(r), avg_ring: avgRingOf(r),
       }));
   }
   const g = new Map();
@@ -80,9 +97,9 @@ function buildDaily(dailyRows, singleAgent) {
   }
   return [...g.values()].sort((a, b) => a.day.localeCompare(b.day)).map(d => ({
     day: d.day, offered: d.offered, answered: d.answered, missed: d.missed,
-    answer_rate: d.offered ? Math.round((d.answered / d.offered) * 1000) / 10 : 0,
-    avg_talk: d.answered ? Math.round(d.total_talk / d.answered) : 0,
-    avg_ring: d.offered ? Math.round(d.total_ring / d.offered) : 0,
+    answer_rate: d.offered ? Math.round((d.answered / d.offered) * 1000) / 10 : null,
+    avg_talk: d.answered ? Math.round(d.total_talk / d.answered) : null,
+    avg_ring: d.offered && d.total_ring > 0 ? Math.round(d.total_ring / d.offered) : null,
   }));
 }
 
@@ -110,14 +127,21 @@ const COLS = [
   { key: 'calls_answered',     label: 'Answered',    align: 'right', fmt: (r) => num(r.calls_answered) },
   { key: 'calls_missed',       label: 'Missed',      align: 'right', fmt: (r) => num(r.calls_missed) },
   { key: 'answer_rate',        label: 'Answer Rate', align: 'right', fmt: (r) => fmtPct(r.answer_rate) },
-  { key: 'avg_talk_seconds',   label: 'Avg Talk',    align: 'right', fmt: (r) => fmtSec(r.avg_talk_seconds) },
+  { key: 'avg_talk_seconds',   label: 'Avg Talk',    align: 'right', fmt: (r) => fmtSec(avgTalkOf(r)) },
   { key: 'total_talk_seconds', label: 'Total Talk',  align: 'right', fmt: (r) => fmtSec(r.total_talk_seconds) },
-  { key: 'avg_ring_seconds',   label: 'Avg Ring',    align: 'right', fmt: (r) => fmtSec(r.avg_ring_seconds) },
+  { key: 'avg_ring_seconds',   label: 'Avg Ring',    align: 'right', fmt: (r) => fmtSec(avgRingOf(r)) },
 ];
 
 export default function AgentPerformanceDashboard() {
   const [from, setFrom]   = useState('');
   const [to, setTo]       = useState('');
+  // The default range is resolved once (business date from the server) and then passed as explicit
+  // dates to the whole page, so the top and the Sessions part below always show the same period.
+  const [today, setToday] = useState(null);         // business date, null until resolved
+  const rangeReady = today != null;
+  // A cleared box falls back to the same default the server uses (to = today, from = to − 6 days).
+  const effTo   = to || today;
+  const effFrom = from || (effTo ? addDaysStr(effTo, -6) : '');
   const [agent, setAgent] = useState('');           // '' = All agents
   const [agents, setAgents] = useState([]);
   const [rows, setRows]   = useState([]);           // /reports/agent-performance
@@ -129,10 +153,20 @@ export default function AgentPerformanceDashboard() {
 
   useEffect(() => { AgentsApi.list().then(setAgents).catch(() => {}); }, []);
 
+  useEffect(() => {
+    let off = false;
+    const apply = (d) => { if (off) return; setTo(d); setFrom(addDaysStr(d, -6)); setToday(d); };
+    Stats.businessDate()
+      .then((r) => apply(/^\d{4}-\d{2}-\d{2}$/.test(r?.business_date || '') ? r.business_date : localIsoDate(new Date())))
+      .catch(() => apply(localIsoDate(new Date())));   // fallback: this computer's date
+    return () => { off = true; };
+  }, []);
+
   const load = useCallback(async () => {
+    if (!rangeReady) return;
     setLoading(true); setError(null);
     try {
-      const params = { from: from || undefined, to: to || undefined };
+      const params = { from: effFrom, to: effTo };
       const [perf, day] = await Promise.all([
         Reports.agentPerformance(params),
         Reports.agentDaily({ ...params, agent: agent || undefined }),
@@ -142,7 +176,7 @@ export default function AgentPerformanceDashboard() {
     } catch (e) {
       setError(e.response?.data?.error || e.message || 'Failed to load agent performance');
     } finally { setLoading(false); }
-  }, [from, to, agent]);
+  }, [effFrom, effTo, agent, rangeReady]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -178,7 +212,7 @@ export default function AgentPerformanceDashboard() {
         cards: [
           { label: 'Calls Answered',              who: nm(r), value: `${num(r.calls_answered)} calls`, sub: `of ${num(r.calls_offered)} offered` },
           { label: 'Answer Rate',                 who: nm(r), value: fmtPct(r.answer_rate),            sub: `${num(r.calls_answered)}/${num(r.calls_offered)} answered/offered` },
-          { label: 'Fastest Response (Avg Ring)', who: nm(r), value: fmtSec(r.avg_ring_seconds),        sub: `${num(r.calls_answered)} answered` },
+          { label: 'Fastest Response (Avg Ring)', who: nm(r), value: fmtSec(avgRingOf(r)),              sub: hasRingData(r) ? `${num(r.calls_answered)} answered` : 'no ring time recorded' },
         ],
       };
     }
@@ -188,8 +222,9 @@ export default function AgentPerformanceDashboard() {
       num(b.calls_answered) - num(a.calls_answered) || Number(b.answer_rate) - Number(a.answer_rate) || idAsc(a, b))[0];
     const bestRate = [...rows].sort((a, b) =>
       Number(b.answer_rate) - Number(a.answer_rate) || num(b.calls_answered) - num(a.calls_answered) || idAsc(a, b))[0];
-    const fastest = [...rows].sort((a, b) =>
-      num(a.avg_ring_seconds) - num(b.avg_ring_seconds) || num(b.calls_answered) - num(a.calls_answered) || idAsc(a, b))[0];
+    // Only agents with ring data can be "fastest" (no other recognition rule changed).
+    const fastest = rows.filter(hasRingData).sort((a, b) =>
+      num(a.avg_ring_seconds) - num(b.avg_ring_seconds) || num(b.calls_answered) - num(a.calls_answered) || idAsc(a, b))[0] || null;
 
     return {
       mode: 'team',
@@ -197,7 +232,9 @@ export default function AgentPerformanceDashboard() {
       cards: [
         { icon: 'trophy', label: 'Most Calls Answered', who: nm(mostAnswered), value: `${num(mostAnswered.calls_answered)} calls`,       sub: `${fmtPct(mostAnswered.answer_rate)} answer rate` },
         { icon: 'award',  label: 'Highest Answer Rate', who: nm(bestRate),     value: fmtPct(bestRate.answer_rate),                     sub: `${num(bestRate.calls_answered)}/${num(bestRate.calls_offered)} answered/offered` },
-        { icon: 'zap',    label: 'Fastest Response',    who: nm(fastest),      value: `${fmtSec(fastest.avg_ring_seconds)} avg ring`,    sub: `${num(fastest.calls_answered)} answered` },
+        fastest
+          ? { icon: 'zap', label: 'Fastest Response', who: nm(fastest), value: `${fmtSec(fastest.avg_ring_seconds)} avg ring`, sub: `${num(fastest.calls_answered)} answered` }
+          : { icon: 'zap', label: 'Fastest Response', who: '—', value: '—', sub: 'no ring time recorded in this period' },
       ],
     };
   }, [rows, agent, singleAgentRow]);
@@ -228,9 +265,9 @@ export default function AgentPerformanceDashboard() {
             {agents.map(a => <option key={a.agent_id} value={a.agent_id}>{a.full_name} ({a.agent_id})</option>)}
           </select>
         </label>
-        <span className="text-[0.6875rem] text-ink-faint pb-2">
+        <span className="text-[0.6875rem] text-ink-faint pb-2" data-testid="ap-scope">
           Scope: <strong className="text-ink-dim">{scope}</strong>
-          {!from && !to && ' · default: last 7 business days'}
+          {rangeReady && ` · ${effFrom} to ${effTo}`}
         </span>
       </div>
 
@@ -312,7 +349,7 @@ export default function AgentPerformanceDashboard() {
               {/* ── Individual drill-down (reuses AgentSessionsTab) ────────────── */}
               <Panel eyebrow="Drill-down" title="Agent Sessions & Activity" noPad>
                 <div className="p-2">
-                  <AgentSessionsTab from={from} to={to} />
+                  <AgentSessionsTab from={effFrom} to={effTo} />
                 </div>
               </Panel>
             </>

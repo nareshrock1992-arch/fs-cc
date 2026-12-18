@@ -9,6 +9,7 @@ import { useAuth } from '../../hooks/useAuth.js';
 import { canPlay, noRecordingReason } from '../../lib/recording.js';
 import { ScoreBadge, StatusTag } from '../../components/quality/Scoring.jsx';
 import { reasonWord, scoreLabel } from '../../lib/quality.js';
+import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 const LIMIT = 25;
 
@@ -18,7 +19,8 @@ function fmtDur(s) {
   const p = n => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 }
-function fmtDT(iso) { return iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
+// Business time zone (tz from useBusinessZone; undefined = this computer's zone).
+function fmtDT(iso, tz) { return iso ? formatDateTime(iso, tz, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
 
 // QM1: the Score cell. "Evaluate" only where the server says this user may score the call.
 export function QualityCell({ c, playable }) {
@@ -92,6 +94,7 @@ export default function CallHistoryReport() {
   const [open, setOpen]     = useState(null);
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const zone = useBusinessZone();
 
   useEffect(() => { Agents.list().then(setAgents).catch(() => {}); }, []);
 
@@ -159,6 +162,7 @@ export default function CallHistoryReport() {
           onClick={() => { setPage(1); setHasRec((v) => !v); }}>
           <FileAudio size={14} aria-hidden="true" /> Has recording
         </button>
+        <span className="self-center text-xs text-ink-faint" data-testid="zone-note">{zoneNote(zone)}</span>
       </div>
 
       <div className="card overflow-hidden">
@@ -202,7 +206,7 @@ export default function CallHistoryReport() {
                       {playable ? (
                         <button type="button" data-play={c.call_uuid} onClick={() => togglePlayer(c.call_uuid)}
                           aria-expanded={isOpen}
-                          aria-label={`${isOpen ? 'Close recording' : 'Play recording'} of the call with ${callerOf(c)} at ${fmtDT(c.start_time)}`}
+                          aria-label={`${isOpen ? 'Close recording' : 'Play recording'} of the call with ${callerOf(c)} at ${fmtDT(c.start_time, zone.tz)}`}
                           className="h-7 w-7 rounded-full border border-border-strong bg-surface text-primary inline-flex items-center justify-center
                             hover:bg-primary/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
                           {isOpen ? <X size={13} aria-hidden="true" /> : <Play size={13} className="ml-0.5" aria-hidden="true" />}
@@ -217,7 +221,7 @@ export default function CallHistoryReport() {
                     <td className="td text-ink dark:text-ink-dim">{c.agent_id || '—'}</td>
                     <td className="td text-ink">{c.direction === 'outbound' ? c.dnis : (c.caller_name ? `${c.caller_name} (${c.ani || '—'})` : (c.ani || 'Anonymous'))}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.queue_name || '—'}</td>
-                    <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(c.start_time)}</td>
+                    <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(c.start_time, zone.tz)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint tabular-nums">{fmtDur(c.wait_seconds)}</td>
                     <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(c.talk_seconds)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.disposition || '—'}</td>

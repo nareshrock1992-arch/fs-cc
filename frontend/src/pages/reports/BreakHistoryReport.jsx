@@ -3,6 +3,7 @@ import { Coffee, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Reports, BreakCodes, Agents } from '../../api/client.js';
 import EmptyState from '../../components/EmptyState.jsx';
 import LoadingState from '../../components/LoadingState.jsx';
+import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 const LIMIT = 25;
 
@@ -12,7 +13,8 @@ function fmtDur(s) {
   const p = n => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 }
-function fmtDT(iso) { return iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
+// Business time zone (tz from useBusinessZone; undefined = this computer's zone).
+function fmtDT(iso, tz) { return iso ? formatDateTime(iso, tz, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
 
 export default function BreakHistoryReport() {
   const [rows, setRows]     = useState([]);
@@ -24,12 +26,17 @@ export default function BreakHistoryReport() {
   const [to, setTo]         = useState('');
   const [agents, setAgents] = useState([]);
   const [codes, setCodes]   = useState([]);
+  // null = loaded (or loading); 'forbidden' = 403 (no "Manage break codes"); 'failed' = other error.
+  const [codesError, setCodesError] = useState(null);
+  const zone = useBusinessZone();
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
 
   useEffect(() => {
     Agents.list().then(setAgents).catch(() => {});
-    BreakCodes.list().then(setCodes).catch(() => {}); // may 403 if not manage_break_codes; ignore
+    // 403 without "Manage break codes": say so in the filter instead of an empty list.
+    BreakCodes.list().then((c) => { setCodes(Array.isArray(c) ? c : []); setCodesError(null); })
+      .catch((e) => setCodesError(e?.response?.status === 403 ? 'forbidden' : 'failed'));
   }, []);
 
   const load = useCallback(async () => {
@@ -60,12 +67,20 @@ export default function BreakHistoryReport() {
           <option value="">All agents</option>
           {agents.map(a => <option key={a.agent_id} value={a.agent_id}>{a.full_name} ({a.agent_id})</option>)}
         </select>
-        <select className="field-input w-auto" value={code} onChange={reset(setCode)} aria-label="Break reason">
-          <option value="">All reasons</option>
-          {codes.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-        </select>
+        {codesError ? (
+          <select className="field-input w-auto" value="" disabled aria-label="Break reason"
+            title={codesError === 'forbidden' ? 'Needs the Manage break codes permission' : 'The reasons list could not be loaded'}>
+            <option value="">Reasons list not available</option>
+          </select>
+        ) : (
+          <select className="field-input w-auto" value={code} onChange={reset(setCode)} aria-label="Break reason">
+            <option value="">All reasons</option>
+            {codes.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        )}
         <input type="date" className="field-input w-auto" value={from} onChange={reset(setFrom)} aria-label="From date" />
         <input type="date" className="field-input w-auto" value={to} onChange={reset(setTo)} aria-label="To date" />
+        <span className="self-center text-xs text-ink-faint" data-testid="zone-note">{zoneNote(zone)}</span>
       </div>
 
       <div className="card overflow-hidden">
@@ -97,8 +112,8 @@ export default function BreakHistoryReport() {
                     <td className="td text-ink">{r.full_name || r.agent_id}</td>
                     {/* Historical snapshot name — not the current break-code name */}
                     <td className="td text-ink-dim">{r.break_name || r.break_code || 'Break'}</td>
-                    <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(r.started_at)}</td>
-                    <td className="td text-ink-dim dark:text-ink-faint">{r.is_open ? <span className="text-brand dark:text-brand-light">In progress</span> : fmtDT(r.ended_at)}</td>
+                    <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(r.started_at, zone.tz)}</td>
+                    <td className="td text-ink-dim dark:text-ink-faint">{r.is_open ? <span className="text-brand dark:text-brand-light">In progress</span> : fmtDT(r.ended_at, zone.tz)}</td>
                     <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(r.duration_seconds)}</td>
                     <td className="td text-ink-faint text-xs">{r.source}</td>
                   </tr>
