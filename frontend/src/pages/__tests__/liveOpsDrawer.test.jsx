@@ -127,6 +127,8 @@ describe('Live Operations — LO-4 detail drawer', () => {
       const sel = d.querySelector('select[aria-label="Set state for Cat"]');
       sel.value = 'On Break'; sel.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    // P0 B2: a state change is confirmed first, then sent unchanged.
+    await click(byText('Set to On break', host.querySelector('[data-testid="confirm-dialog"]')));
     expect(Agents.setStatus).toHaveBeenCalledWith('a3', 'On Break');
     await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     expect(drawer()).toBeNull();
@@ -143,6 +145,8 @@ describe('Live Operations — LO-4 detail drawer', () => {
       sel.value = 'Available'; sel.dispatchEvent(new Event('change', { bubbles: true }));
       sel.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+    // P0 B2: a state change is confirmed first, then sent unchanged.
+    await click(byText('Set to Available', host.querySelector('[data-testid="confirm-dialog"]')));
     expect(Agents.setStatus).toHaveBeenCalledWith('a3', 'Available');
     expect(drawer()).toBeNull();
     await act(async () => { row.cells[2].dispatchEvent(new MouseEvent('click', { bubbles: true })); });

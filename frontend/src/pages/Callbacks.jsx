@@ -98,10 +98,14 @@ export default function Callbacks() {
       >
         {error && <p role="alert" className="px-4 py-3 text-sm text-status-error">Callbacks could not be loaded: {error}</p>}
         {actionError && <p role="alert" className="px-4 py-2 text-sm text-status-error">{actionError}</p>}
+        {!data && !error && (
+          <div className="p-4 space-y-2" aria-busy="true" aria-label="Loading callbacks" data-testid="callbacks-loading">
+            {[0, 1, 2].map((i) => <div key={i} className="skeleton h-8 rounded-md" />)}
+          </div>
+        )}
         {data && rows.length === 0 && (
-          <EmptyState title={open ? 'No open callbacks' : 'Nothing to show'}>
-            {open ? 'Callbacks that agents schedule appear here.' : 'No callbacks with this status.'}
-          </EmptyState>
+          <EmptyState title={open ? 'No open callbacks' : 'Nothing to show'}
+            body={open ? 'Callbacks that agents schedule appear here.' : 'No callbacks with this status.'} />
         )}
         {rows.length > 0 && (
           <div className="overflow-x-auto">
