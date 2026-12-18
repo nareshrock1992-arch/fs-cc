@@ -20,8 +20,10 @@ const LATER_MAX = 5;
  *
  * scheduleRequest = { number, name, queue, origin_call_uuid, at } opens the schedule form
  * pre-filled (from the wrap-up panel); `interaction` pre-fills it from the live call.
+ * onScheduleRequestHandled(request) is called once the form has opened for a request,
+ * so the owner can drop it and a remount (e.g. resizing across 1280 px) never re-opens it.
  */
-export default function CallbacksCard({ interaction, onDial, scheduleRequest }) {
+export default function CallbacksCard({ interaction, onDial, scheduleRequest, onScheduleRequestHandled }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -48,7 +50,9 @@ export default function CallbacksCard({ interaction, onDial, scheduleRequest }) 
 
   // A wrap-up asked to schedule a callback for the call that just ended.
   useEffect(() => {
-    if (scheduleRequest) { setScheduling({ ...scheduleRequest }); setMessage(null); }
+    if (!scheduleRequest) return;
+    setScheduling({ ...scheduleRequest }); setMessage(null);
+    onScheduleRequestHandled?.(scheduleRequest);
   }, [scheduleRequest]);
 
   // After a page reload, pick up a callback this agent is still calling.

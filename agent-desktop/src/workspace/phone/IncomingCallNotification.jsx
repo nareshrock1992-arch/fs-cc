@@ -2,11 +2,14 @@ import React, { useEffect, useRef } from 'react';
 import { Phone, PhoneIncoming, PhoneOff } from 'lucide-react';
 import { Button } from '../../ui/primitives.jsx';
 import { formatDuration, useElapsed, useSince } from '../format.js';
+import { isTypingTarget } from '../../shortcuts/shortcuts.js';
 
 /**
  * IncomingCallNotification — a call ringing on THIS browser phone, shown at the top
- * of every page with Answer / Reject. Keyboard: focus starts on Answer (Enter or
- * Space answers); Tab reaches Reject. Escape does nothing, so a call is never
+ * of every page with Answer / Reject. Keyboard: focus moves to Answer (Enter or
+ * Space answers) — unless the agent is typing in a field, in which case focus stays
+ * put so a keystroke meant for a note can never answer the call (Alt+A answers,
+ * Alt+X rejects). Tab reaches Reject. Escape does nothing, so a call is never
  * rejected by accident. Only real engine actions are used.
  *
  * @param {{ interaction: object|null, phone: object|null }} props
@@ -18,7 +21,10 @@ export default function IncomingCallNotification({ interaction, phone }) {
   const ringFor = useElapsed(ringingHere ? (interaction?.startedAt || since) : null);
 
   useEffect(() => {
-    if (ringingHere) answerRef.current?.focus();
+    if (!ringingHere) return;
+    // Do not steal focus from a field the agent is typing in (Enter/Space would answer).
+    if (typeof document !== 'undefined' && isTypingTarget(document.activeElement)) return;
+    answerRef.current?.focus();
   }, [ringingHere, interaction?.id]);
 
   if (!ringingHere) return null;
