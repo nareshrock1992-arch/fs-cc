@@ -27,6 +27,7 @@ import { startRingAlert } from '../alerts/ringAlert.js';
 import RingAlertOffer from '../alerts/RingAlertOffer.jsx';
 import { api } from '../api/client.js';
 import { useNewEvaluationCount } from '../quality/useNewEvaluationCount.js';
+import { useMediaQuery } from '../hooks/useMediaQuery.js';
 import {
   CustomerPanel, QueueSummary, ActivityStrip, NotReachableBanner,
 } from './ContextPanels.jsx';
@@ -54,6 +55,9 @@ export default function Desk({ phone, data, actions, theme, nav }) {
   const usesBrowserPhone = Boolean(webrtcAllowed);
   const presence = phonePresence({ allowed: usesBrowserPhone, engine: phone?.state || null, server: serverPhone });
   const callOnPhone = Boolean(phone?.state?.call && phone.state.call.status !== 'ended');
+  // Context panels (customer, caller history, callbacks, colleagues, queues) mount in
+  // exactly one place: the right-hand aside from 1280 px, inline below the call otherwise.
+  const wide = useMediaQuery('(min-width: 1280px)');
 
   // Supervisor turned the browser phone off: never cut a call — sign the phone out
   // only once no call is active, then hide it.
@@ -97,6 +101,11 @@ export default function Desk({ phone, data, actions, theme, nav }) {
   const [helpOpen, setHelpOpen] = useState(false);
   // M8 part 3a: the wrap-up panel asks the Callbacks card to open its schedule form.
   const [scheduleRequest, setScheduleRequest] = useState(null);
+  // Drop a request once the card has opened its form for it, so the card remounting
+  // (context panels move between aside and inline at 1280 px) never re-opens it.
+  const onScheduleRequestHandled = useCallback((req) => {
+    setScheduleRequest((cur) => (cur && cur.at === req?.at ? null : cur));
+  }, []);
   const [statusMenuRequest, setStatusMenuRequest] = useState(0);
   const closeHelp = useCallback(() => setHelpOpen(false), []);
   const shortcutCtx = useRef(null);
@@ -145,6 +154,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
       <CustomerPanel interaction={result.interaction} />
       <CallerHistoryCard interaction={result.interaction} />
       <CallbacksCard interaction={result.interaction} scheduleRequest={scheduleRequest}
+        onScheduleRequestHandled={onScheduleRequestHandled}
         onDial={(n) => setDialRequest({ number: n, at: Date.now() })} />
       <ColleaguesPanel phone={showConsole ? phone : null} interaction={result.interaction} />
       <QueueSummary queues={queues} />
@@ -161,7 +171,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
       nav={railNav}
       activeView={view}
       onNavigate={setView}
-      aside={context}
+      aside={wide ? context : null}
       phoneStatus={usesBrowserPhone ? <PhoneConnectionStatus presence={presence} /> : null}
       statusSelector={
         <StatusSelector
@@ -238,7 +248,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
             )}
             {result.interaction && <ActivityStrip perf={perf} />}
             {/* Context panel moves here below 1280 px. */}
-            <div className="xl:hidden rounded-lg border border-panel-border bg-panel-surface">{context}</div>
+            {!wide && <div className="xl:hidden rounded-lg border border-panel-border bg-panel-surface">{context}</div>}
           </div>
         </div>
       )}

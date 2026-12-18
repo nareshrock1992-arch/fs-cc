@@ -98,7 +98,7 @@ export default function ColleaguesPanel({ phone = null, interaction = null }) {
       {/* Outcome of a transfer started here (the engine also shows errors in the phone console). */}
       {inCall && xfer?.status && (
         <p role="status" aria-label="Colleague transfer status"
-          className={`text-xs ${xfer.status === 'failed' ? 'text-status-error' : xfer.status === 'done' ? 'text-status-ok' : 'text-ink-dim'}`}>
+          className={`text-xs ${xfer.status === 'failed' ? 'text-status-error' : xfer.status === 'done' ? 'text-status-available' : 'text-ink-dim'}`}>
           {xfer.status === 'requesting' && <>Transferring to {xfer.target}…</>}
           {xfer.status === 'accepted' && <>Connecting the caller to {xfer.target}…</>}
           {xfer.status === 'done' && <>Transferred to {xfer.target}</>}

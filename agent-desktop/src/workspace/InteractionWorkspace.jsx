@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Phone, PhoneIncoming, PhoneOutgoing, PhoneOff, PhoneMissed, AlertTriangle, Headset, CheckCircle2,
 } from 'lucide-react';
@@ -43,7 +43,7 @@ export default function InteractionWorkspace({ result, phone, agentStatus, queue
 
       {!interaction && <IdleView agentStatus={agentStatus} queues={queues} perf={perf} recentCalls={recentCalls} recentLoading={recentLoading} onPickNumber={onPickNumber} />}
       {interaction && (s === 'ringing' || s === 'offering') && <IncomingView interaction={interaction} phone={phone} />}
-      {interaction && s === 'ended' && <EndedView interaction={interaction} />}
+      {interaction && s === 'ended' && <EndedView key={interaction.id} interaction={interaction} />}
       {interaction && !['ringing', 'offering', 'ended'].includes(s) && <ActiveView interaction={interaction} />}
     </div>
   );
@@ -183,7 +183,10 @@ function ActiveView({ interaction }) {
 }
 
 function EndedView({ interaction }) {
-  const talked = interaction.answeredAt ? (Date.now() - interaction.answeredAt) / 1000 : null;
+  // The engine has no end time, so freeze it once when this view first shows the call
+  // (keyed by interaction id): the duration must not keep growing on later re-renders.
+  const [endedAt] = useState(() => Date.now());
+  const talked = interaction.answeredAt ? (endedAt - new Date(interaction.answeredAt).getTime()) / 1000 : null;
   const failed = !interaction.answeredAt;
   return (
     <section aria-label="Call ended" className="rounded-lg border border-panel-border bg-panel-surface p-4 flex items-center gap-3">

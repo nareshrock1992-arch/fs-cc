@@ -3,7 +3,7 @@ import {
   Phone, PhoneOutgoing, PhoneOff, ArrowRightLeft, Users, Delete, X, Volume2, LogOut, AlertTriangle, Keyboard,
 } from 'lucide-react';
 import { Button, IconButton } from '../../ui/primitives.jsx';
-import { useElapsed, useSince } from '../format.js';
+import { formatDuration, useElapsed, useSince } from '../format.js';
 import PhoneKeypad from './PhoneKeypad.jsx';
 import {
   PhoneStatusBar, PhoneSignIn, CallDisplay, LastCallLine, AudioDevices,
@@ -208,7 +208,7 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
           <div aria-label="Consult call" className="mt-3 rounded-md border border-primary/40 bg-primary/5 p-2 text-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="text-ink-dim">Customer</span>
-              <span className={phone.state.call.held ? 'text-status-ringing font-medium' : 'text-status-ok font-medium'}>
+              <span className={phone.state.call.held ? 'text-status-ringing font-medium' : 'text-status-available font-medium'}>
                 {phone.state.call.held ? 'On hold' : 'Talking'}
               </span>
             </div>
@@ -217,7 +217,7 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
               <span aria-label="Consult status" className="font-medium">
                 {conference?.status === 'merging' ? 'Joining conference…'
                   : consult.completing ? 'Transferring…'
-                  : consult.status === 'active' ? (consult.held ? 'On hold' : `Talking ${consultTalk}`)
+                  : consult.status === 'active' ? (consult.held ? 'On hold' : `Talking ${formatDuration(consultTalk)}`)
                   : 'Ringing…'}
               </span>
             </div>
@@ -238,7 +238,7 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
             <p className="mt-1 min-h-[1rem] text-xs" role="status" aria-label="Transfer status">
               {xfer?.status === 'requesting' && <span className="text-ink-dim">Transferring to {xfer.target}…</span>}
               {xfer?.status === 'accepted' && <span className="text-ink-dim">Connecting customer to {xfer.target}…</span>}
-              {xfer?.status === 'done' && <span className="text-status-ok">Transferred to {xfer.target}</span>}
+              {xfer?.status === 'done' && <span className="text-status-available">Transferred to {xfer.target}</span>}
               {xfer?.status === 'failed' && <span className="text-status-error">Transfer failed: {xfer.reason}. Customer is still with you.</span>}
             </p>
             <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
@@ -313,7 +313,7 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
           </div>
         )}
         {inCall && !consulting && conference?.status === 'joined' && (
-          <p aria-label="Conference status" className="mb-2 text-center text-sm text-status-ok">
+          <p aria-label="Conference status" className="mb-2 text-center text-sm text-status-available">
             In conference room <span className="font-mono">{conference.room}</span>. Leaving keeps the others connected.
           </p>
         )}
