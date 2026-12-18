@@ -54,8 +54,8 @@ export default function Login() {
 
           {/* Error */}
           {error && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 px-3.5 py-3">
-              <AlertCircle size={15} className="text-lamp-alert shrink-0 mt-0.5" />
+            <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 px-3.5 py-3">
+              <AlertCircle size={15} className="text-lamp-alert shrink-0 mt-0.5" aria-hidden="true" />
               <p className="text-sm text-lamp-alert leading-snug">{error}</p>
             </div>
           )}
@@ -63,10 +63,11 @@ export default function Login() {
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             {/* Username */}
             <div>
-              <label className="block text-[0.6875rem] font-semibold text-ink-faint mb-1.5">
+              <label htmlFor="login-username" className="block text-[0.6875rem] font-semibold text-ink-faint mb-1.5">
                 Username
               </label>
               <input
+                id="login-username"
                 type="text"
                 autoComplete="username"
                 autoFocus
@@ -79,11 +80,12 @@ export default function Login() {
 
             {/* Password */}
             <div>
-              <label className="block text-[0.6875rem] font-semibold text-ink-faint mb-1.5">
+              <label htmlFor="login-password" className="block text-[0.6875rem] font-semibold text-ink-faint mb-1.5">
                 Password
               </label>
               <div className="relative">
                 <input
+                  id="login-password"
                   type={showPw ? 'text' : 'password'}
                   autoComplete="current-password"
                   value={password}
@@ -94,11 +96,11 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => setShowPw(v => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink-dim transition-colors"
-                  tabIndex={-1}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 inline-flex items-center justify-center rounded text-ink-faint hover:text-ink-dim transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
                   aria-label={showPw ? 'Hide password' : 'Show password'}
+                  aria-controls="login-password"
                 >
-                  {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                  {showPw ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                 </button>
               </div>
             </div>

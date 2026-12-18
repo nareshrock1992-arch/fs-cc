@@ -53,15 +53,16 @@ export default function Login({ onLogin, theme }) {
           <form onSubmit={handleSubmit} className="card p-6 space-y-4">
 
             {error && (
-              <div className="bg-red-500/10 border border-red-500/30 rounded-lg
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 rounded-lg
                               px-4 py-2.5 text-red-500 dark:text-red-400 text-sm">
                 {error}
               </div>
             )}
 
             <div>
-              <label className="stat-label block mb-1.5">Agent ID</label>
+              <label htmlFor="login-agent-id" className="stat-label block mb-1.5">Agent ID</label>
               <input
+                id="login-agent-id"
                 type="text"
                 value={agentId}
                 onChange={e => setAgentId(e.target.value)}
@@ -73,8 +74,9 @@ export default function Login({ onLogin, theme }) {
             </div>
 
             <div>
-              <label className="stat-label block mb-1.5">PIN</label>
+              <label htmlFor="login-pin" className="stat-label block mb-1.5">PIN</label>
               <input
+                id="login-pin"
                 type="password"
                 value={pin}
                 onChange={e => setPin(e.target.value)}

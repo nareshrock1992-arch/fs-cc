@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Search, KeyRound, Users, CheckCircle2, XCircle } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, KeyRound, Users, CheckCircle2, XCircle, X } from 'lucide-react';
 import { Agents as AgentsApi, Telephony as TelephonyApi } from '../api/client.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { useSocketEvent } from '../api/socket.js';
 import Panel from '../components/Panel.jsx';
 import Modal from '../components/Modal.jsx';
+import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
 import StatusLamp from '../components/StatusLamp.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
@@ -196,9 +197,18 @@ export default function Agents() {
     }
   }
 
+  // An error from delete stays on screen until dismissed or the next delete (the list stays visible).
+  const [actionError, setActionError] = useState(null);
+
   async function handleDelete(agentId) {
     if (!window.confirm(`Remove agent ${agentId}? This also removes it from SIPCommunication.`)) return;
-    await AgentsApi.remove(agentId);
+    setActionError(null);
+    try {
+      await AgentsApi.remove(agentId);
+    } catch (err) {
+      setActionError(`Could not remove ${agentId}: ${err.response?.data?.error || err.message}`);
+      return;
+    }
     await load();
   }
 
@@ -210,6 +220,9 @@ export default function Agents() {
       load();
     }
   }
+
+  // Choosing a state only asks; the change is sent after Confirm. Cancel leaves the select as it was.
+  const [pendingState, setPendingState] = useState(null); // { agentId, status, name }
 
   // ── PIN management ──────────────────────────────────────────────────────────
 
@@ -299,6 +312,16 @@ export default function Agents() {
         )}
       </div>
 
+      {actionError && (
+        <div role="alert" className="flex items-center gap-2 rounded-md border border-status-error/30 px-3 py-2 text-sm text-status-error">
+          <span className="min-w-0 break-words">{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss this message"
+            className="ml-auto h-7 w-7 shrink-0 inline-flex items-center justify-center rounded text-ink-dim hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Agents table */}
       <Panel noPad>
         {loading && (
@@ -380,7 +403,12 @@ export default function Agents() {
                           <span className={`h-2 w-2 rounded-full shrink-0 ${sc.dot}`} aria-hidden="true" />
                           <select
                             value={a.status || ''}
-                            onChange={(e) => handleStatusChange(a.agent_id, e.target.value)}
+                            onChange={(e) => {
+                              if (e.target.value && e.target.value !== a.status) {
+                                setPendingState({ agentId: a.agent_id, status: e.target.value, name: a.full_name || a.agent_id });
+                              }
+                            }}
+                            aria-label={`Set state for ${a.full_name || a.agent_id}`}
                             className={`text-xs rounded-lg border px-2 py-1.5 bg-white dark:bg-panel-raised
                                         focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand/60
                                         transition-colors cursor-pointer ${sc.cls}`}
@@ -656,6 +684,11 @@ export default function Agents() {
           </FormField>
         </form>
       </Modal>
+
+      {/* Agent state change: asked once, sent only after Confirm (same call, same body). */}
+      <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
+        onCancel={() => setPendingState(null)}
+        onConfirm={() => { const p = pendingState; setPendingState(null); handleStatusChange(p.agentId, p.status); }} />
     </div>
   );
 }

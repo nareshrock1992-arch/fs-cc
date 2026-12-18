@@ -8,6 +8,7 @@ import { useSocketEvent } from '../api/socket.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel, { LiveIndicator } from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
+import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
 import MonitorBar from './liveops/MonitorBar.jsx';
@@ -439,6 +440,9 @@ export default function LiveOperations() {
   const [esl, setEsl]       = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState(null);
+  // An error from a supervisor action (hang-up, set state, listen…). Unlike a load error it is not
+  // cleared by the next refresh: it stays until dismissed or the next action starts.
+  const [actionError, setActionError] = useState(null);
   // ONE shared 1 s clock (liveops/clock.js), already corrected by the server skew. Table rows do not
   // depend on it: they hold timestamps and tick through <Elapsed> cells.
   const nowMs = useNow();
@@ -839,8 +843,9 @@ export default function LiveOperations() {
     if (!window.confirm(`End ${who} for ${agent.full_name || agent.agent_id} now?
 
 Use this only when the call is stuck. Everyone on the call is disconnected.`)) return;
+    setActionError(null);
     try { await Calls.forceHangup(cc.call_uuid); }
-    catch (err) { setError(`Force hang-up failed: ${err.response?.data?.error || err.message}`); }
+    catch (err) { setActionError(`Force hang-up failed: ${err.response?.data?.error || err.message}`); }
     finally { scheduleRefresh(); }
   }, [scheduleRefresh]);
 
@@ -859,9 +864,9 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
     if (monitoredCallGone) refreshMonitor();
   }, [monitoredCallGone, agents, refreshMonitor]);
   const monitorAction = useCallback(async (label, fn) => {
-    setMonitorBusy(true);
+    setMonitorBusy(true); setActionError(null);
     try { return await fn(); }
-    catch (err) { setError(`${label}: ${err.response?.data?.error || err.message}`); return undefined; }
+    catch (err) { setActionError(`${label}: ${err.response?.data?.error || err.message}`); return undefined; }
     finally { setMonitorBusy(false); }
   }, []);
   const startListen = useCallback((agent, cc) => monitorAction('Could not start listening', async () => {
@@ -881,10 +886,20 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
     ? (agents.find(a => a.agent_id === monitor.agentId)?.full_name || monitor.agentId) : '';
 
   const setStatus = useCallback(async (agentId, status) => {
+    setActionError(null);
     try { await AgentsApi.setStatus(agentId, status); }
-    catch (err) { setError(`Status change failed: ${err.message}`); }
+    catch (err) { setActionError(`Status change failed: ${err.message}`); }
     finally { scheduleRefresh(); }
   }, [scheduleRefresh]);
+  // Choosing a state in a row or the drawer only asks; the change is sent after Confirm.
+  const [pendingState, setPendingState] = useState(null); // { agentId, status, name }
+  // Read through a ref so the callback (and the memoized rows) do not change on every refresh.
+  const agentsByIdRef = useRef(agentsById);
+  agentsByIdRef.current = agentsById;
+  const askStatus = useCallback((agentId, status) => {
+    const a = agentsByIdRef.current[agentId];
+    setPendingState({ agentId, status, name: a?.full_name || agentId });
+  }, []);
 
   // ── Loading (never show misleading zeros before first load) ──────────────────
   // Skeleton mirrors the real layout so nothing jumps when data arrives.
@@ -931,6 +946,16 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
         <p role="alert" className="inline-flex items-center gap-1.5 text-xs text-status-error">
           <RefreshCw size={13} aria-hidden="true" /> {error}
         </p>
+      )}
+      {actionError && (
+        <div role="alert" data-testid="action-error" className="flex items-center gap-2 rounded-md border border-status-error/30 px-3 py-1.5 text-xs text-status-error">
+          <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss this message"
+            className="ml-auto h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-ink-dim hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {/* Monitoring bar (M3) — stays visible whichever tab is open */}
@@ -1045,7 +1070,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
             )}
           </TabToolbar>
           <AgentsTable rows={agentView} allEmpty={scopedAgents.length === 0}
-            canChangeState={canChangeState} onSetStatus={setStatus}
+            canChangeState={canChangeState} onSetStatus={askStatus}
             canMonitor={canMonitor} onListen={startListen}
             monitorCallUuid={monitor?.callUuid} monitorBusy={monitorBusy}
             sort={view.agents.sort} onSort={(v) => setFilter('agents', { sort: v })}
@@ -1077,7 +1102,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
           return (
             <Drawer focusKey={drawerKey} kicker={`Agent · ${item.avaya_extension ? `Ext ${item.avaya_extension}` : item.agent_id}`} title={item.full_name || item.agent_id}
               onClose={closeDrawer} gone={gone ? 'This agent is no longer listed since' : null} goneAt={drawerGoneAt}>
-              <AgentDetail a={item} gone={gone} canChangeState={canChangeState} onSetStatus={setStatus} {...acts} />
+              <AgentDetail a={item} gone={gone} canChangeState={canChangeState} onSetStatus={askStatus} {...acts} />
             </Drawer>
           );
         }
@@ -1090,6 +1115,11 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
           </Drawer>
         );
       })()}
+
+      {/* Agent state change: asked once, sent only after Confirm (same call, same body). */}
+      <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
+        onCancel={() => setPendingState(null)}
+        onConfirm={() => { const p = pendingState; setPendingState(null); setStatus(p.agentId, p.status); }} />
     </div>
   );
 }
