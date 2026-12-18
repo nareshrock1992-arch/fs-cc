@@ -10,6 +10,13 @@ import CDRTable from '../components/reports/CDRTable.jsx';
 import CallReasonsTab from '../components/reports/CallReasonsTab.jsx';
 import AgentSessionsTab from '../components/reports/AgentSessionsTab.jsx';
 import { inputClass, buttonPrimary } from '../components/form.jsx';
+import { saveFile } from '../lib/quality.js';
+
+const EXPORTS = [
+  { label: 'Queue CSV',  type: 'queue-performance' },
+  { label: 'Agent CSV',  type: 'agent-performance' },
+  { label: 'Volume CSV', type: 'call-volume' },
+];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -24,6 +31,23 @@ function addDaysStr(dateStr, n) {
   const dt = new Date(y, m - 1, d);
   dt.setDate(dt.getDate() + n);
   return localIsoDate(dt);
+}
+
+// A12: /reports/call-volume sends a ::date `day`, which arrives as midnight of that day in the
+// BACKEND's own zone, as a UTC timestamp (Riyadh backend: 12 Dec → "2026-12-11T21:00:00.000Z").
+// Calendar day without knowing that zone: add 12 h and take the UTC date — right for any backend
+// zone from UTC-12 to UTC+12. A plain "YYYY-MM-DD" is already the day.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function backendDay(v) {
+  const s = String(v ?? '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? null : new Date(t + 12 * 3600e3).toISOString().slice(0, 10);
+}
+export function volumeDayLabel(v) {
+  const day = backendDay(v);
+  const m = day && /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] || m[2]}` : String(v ?? '');
 }
 
 const COLORS = {
@@ -181,6 +205,19 @@ export default function Reports() {
 
   useEffect(() => { load(); }, []);
 
+  // CSV export with every active filter of these reports (the date range).
+  const [exporting,   setExporting]   = useState(null);   // type being exported
+  const [exportError, setExportError] = useState(null);
+  async function exportCsv(type) {
+    setExporting(type); setExportError(null);
+    try {
+      const blob = await ReportsApi.exportFile(type, { from, to });
+      saveFile.save(blob instanceof Blob ? blob : new Blob([blob], { type: 'text/csv' }), `${type}-${from}-${to}.csv`);
+    } catch (err) {
+      setExportError(`CSV export failed: ${err.response?.data?.error || err.message || 'try again'}`);
+    } finally { setExporting(null); }
+  }
+
   const thClass = 'th whitespace-nowrap';
 
   return (
@@ -198,31 +235,30 @@ export default function Reports() {
         </div>
         <button className={buttonPrimary} onClick={load}>Apply</button>
 
-        {/* CSV export links — only show for non-CDR tabs (CDR has its own export) */}
+        {/* CSV exports — only show for non-CDR tabs (CDR has its own export). Downloaded through
+            the API client so the request carries the login token (a plain link got 401). */}
         {tab !== 'cdr' && (
           <div className="flex gap-2 ml-auto">
-            {[
-              { label: 'Queue CSV',  type: 'queue-performance', fmt: 'csv' },
-              { label: 'Agent CSV',  type: 'agent-performance',  fmt: 'csv' },
-              { label: 'Volume CSV', type: 'call-volume',         fmt: 'csv' }
-            ].map(({ label, type, fmt }) => (
-              <a
+            {EXPORTS.map(({ label, type }) => (
+              <button
                 key={type}
-                href={ReportsApi.exportUrl(type, fmt, from, to)}
-                download
+                type="button"
+                onClick={() => exportCsv(type)}
+                disabled={exporting != null}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded
                   dark:bg-panel-border/60 bg-surface-2 text-ink-dim
-                  dark:hover:bg-panel-border hover:bg-border transition-colors"
+                  dark:hover:bg-panel-border hover:bg-border transition-colors disabled:opacity-50"
               >
                 <Download size={12} />
-                {label}
-              </a>
+                {exporting === type ? 'Exporting…' : label}
+              </button>
             ))}
           </div>
         )}
       </div>
 
       {error && <p className="text-sm text-lamp-alert">{error}</p>}
+      {exportError && <p role="alert" className="text-sm text-lamp-alert">{exportError}</p>}
 
       {/* Tab navigation */}
       <TabBar active={tab} onChange={setTab} />
@@ -234,9 +270,9 @@ export default function Reports() {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={volume}>
                 <CartesianGrid strokeDasharray="3 3" {...grid} vertical={false} />
-                <XAxis dataKey="day" tick={axis} tickLine={false} axisLine={{ stroke: grid.stroke }} />
+                <XAxis dataKey="day" tickFormatter={volumeDayLabel} tick={axis} tickLine={false} axisLine={{ stroke: grid.stroke }} />
                 <YAxis tick={axis} tickLine={false} axisLine={false} allowDecimals={false} />
-                <Tooltip contentStyle={ttip} />
+                <Tooltip contentStyle={ttip} labelFormatter={volumeDayLabel} />
                 <Legend wrapperStyle={{ fontSize: 12, color: isDark ? '#8891A3' : '#6b7280' }} />
                 <Line type="monotone" dataKey="offered"   stroke={COLORS.offered}   strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="answered"  stroke={COLORS.answered}  strokeWidth={2} dot={false} />

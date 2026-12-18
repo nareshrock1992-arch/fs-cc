@@ -5,6 +5,7 @@ import EmptyState from '../components/EmptyState.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import { inputClass, buttonSecondary } from '../components/form.jsx';
 import { describeActivity } from '../lib/activityText.js';
+import { formatDateTime, useBusinessZone, zoneNote } from '../lib/format.js';
 
 // M2 Part B — Activity log: who changed what, when (read-only). Settings changes and
 // supervisor actions on calls, newest first. Visible to admins and supervisors with
@@ -20,9 +21,9 @@ const PAGE = 100;
 const headCls = 'text-left text-[0.6875rem] text-ink-faint border-b border-border dark:border-panel-border';
 const rowCls  = 'border-b border-border dark:border-panel-border/40 align-top';
 
-function when(ts) {
-  const d = new Date(ts);
-  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// Business time zone (tz from useBusinessZone; undefined = this computer's zone).
+function when(ts, tz) {
+  return formatDateTime(ts, tz, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export default function ActivityLog() {
@@ -33,6 +34,7 @@ export default function ActivityLog() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
+  const zone = useBusinessZone();
 
   // Search runs shortly after typing stops.
   useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
@@ -57,7 +59,7 @@ export default function ActivityLog() {
   return (
     <div>
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
-        <p className="text-sm text-ink-dim">Who changed settings or acted on calls, and when. Newest first.</p>
+        <p className="text-sm text-ink-dim">Who changed settings or acted on calls, and when. Newest first. <span className="text-xs text-ink-faint" data-testid="zone-note">{zoneNote(zone)}</span></p>
         <div className="flex items-center gap-2">
           <div className="relative">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" aria-hidden="true" />
@@ -95,7 +97,7 @@ export default function ActivityLog() {
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.kind}-${r.at}-${i}`} className={rowCls}>
-                  <td className="px-4 py-2 text-ink-dim tnum whitespace-nowrap">{when(r.at)}</td>
+                  <td className="px-4 py-2 text-ink-dim tnum whitespace-nowrap">{when(r.at, zone.tz)}</td>
                   <td className="px-4 py-2 text-ink">{r.actor || '—'}{r.actor_role ? <span className="text-ink-faint"> · {r.actor_role}</span> : null}</td>
                   <td className="px-4 py-2 text-ink">{describeActivity(r)}</td>
                 </tr>

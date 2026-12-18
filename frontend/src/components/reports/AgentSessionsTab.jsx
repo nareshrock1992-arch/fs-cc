@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { Reports as ReportsApi } from '../../api/client.js';
+import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 // ── Formatters ────────────────────────────────────────────────────────────────
 
@@ -22,9 +23,10 @@ function fmtOcc(pct) {
   return `${n.toFixed(1)}%`;
 }
 
-function fmtTs(iso) {
+// Shown in the business time zone (tz from useBusinessZone; undefined = this computer's zone).
+function fmtTs(iso, tz) {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(undefined, {
+  return formatDateTime(iso, tz, {
     month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
   });
@@ -61,6 +63,7 @@ function MetricCard({ label, value }) {
 // ── Agent detail modal ────────────────────────────────────────────────────────
 
 function AgentDetailModal({ agentId, agentName, from, to, onClose }) {
+  const zone = useBusinessZone();
   const [detail,   setDetail]   = useState(null);
   const [sessions, setSessions] = useState([]);
   const [events,   setEvents]   = useState([]);
@@ -113,7 +116,7 @@ function AgentDetailModal({ agentId, agentName, from, to, onClose }) {
               {agentName || agentId}
             </h3>
             <p className="text-xs text-ink-faint mt-0.5 font-mono">
-              {agentId} · {from} → {to}
+              {agentId} · {from} → {to} · {zoneNote(zone)}
             </p>
           </div>
           <button
@@ -190,10 +193,10 @@ function AgentDetailModal({ agentId, agentName, from, to, onClose }) {
                           <tr key={s.id}
                             className="hover:bg-surface-2 dark:hover:bg-panel-raised/40 transition-colors">
                             <td className="td text-ink-dim whitespace-nowrap">
-                              {fmtTs(s.login_at)}
+                              {fmtTs(s.login_at, zone.tz)}
                             </td>
                             <td className="td text-ink-dim whitespace-nowrap">
-                              {fmtTs(s.logout_at)}
+                              {fmtTs(s.logout_at, zone.tz)}
                             </td>
                             <td className="td font-mono tabular-nums text-right
                               text-ink">
@@ -250,10 +253,10 @@ function AgentDetailModal({ agentId, agentName, from, to, onClose }) {
                               </span>
                             </td>
                             <td className="td text-ink-dim whitespace-nowrap">
-                              {fmtTs(e.started_at)}
+                              {fmtTs(e.started_at, zone.tz)}
                             </td>
                             <td className="td text-ink-dim whitespace-nowrap">
-                              {fmtTs(e.ended_at)}
+                              {fmtTs(e.ended_at, zone.tz)}
                             </td>
                             <td className="td font-mono tabular-nums text-right
                               text-ink">

@@ -3,6 +3,7 @@ import { Callbacks as CallbacksApi, Queues as QueuesApi } from '../api/client.js
 import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { inputClass, buttonSecondary } from '../components/form.jsx';
+import { dayKey, formatDate, formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
 
 // M8 part 3a — supervisors see open and recent callbacks, cancel them, or give a
 // personal callback to the whole queue. Every action is audited by the backend.
@@ -27,15 +28,20 @@ const TONES = {
   cancelled: 'border-border text-ink-dim',
 };
 
-export function formatWhen(iso, now = new Date()) {
+/** When a callback is due / was closed, in the zone `tz` (the business time zone; undefined = this computer's). */
+export function formatWhen(iso, now = new Date(), tz) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (d.toDateString() === now.toDateString()) return `Today ${hm}`;
-  const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `Yesterday ${hm}`;
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hm}`;
+  const hm = formatTime(d, tz, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const day = dayKey(d, tz);
+  const today = dayKey(now, tz);
+  if (day === today) return `Today ${hm}`;
+  // The calendar day before "today" in that zone (noon UTC avoids any month/DST edge).
+  const [y, m, dd] = today.split('-').map(Number);
+  const yesterday = new Date(Date.UTC(y, m - 1, dd - 1, 12)).toISOString().slice(0, 10);
+  if (day === yesterday) return `Yesterday ${hm}`;
+  return `${formatDate(d, tz, { day: 'numeric', month: 'short' })} ${hm}`;
 }
 
 /** What the Status column says for one row. */
@@ -53,6 +59,7 @@ export default function Callbacks() {
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(null);
+  const zone = useBusinessZone();
 
   // Only the newest request may update the table (a slow refresh never replaces a newer filter).
   const seq = useRef(0);
@@ -115,7 +122,7 @@ export default function Callbacks() {
                   <th className="th">Customer</th>
                   <th className="th">Queue</th>
                   <th className="th">Owner</th>
-                  <th className="th">{open ? 'Due' : 'Closed'}</th>
+                  <th className="th" title={zoneNote(zone)}>{open ? 'Due' : 'Closed'}</th>
                   <th className="th">Attempts</th>
                   <th className="th">Last result</th>
                   <th className="th">Status</th>
@@ -135,7 +142,7 @@ export default function Callbacks() {
                       <td className="td text-ink-dim">{c.queue}</td>
                       <td className="td text-ink-dim">{c.owner || 'Anyone in queue'}</td>
                       <td className="td font-mono tabular-nums text-ink-dim">
-                        {open ? (c.asap && !c.attempts ? 'As soon as possible' : formatWhen(c.next_attempt_at)) : formatWhen(c.closed_at)}
+                        {open ? (c.asap && !c.attempts ? 'As soon as possible' : formatWhen(c.next_attempt_at, new Date(), zone.tz)) : formatWhen(c.closed_at, new Date(), zone.tz)}
                       </td>
                       <td className="td font-mono tabular-nums text-ink-dim">{c.attempts}{c.max_attempts ? ` of ${c.max_attempts}` : ''}</td>
                       <td className="td text-ink-dim">{RESULT_LABELS[c.last_result] || '—'}</td>

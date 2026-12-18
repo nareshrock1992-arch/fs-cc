@@ -149,10 +149,10 @@ export const Reports = {
   callReasons:      (params) => api.get('/reports/call-reasons',      { params }).then(r => r.data),
   callVolume:       (params) => api.get('/reports/call-volume',        { params }).then(r => r.data),
   cdr:              (params) => api.get('/reports/cdr',                { params }).then(r => r.data),
-  exportUrl: (type, format, from, to) => {
-    const params = new URLSearchParams({ type, format, from, to });
-    return `${API_URL}/reports/export?${params}`;
-  },
+  // CSV through the API client (sends the login token); the page saves the Blob.
+  // A plain <a href> link cannot carry the token, so the server answered 401.
+  exportFile: (type, params = {}) =>
+    api.get('/reports/export', { params: { type, format: 'csv', ...params }, responseType: 'blob', timeout: 30_000 }).then(r => r.data),
 
   // ── Phase 2: agent session + activity endpoints ────────────────────────────
   agentSessions:       (params)          => api.get('/reports/agent-sessions',                  { params }).then(r => r.data),

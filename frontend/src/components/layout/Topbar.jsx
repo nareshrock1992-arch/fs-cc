@@ -4,6 +4,7 @@ import { Sun, Moon, ChevronDown, ShieldCheck, LogOut, WifiOff, Menu } from 'luci
 import { socket, useSocketEvent } from '../../api/socket.js';
 import { useAuth, clearToken } from '../../hooks/useAuth.js';
 import { pageMetaFor } from '../../lib/pageMeta.js';
+import { formatDate, formatTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 // ── Admin avatar dropdown ─────────────────────────────────────────────────────
 
@@ -131,6 +132,7 @@ export default function Topbar({ isDark, toggleTheme, onOpenNav }) {
   const { title, description } = pageMetaFor(pathname);
   const [eslConnected, setEslConnected] = useState(false);
   const [now, setNow]  = useState(new Date());
+  const zone = useBusinessZone();   // the clock shows business time (e.g. Asia/Riyadh)
 
   const onEslStatus = useCallback((p) => setEslConnected(Boolean(p?.connected)), []);
   useSocketEvent('esl:status', onEslStatus);
@@ -180,12 +182,12 @@ export default function Topbar({ isDark, toggleTheme, onOpenNav }) {
         <span className="hidden xl:block h-6 w-px bg-border" aria-hidden="true" />
 
         {/* Clock — only when there is room beside the title */}
-        <div className="hidden xl:flex flex-col items-end leading-tight" aria-label="Current time">
+        <div className="hidden xl:flex flex-col items-end leading-tight" aria-label="Current time" title={zoneNote(zone)}>
           <span className="text-[0.8125rem] font-medium tabular-nums text-ink-dim">
-            {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {formatTime(now, zone.tz, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
           </span>
           <span className="text-[0.6875rem] text-ink-faint">
-            {now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+            {formatDate(now, zone.tz, { weekday: 'short', month: 'short', day: 'numeric' })}
           </span>
         </div>
 

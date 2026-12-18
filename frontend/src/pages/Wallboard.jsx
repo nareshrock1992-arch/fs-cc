@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Settings2, WifiOff, AlertTriangle } from 'lucide-react';
 import { Stats } from '../api/client.js';
+import { formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
 import { selectQueues, agentsForQueues, wallboardTiles, slBand, mmss } from './wallboard/model.js';
 
 // M2 Part C — Wallboard: full screen for a TV, read-only, refreshes every 5 s.
@@ -38,6 +39,7 @@ export default function Wallboard() {
   const [chosen, setChosen]         = useState(readChoice);
   const [picking, setPicking]       = useState(false);
   const [now, setNow]               = useState(Date.now());
+  const zone = useBusinessZone();   // the clock shows business time (e.g. Asia/Riyadh)
 
   const refresh = useCallback(async () => {
     try {
@@ -78,7 +80,7 @@ export default function Wallboard() {
           </h1>
         </div>
         <div className="flex items-center gap-4 text-[clamp(0.8rem,1vw,1.1rem)] text-ink-dim">
-          <span className="tnum">{new Date(now).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+          <span className="tnum" title={zoneNote(zone)}>{formatTime(now, zone.tz, { hour: '2-digit', minute: '2-digit' })}</span>
           <span data-testid="wb-updated">{ago == null ? 'Loading…' : `Updated ${ago} s ago`}</span>
           <button className="text-ink-faint hover:text-ink" onClick={() => setPicking((p) => !p)} aria-label="Choose queues" title="Choose queues"><Settings2 size={18} /></button>
         </div>
@@ -91,7 +93,7 @@ export default function Wallboard() {
       )}
       {failedSince && (
         <div role="alert" className="flex items-center gap-2 rounded-lg border border-lamp-alert/40 bg-lamp-alert/10 px-4 py-2 text-lamp-alert text-[clamp(0.9rem,1.2vw,1.2rem)]">
-          <AlertTriangle size={18} aria-hidden="true" /> Can't reach the server — showing the last numbers{updatedAt ? ` from ${new Date(updatedAt).toLocaleTimeString()}` : ''}.
+          <AlertTriangle size={18} aria-hidden="true" /> Can't reach the server — showing the last numbers{updatedAt ? ` from ${formatTime(updatedAt, zone.tz, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}.
         </div>
       )}
 

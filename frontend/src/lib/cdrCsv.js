@@ -1,6 +1,7 @@
 // Call Detail Record CSV export (M2 Part D). The backend returns at most EXPORT_LIMIT rows per
 // request, newest first; when a period holds more, the export must say so instead of silently
 // dropping the oldest calls.
+import { csvDateTime } from './format.js';
 
 export const EXPORT_LIMIT = 5000;
 
@@ -18,15 +19,19 @@ function cell(v) {
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
+const TIME_COLS = new Set(['start_time', 'end_time']);
+
 /**
  * CSV text for CDR rows (header + one line per row).
  * @param {object[]} rows
  * @param {{key:string,name:string}[]} [cats] call-reason categories: one extra column each (row.tags[key]).
+ * @param {{tz?:string}} [opts] tz: write start/end times as local "YYYY-MM-DD HH:mm:ss" in this zone
+ *   (the business time zone; the page states the zone). Headers never change. Without it: raw values.
  */
-export function buildCdrCsv(rows, cats = []) {
+export function buildCdrCsv(rows, cats = [], { tz } = {}) {
   const head = [...CDR_COLS, ...cats.map((c) => cell(c.name || c.key))];
   const body = rows.map((r) => [
-    ...CDR_COLS.map((c) => cell(r[c])),
+    ...CDR_COLS.map((c) => cell(tz && TIME_COLS.has(c) ? csvDateTime(r[c], tz) : r[c])),
     ...cats.map((c) => cell(r.tags?.[c.key])),
   ].join(',')).join('\n');
   return `${head.join(',')}\n${body}`;
@@ -37,11 +42,11 @@ export function buildCdrCsv(rows, cats = []) {
  * @param {(params: object) => Promise<object[]>} fetchCdr  e.g. Reports.cdr
  * @returns {Promise<{ rows: object[], truncated: boolean }>}
  */
-export async function fetchForExport(fetchCdr, { from, to }) {
-  const rows = await fetchCdr({ from, to, limit: EXPORT_LIMIT, offset: 0 });
+export async function fetchForExport(fetchCdr, { from, to, ...filters }) {
+  const rows = await fetchCdr({ ...filters, from, to, limit: EXPORT_LIMIT, offset: 0 });
   let truncated = false;
   if (rows.length >= EXPORT_LIMIT) {
-    const more = await fetchCdr({ from, to, limit: 1, offset: EXPORT_LIMIT });
+    const more = await fetchCdr({ ...filters, from, to, limit: 1, offset: EXPORT_LIMIT });
     truncated = more.length > 0;
   }
   return { rows: rows.slice(0, EXPORT_LIMIT), truncated };

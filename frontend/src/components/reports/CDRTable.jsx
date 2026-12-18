@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Download, ChevronLeft, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import { Reports as ReportsApi } from '../../api/client.js';
 import { buildCdrCsv, fetchForExport, exportNotice } from '../../lib/cdrCsv.js';
+import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 const PAGE_SIZE = 50;
 
 // ── Formatters ────────────────────────────────────────────────────────────────
 
-function fmtTs(iso) {
+// Shown in the business time zone (tz from useBusinessZone; undefined = this computer's zone).
+function fmtTs(iso, tz) {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(undefined, {
+  return formatDateTime(iso, tz, {
     month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit', second: '2-digit'
   });
@@ -80,9 +82,10 @@ function OutcomeCell({ row }) {
 
 // ── Client-side CSV export (M2 Part D: says so when the limit cuts the period) ──
 
-async function downloadCSV(from, to, cats = [], tagParams = {}) {
-  const { rows, truncated } = await fetchForExport((p) => ReportsApi.cdr({ ...p, ...tagParams }), { from, to });
-  const blob = new Blob([buildCdrCsv(rows, cats)], { type: 'text/csv' });
+// filters: every active table filter (disposition, tag_<key>) so the file matches the table.
+async function downloadCSV(from, to, cats = [], filters = {}, tz) {
+  const { rows, truncated } = await fetchForExport((p) => ReportsApi.cdr(p), { ...filters, from, to });
+  const blob = new Blob([buildCdrCsv(rows, cats, { tz })], { type: 'text/csv' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href = url;
@@ -95,6 +98,7 @@ async function downloadCSV(from, to, cats = [], tagParams = {}) {
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function CDRTable({ from, to }) {
+  const zone = useBusinessZone();
   const [rows,       setRows]       = useState([]);
   const [page,       setPage]       = useState(0);
   const [hasMore,    setHasMore]    = useState(false);
@@ -161,7 +165,9 @@ export default function CDRTable({ from, to }) {
     setExporting(true);
     setExportNote(null);
     try {
-      const result = await downloadCSV(from, to, allCats, Object.fromEntries(Object.entries(tagFilters).filter(([, v]) => v).map(([k, v]) => [`tag_${k}`, v])));
+      const filters = Object.fromEntries(Object.entries(tagFilters).filter(([, v]) => v).map(([k, v]) => [`tag_${k}`, v]));
+      if (dispFilter) filters.disposition = dispFilter;
+      const result = await downloadCSV(from, to, allCats, filters, zone.business ? zone.tz : undefined);
       setExportNote({ text: exportNotice(result), truncated: result.truncated });
     }
     catch (err) { setError('CSV export failed: ' + err.message); }
@@ -186,6 +192,7 @@ export default function CDRTable({ from, to }) {
           <p className="text-xs text-ink-faint mt-0.5">
             {from} → {to}
             {page > 0 || rows.length > 0 ? ` · Page ${page + 1}` : ''}
+            {` · ${zoneNote(zone)}`}
           </p>
         </div>
 
@@ -371,10 +378,10 @@ export default function CDRTable({ from, to }) {
                   <OutcomeCell row={r} />
                 </td>
                 <td className="td text-ink-dim whitespace-nowrap">
-                  {fmtTs(r.start_time)}
+                  {fmtTs(r.start_time, zone.tz)}
                 </td>
                 <td className="td text-ink-dim whitespace-nowrap">
-                  {fmtTs(r.end_time)}
+                  {fmtTs(r.end_time, zone.tz)}
                 </td>
               </tr>
             ))}

@@ -8,6 +8,7 @@ import { useSocketEvent } from '../api/socket.js';
 import KpiCard from '../components/KpiCard.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { KpiSkeleton } from '../components/LoadingState.jsx';
+import { formatTime, useBusinessZone } from '../lib/format.js';
 
 function elapsed(fromIso, tickMs) {
   if (!fromIso) return 0;
@@ -20,7 +21,7 @@ function fmt(s) {
   return `${m}:${r}`;
 }
 
-function WaitingCard({ call, tick }) {
+function WaitingCard({ call, tick, tz }) {
   const waitSec = elapsed(call.queue_enter_time, tick);
   const isLong  = waitSec > 120;
 
@@ -50,7 +51,7 @@ function WaitingCard({ call, tick }) {
           <p className="text-[0.6875rem] font-semibold text-ink-faint mb-0.5">Since</p>
           <p className="text-sm font-mono text-ink-dim">
             {call.queue_enter_time
-              ? new Date(call.queue_enter_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+              ? formatTime(call.queue_enter_time, tz, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
               : '—'}
           </p>
         </div>
@@ -136,6 +137,7 @@ export default function LiveCalls() {
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(null);
   const [tick,    setTick]    = useState(Date.now());
+  const zone = useBusinessZone();
 
   const load = useCallback(async () => {
     try {
@@ -247,7 +249,7 @@ export default function LiveCalls() {
         ) : (
           <div className="space-y-3">
             {waiting.map(c => (
-              <WaitingCard key={c.call_uuid} call={c} tick={tick} />
+              <WaitingCard key={c.call_uuid} call={c} tick={tick} tz={zone.tz} />
             ))}
           </div>
         )}
