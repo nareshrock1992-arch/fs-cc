@@ -12,6 +12,10 @@ import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import AgentSessionsTab from '../components/reports/AgentSessionsTab.jsx';
+import { fmtPct1 } from '../lib/format.js';
+import { SERIES, performanceChartStyle } from '../ui/chartTheme.js';
+
+const PERF = SERIES.performance;
 
 // ── Formatters (seconds → m:ss / h:mm:ss; percentages) ────────────────────────
 function fmtSec(s) {
@@ -41,7 +45,6 @@ export function addDaysStr(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
-const fmtPct = v => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 
 // ── Range-level KPI derivation (from TOTALS, never averages-of-averages) ───────
 // When a single agent is selected, the backend row already carries the exact
@@ -126,7 +129,7 @@ const COLS = [
   { key: 'calls_offered',      label: 'Offered',     align: 'right', fmt: (r) => num(r.calls_offered) },
   { key: 'calls_answered',     label: 'Answered',    align: 'right', fmt: (r) => num(r.calls_answered) },
   { key: 'calls_missed',       label: 'Missed',      align: 'right', fmt: (r) => num(r.calls_missed) },
-  { key: 'answer_rate',        label: 'Answer Rate', align: 'right', fmt: (r) => fmtPct(r.answer_rate) },
+  { key: 'answer_rate',        label: 'Answer Rate', align: 'right', fmt: (r) => fmtPct1(r.answer_rate) },
   { key: 'avg_talk_seconds',   label: 'Avg Talk',    align: 'right', fmt: (r) => fmtSec(avgTalkOf(r)) },
   { key: 'total_talk_seconds', label: 'Total Talk',  align: 'right', fmt: (r) => fmtSec(r.total_talk_seconds) },
   { key: 'avg_ring_seconds',   label: 'Avg Ring',    align: 'right', fmt: (r) => fmtSec(avgRingOf(r)) },
@@ -211,7 +214,7 @@ export default function AgentPerformanceDashboard() {
         title: `Agent Performance — ${nm(r)}`,
         cards: [
           { label: 'Calls Answered',              who: nm(r), value: `${num(r.calls_answered)} calls`, sub: `of ${num(r.calls_offered)} offered` },
-          { label: 'Answer Rate',                 who: nm(r), value: fmtPct(r.answer_rate),            sub: `${num(r.calls_answered)}/${num(r.calls_offered)} answered/offered` },
+          { label: 'Answer Rate',                 who: nm(r), value: fmtPct1(r.answer_rate),            sub: `${num(r.calls_answered)}/${num(r.calls_offered)} answered/offered` },
           { label: 'Fastest Response (Avg Ring)', who: nm(r), value: fmtSec(avgRingOf(r)),              sub: hasRingData(r) ? `${num(r.calls_answered)} answered` : 'no ring time recorded' },
         ],
       };
@@ -230,8 +233,8 @@ export default function AgentPerformanceDashboard() {
       mode: 'team',
       title: 'Recognition',
       cards: [
-        { icon: 'trophy', label: 'Most Calls Answered', who: nm(mostAnswered), value: `${num(mostAnswered.calls_answered)} calls`,       sub: `${fmtPct(mostAnswered.answer_rate)} answer rate` },
-        { icon: 'award',  label: 'Highest Answer Rate', who: nm(bestRate),     value: fmtPct(bestRate.answer_rate),                     sub: `${num(bestRate.calls_answered)}/${num(bestRate.calls_offered)} answered/offered` },
+        { icon: 'trophy', label: 'Most Calls Answered', who: nm(mostAnswered), value: `${num(mostAnswered.calls_answered)} calls`,       sub: `${fmtPct1(mostAnswered.answer_rate)} answer rate` },
+        { icon: 'award',  label: 'Highest Answer Rate', who: nm(bestRate),     value: fmtPct1(bestRate.answer_rate),                     sub: `${num(bestRate.calls_answered)}/${num(bestRate.calls_offered)} answered/offered` },
         fastest
           ? { icon: 'zap', label: 'Fastest Response', who: nm(fastest), value: `${fmtSec(fastest.avg_ring_seconds)} avg ring`, sub: `${num(fastest.calls_answered)} answered` }
           : { icon: 'zap', label: 'Fastest Response', who: '—', value: '—', sub: 'no ring time recorded in this period' },
@@ -401,7 +404,7 @@ function TrendChart({ data, kind }) {
   if (!data || data.length === 0) {
     return <p className="text-xs text-ink-faint py-8 text-center">No daily data for the selected period.</p>;
   }
-  const axisTick = { fontSize: 11, fill: 'rgb(var(--text-secondary))', fontFamily: 'Inter, system-ui, sans-serif' };
+  const axisTick = performanceChartStyle.axisTick;
   // Per-metric Y-axis unit formatter + tooltip value formatter, so every chart
   // shows correct units (calls / % / duration) rather than bare numbers.
   const isDuration = kind === 'talk' || kind === 'ring';
@@ -413,11 +416,11 @@ function TrendChart({ data, kind }) {
       : (v, n) => [`${v} calls`, n];
   const common = (
     <>
-      <CartesianGrid strokeDasharray="3 3" stroke="rgba(139,153,184,0.12)" vertical={false} />
+      <CartesianGrid strokeDasharray="3 3" stroke={performanceChartStyle.grid} vertical={false} />
       <XAxis dataKey="day" tickFormatter={dayLabel} tick={axisTick} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={24} />
       <YAxis tick={axisTick} axisLine={false} tickLine={false} allowDecimals={false} width={40}
         tickFormatter={yFmt} domain={kind === 'rate' ? [0, 100] : undefined} />
-      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={dayLabel} formatter={tipFmt} />
+      <Tooltip contentStyle={performanceChartStyle.tooltip} labelFormatter={dayLabel} formatter={tipFmt} />
     </>
   );
   return (
@@ -425,9 +428,9 @@ function TrendChart({ data, kind }) {
       {kind === 'bars' ? (
         <BarChart data={data} margin={{ top: 4, right: 6, left: -20, bottom: 0 }} barCategoryGap="25%">
           {common}
-          <Bar dataKey="offered"  name="Calls Offered"  fill="#3B82F6" radius={[2, 2, 0, 0]} />
-          <Bar dataKey="answered" name="Calls Answered" fill="#27C98A" radius={[2, 2, 0, 0]} />
-          <Bar dataKey="missed"   name="Calls Missed"   fill="#EF4444" radius={[2, 2, 0, 0]} />
+          <Bar dataKey="offered"  name="Calls Offered"  fill={PERF.offered} radius={[2, 2, 0, 0]} />
+          <Bar dataKey="answered" name="Calls Answered" fill={PERF.answered} radius={[2, 2, 0, 0]} />
+          <Bar dataKey="missed"   name="Calls Missed"   fill={PERF.missed} radius={[2, 2, 0, 0]} />
         </BarChart>
       ) : (
         <LineChart data={data} margin={{ top: 4, right: 6, left: -20, bottom: 0 }}>
@@ -435,7 +438,7 @@ function TrendChart({ data, kind }) {
           <Line type="monotone"
             dataKey={kind === 'rate' ? 'answer_rate' : kind === 'talk' ? 'avg_talk' : 'avg_ring'}
             name={kind === 'rate' ? 'Answer Rate' : kind === 'talk' ? 'Avg Talk' : 'Avg Ring'}
-            stroke={kind === 'rate' ? '#27C98A' : kind === 'talk' ? '#2563EB' : '#F5A623'}
+            stroke={kind === 'rate' ? PERF.rate : kind === 'talk' ? PERF.talk : PERF.ring}
             strokeWidth={2} dot={false} />
         </LineChart>
       )}

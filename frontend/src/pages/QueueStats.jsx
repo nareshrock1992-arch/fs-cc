@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stats } from '../api/client.js';
 import { useSocketEvent } from '../api/socket.js';
-import { fmtDur } from './liveops/format.js';
-import { formatTime, useBusinessZone } from '../lib/format.js';
+import { fmtDur, formatTime, useBusinessZone } from '../lib/format.js';
 
 // Durations as m:ss like everywhere else. A real 0 s stays "0:00"; "—" only when unknown.
 const fmtSeconds = (s) => (s == null || s === '' || Number.isNaN(Number(s)) ? '—' : fmtDur(Math.round(Number(s))));

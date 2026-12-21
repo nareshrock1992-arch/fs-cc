@@ -11,6 +11,7 @@ import CallReasonsTab from '../components/reports/CallReasonsTab.jsx';
 import AgentSessionsTab from '../components/reports/AgentSessionsTab.jsx';
 import { inputClass, buttonPrimary } from '../components/form.jsx';
 import { saveFile } from '../lib/quality.js';
+import { SERIES, reportsChartStyle } from '../ui/chartTheme.js';
 
 const EXPORTS = [
   { label: 'Queue CSV',  type: 'queue-performance' },
@@ -50,12 +51,7 @@ export function volumeDayLabel(v) {
   return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] || m[2]}` : String(v ?? '');
 }
 
-const COLORS = {
-  offered:   '#4C8EF5',   // blue
-  answered:  '#27C98A',   // green
-  abandoned: '#EF4444',   // red
-  ivr:       '#F5A623',   // amber
-};
+const COLORS = SERIES.reports;
 
 // ── IVR section table — reused for the Keypresses (technical) sections ──────────────
 
@@ -150,13 +146,7 @@ function TabBar({ active, onChange }) {
 
 export default function Reports() {
   const isDark = useIsDark();
-  const grid   = isDark ? { stroke: '#1C2A42' } : { stroke: '#e5e7eb' };
-  const axis   = isDark
-    ? { stroke: '#2A3A56', fontSize: 11, fontFamily: 'Inter, system-ui, sans-serif', fill: 'rgb(var(--text-secondary))' }
-    : { stroke: '#C5D0DD', fontSize: 11, fontFamily: 'Inter, system-ui, sans-serif', fill: 'rgb(var(--text-secondary))' };
-  const ttip   = isDark
-    ? { background: '#0B1220', border: '1px solid #1C2A42', borderRadius: 6, fontSize: 12, color: '#E8ECF6' }
-    : { background: '#ffffff', border: '1px solid #e5e7eb', borderRadius: 6, fontSize: 12, color: '#111827' };
+  const { grid, axis, tooltip: ttip, legend } = reportsChartStyle(isDark);
 
   const [tab,  setTab]  = useState('volume');
   const [from, setFrom] = useState(addDaysStr(localIsoDate(new Date()), -6));
@@ -273,7 +263,7 @@ export default function Reports() {
                 <XAxis dataKey="day" tickFormatter={volumeDayLabel} tick={axis} tickLine={false} axisLine={{ stroke: grid.stroke }} />
                 <YAxis tick={axis} tickLine={false} axisLine={false} allowDecimals={false} />
                 <Tooltip contentStyle={ttip} labelFormatter={volumeDayLabel} />
-                <Legend wrapperStyle={{ fontSize: 12, color: isDark ? '#8891A3' : '#6b7280' }} />
+                <Legend wrapperStyle={legend} />
                 <Line type="monotone" dataKey="offered"   stroke={COLORS.offered}   strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="answered"  stroke={COLORS.answered}  strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="abandoned" stroke={COLORS.abandoned} strokeWidth={2} dot={false} />

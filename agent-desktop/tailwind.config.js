@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       // All theme-sensitive colors are CSS-variable backed.
-      // Light values live in :root, dark values in .dark — defined in index.css.
+      // Light values live in :root, dark values in .dark — src/ui/tokens.css (+ desk-only block in index.css).
       // Opacity modifiers (bg-panel-bg/50) work because of the /alpha-value syntax.
       colors: {
         // ── FS-CC canonical semantic families (shared with Admin) ────────

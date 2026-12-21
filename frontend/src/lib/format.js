@@ -131,3 +131,38 @@ export function csvDateTime(value, tz) {
   }).formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 }
+
+// ── Durations and percentages ─────────────────────────────────────────────────────────────────
+// One copy of each helper the pages used to define for themselves (UI Phase 1A). Each keeps the
+// exact output of the copies it replaced — the pages used three different duration styles, so
+// there are three duration helpers; merging the styles is a later, visible decision.
+
+/** Duration as m:ss or h:mm:ss ("0:45", "1:02:03"); "—" for null / negative. Live Ops, Queue Stats. */
+export function fmtDur(sec) {
+  if (sec == null || sec < 0) return '—';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/** Duration as mm:ss or h:mm:ss ("00:45", "1:02:03"); "—" for null. Call History, Break History. */
+export function fmtDurPadded(s) {
+  if (s == null) return '—';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+}
+
+/** Duration in short words below an hour ("45s", "12m 34s"), h:mm:ss above; "—" for null / negative. Live Agents. */
+export function fmtDurShort(sec) {
+  if (sec == null || sec < 0) return '—';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+/** Percentage with one decimal ("81.4%", "0.0%"); "—" for null / undefined. Wallboard, Agent Performance. */
+export function fmtPct1(v) {
+  return v == null ? '—' : `${Number(v).toFixed(1)}%`;
+}

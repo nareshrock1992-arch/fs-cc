@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Settings2, WifiOff, AlertTriangle } from 'lucide-react';
 import { Stats } from '../api/client.js';
-import { formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
+import { fmtPct1, formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
 import { selectQueues, agentsForQueues, wallboardTiles, slBand, mmss } from './wallboard/model.js';
 
 // M2 Part C — Wallboard: full screen for a TV, read-only, refreshes every 5 s.
@@ -18,7 +18,6 @@ const BAND = {
   good: 'text-lamp-ok', warn: 'text-lamp-warn', bad: 'text-lamp-alert', none: 'text-ink-faint',
 };
 const num = (v) => (v == null ? '—' : v);
-const pct = (v) => (v == null ? '—' : `${Number(v).toFixed(1)}%`);
 
 function Tile({ label, value, sub, tone = '', testId }) {
   return (
@@ -113,7 +112,7 @@ export default function Wallboard() {
 
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Totals">
         <Tile testId="wb-waiting" label="Waiting now" value={num(tiles.waiting)} sub={`Longest ${mmss(tiles.longestWaitSeconds)}`} />
-        <Tile testId="wb-sl" label="Service level today" value={pct(tiles.serviceLevel)} tone={BAND[slBand(tiles.serviceLevel)]}
+        <Tile testId="wb-sl" label="Service level today" value={fmtPct1(tiles.serviceLevel)} tone={BAND[slBand(tiles.serviceLevel)]}
           sub={tiles.serviceLevel == null ? 'No answered or abandoned calls yet' : 'Answered within target'} />
         <Tile testId="wb-calls" label="Answered / abandoned today" value={`${num(tiles.answered)} / ${num(tiles.abandoned)}`} sub={`Average wait ${mmss(tiles.avgWaitSeconds)}`} />
         <Tile testId="wb-agents" label="Agents ready · on call · on break"
@@ -140,7 +139,7 @@ export default function Wallboard() {
                   <td className="px-5 py-2 text-ink">{q.display_name || q.queue_name}</td>
                   <td className="px-5 py-2 text-right tnum">{phoneOnline ? Number(q.waiting || 0) : '—'}</td>
                   <td className="px-5 py-2 text-right tnum">{phoneOnline ? mmss(q.longest_wait_seconds) : '—'}</td>
-                  <td className={`px-5 py-2 text-right tnum ${BAND[slBand(sl)]}`}>{pct(sl)}</td>
+                  <td className={`px-5 py-2 text-right tnum ${BAND[slBand(sl)]}`}>{fmtPct1(sl)}</td>
                   <td className="px-5 py-2 text-right tnum">{Number(q.answered_today || 0)}</td>
                   <td className="px-5 py-2 text-right tnum">{Number(q.abandoned_today || 0)}</td>
                 </tr>

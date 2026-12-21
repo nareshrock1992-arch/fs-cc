@@ -1,109 +1,18 @@
+/* Design tokens (CSS variables) — one source shared with the Agent Desktop.
+   Must come before the @tailwind directives (CSS @import rule). */
+@import './ui/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   FS-CC DESIGN SYSTEM — semantic token foundation (Phase 1)
+   FS-CC DESIGN SYSTEM (Supervisor / Admin)
    ---------------------------------------------------------------------------
-   Single source of truth for both FS-CC applications:
-     • frontend/       (Supervisor / Admin)  ← this file
-     • agent-desktop/  (Agent Desktop)       ← mirrors these tokens
-   Tokens are stored as space-separated RGB triplets so Tailwind's
-   `rgb(var(--x) / <alpha-value>)` syntax enables opacity modifiers
-   (e.g. bg-surface/50, text-ink/70).
-   LIGHT is the default (:root). DARK overrides via `.dark` on <html>.
-   Legacy names (--panel-*, --ink-*, --brand*) alias the canonical tokens so
-   existing markup (185 usages across 21 files) keeps compiling unchanged.
+   Colour tokens live in ./ui/tokens.css (light :root + dark .dark); the
+   Agent Desktop keeps a byte-identical copy (checked by a unit test).
+   This file holds the base styles and component primitives built on them.
    ═════════════════════════════════════════════════════════════════════════ */
-
-:root {
-  /* ── Brand / intent ──────────────────────────────────────────────── */
-  /* FS-CC identity: dark navy brand + FS-CC blue for primary actions,
-     active navigation and selection. Every intent colour is ≥4.5:1 on white
-     so it can be used for text as well as fills. */
-  --brand-navy:     20 38 61;     /* #14263D  brand mark / identity */
-  --primary:        37 99 235;    /* #2563EB  FS-CC blue — actions / active nav */
-  --primary-hover:  30 79 181;    /* #1E4FB5 */
-  --success:        18 128 92;    /* #12805C */
-  --warning:       180 83 9;      /* #B45309  amber — readable as text */
-  --danger:        196 43 43;     /* #C42B2B */
-  --info:           37 89 199;    /* #2559C7 */
-  --focus:          37 99 235;    /* #2563EB */
-
-  /* ── Surfaces ────────────────────────────────────────────────────── */
-  --bg:            243 246 250;   /* #F3F6FA  page background */
-  --surface:       255 255 255;   /* #FFFFFF  cards / sidebar */
-  --surface-2:     238 242 247;   /* #EEF2F7  table head / hover */
-  --surface-raised:247 249 252;   /* #F7F9FC  raised / inset areas */
-
-  /* ── Borders ─────────────────────────────────────────────────────── */
-  --border:        220 228 237;   /* #DCE4ED  subtle hairline */
-  --border-strong: 197 208 221;   /* #C5D0DD  inputs / dividers */
-
-  /* ── Text ────────────────────────────────────────────────────────── */
-  --text-primary:   23 35 52;     /* #172334  14.9:1 on white */
-  --text-secondary: 82 97 118;    /* #526176   6.4:1 */
-  --text-muted:    102 117 138;   /* #66758A   4.7:1 — still AA for labels */
-  --text-disabled: 154 166 181;   /* #9AA6B5  decorative / disabled only */
-
-  /* ── Contact-center status colours ───────────────────────────────────
-     Crisp, no glow. Consumed by StatusBadge/StatusLamp and charts. Light
-     values are text-safe (≥4.5:1 on white); dark overrides below.        */
-  --status-available:  18 128 92;    /* #12805C green-teal */
-  --status-oncall:     37 89 199;    /* #2559C7 blue       */
-  --status-ringing:   180 83 9;      /* #B45309 amber      */
-  --status-onbreak:   109 63 196;    /* #6D3FC4 violet     */
-  --status-loggedout: 102 117 138;   /* #66758A slate      */
-  --status-waiting:   180 83 9;      /* #B45309 amber      */
-  --status-abandoned: 196 43 43;     /* #C42B2B red        */
-  --status-noanswer:  194 65 12;     /* #C2410C orange     */
-  --status-error:     196 43 43;     /* #C42B2B red        */
-
-  /* ── Legacy aliases → canonical (do not add new usages of these) ───── */
-  --panel-bg:      var(--bg);
-  --panel-surface: var(--surface);
-  --panel-raised:  var(--surface-raised);
-  --panel-border:  var(--border);
-  --panel-accent:  var(--primary);
-  --ink:       var(--text-primary);
-  --ink-dim:   var(--text-secondary);
-  --ink-faint: var(--text-muted);
-}
-
-.dark {
-  --brand-navy:     20 38 61;     /* #14263D */
-  --primary:        37 99 235;    /* #2563EB  FS-CC blue (unchanged identity) */
-  --primary-hover:  30 79 181;    /* #1E4FB5 */
-  --success:        52 195 145;   /* #34C391 */
-  --warning:       240 164 58;    /* #F0A43A */
-  --danger:        240 106 106;   /* #F06A6A */
-  --info:          108 155 242;   /* #6C9BF2 */
-  --focus:          96 165 250;   /* #60A5FA  visible ring on dark */
-
-  --bg:             6 11 23;      /* #060B17 */
-  --surface:       11 18 32;      /* #0B1220 */
-  --surface-2:     17 27 46;      /* #111B2E */
-  --surface-raised:17 27 46;      /* #111B2E */
-
-  --border:        28 42 66;      /* #1C2A42 */
-  --border-strong: 42 58 86;      /* #2A3A56 */
-
-  --text-primary:  232 236 246;   /* #E8ECF6 */
-  --text-secondary:139 153 184;   /* #8B99B8 */
-  --text-muted:    133 146 172;   /* #8592AC  ≥5:1 on surface */
-  --text-disabled: 100 112 138;   /* #64708A  dimmer than muted, still readable */
-
-  /* Status colours — brighter tints so dots AND text stay legible on dark. */
-  --status-available:  52 195 145;   /* #34C391 */
-  --status-oncall:    108 155 242;   /* #6C9BF2 */
-  --status-ringing:   240 164 58;    /* #F0A43A */
-  --status-onbreak:   169 139 240;   /* #A98BF0 */
-  --status-loggedout: 140 153 176;   /* #8C99B0 */
-  --status-waiting:   240 164 58;    /* #F0A43A */
-  --status-abandoned: 240 106 106;   /* #F06A6A */
-  --status-noanswer:  242 138 74;    /* #F28A4A */
-  --status-error:     240 106 106;   /* #F06A6A */
-}
 
 /* ═══ Base ═══════════════════════════════════════════════════════════════ */
 @layer base {

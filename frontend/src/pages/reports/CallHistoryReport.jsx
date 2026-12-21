@@ -9,16 +9,10 @@ import { useAuth } from '../../hooks/useAuth.js';
 import { canPlay, noRecordingReason } from '../../lib/recording.js';
 import { ScoreBadge, StatusTag } from '../../components/quality/Scoring.jsx';
 import { reasonWord, scoreLabel } from '../../lib/quality.js';
-import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
+import { fmtDurPadded, formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 const LIMIT = 25;
 
-function fmtDur(s) {
-  if (s == null) return '—';
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  const p = n => String(n).padStart(2, '0');
-  return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
-}
 // Business time zone (tz from useBusinessZone; undefined = this computer's zone).
 function fmtDT(iso, tz) { return iso ? formatDateTime(iso, tz, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
 
@@ -222,8 +216,8 @@ export default function CallHistoryReport() {
                     <td className="td text-ink">{c.direction === 'outbound' ? c.dnis : (c.caller_name ? `${c.caller_name} (${c.ani || '—'})` : (c.ani || 'Anonymous'))}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.queue_name || '—'}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(c.start_time, zone.tz)}</td>
-                    <td className="td text-ink-dim dark:text-ink-faint tabular-nums">{fmtDur(c.wait_seconds)}</td>
-                    <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(c.talk_seconds)}</td>
+                    <td className="td text-ink-dim dark:text-ink-faint tabular-nums">{fmtDurPadded(c.wait_seconds)}</td>
+                    <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDurPadded(c.talk_seconds)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{c.disposition || '—'}</td>
                     <td className="td whitespace-nowrap"><QualityCell c={c} playable={playable} /></td>
                   </tr>
