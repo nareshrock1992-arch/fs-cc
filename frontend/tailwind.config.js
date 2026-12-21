@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 // FS-CC Admin/Supervisor — colours are CSS-variable backed (source of truth:
-// src/index.css :root + .dark). Opacity modifiers work via `/ <alpha-value>`.
+// src/ui/tokens.css :root + .dark). Opacity modifiers work via `/ <alpha-value>`.
 // Legacy families (panel/ink/brand/lamp) are kept as aliases so existing
 // markup keeps compiling; new code should prefer the semantic families.
 const v = (name) => `rgb(var(${name}) / <alpha-value>)`;

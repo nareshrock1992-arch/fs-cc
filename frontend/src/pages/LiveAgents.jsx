@@ -10,7 +10,7 @@ import { applyPhoneEvent } from '../lib/phoneStatus.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel from '../components/Panel.jsx';
 import KpiCard from '../components/KpiCard.jsx';
-import { formatTime, useBusinessZone } from '../lib/format.js';
+import { fmtDurShort, formatTime, useBusinessZone } from '../lib/format.js';
 import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
 
 // ── Operational-state visual config (matches the backend's derived labels) ─────
@@ -24,14 +24,7 @@ const STATE_META = {
 const STATE_ORDER = { 'On Call': 0, 'Ringing': 1, 'Idle': 2, 'On Break': 3, 'Offline': 4 };
 const FILTERS = ['All', 'Idle', 'Ringing', 'On Call', 'On Break', 'Offline'];
 
-// ── Duration formatting (seconds → "1:02:03" or "12m 34s" or "45s") ────────────
-function fmtDur(sec) {
-  if (sec == null || sec < 0) return '—';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
-  return `${s}s`;
-}
+// Durations: fmtDurShort (lib/format.js) — seconds → "1:02:03" or "12m 34s" or "45s".
 function secsSince(iso, nowMs) {
   if (!iso) return null;
   const t = new Date(iso).getTime();
@@ -189,7 +182,7 @@ export default function LiveAgents() {
     { label: 'On Call',          value: kpis['On Call'], tone: 'blue',    icon: PhoneCall },
     { label: 'On Break',         value: kpis['On Break'],tone: 'purple',  icon: Coffee },
     { label: 'Offline',          value: kpis.Offline,    tone: 'default', icon: PowerOff },
-    { label: 'Longest Idle',     value: fmtDur(kpis.longestIdle), tone: kpis.longestIdle > 600 ? 'amber' : 'default', icon: Timer },
+    { label: 'Longest Idle',     value: fmtDurShort(kpis.longestIdle), tone: kpis.longestIdle > 600 ? 'amber' : 'default', icon: Timer },
   ];
 
   return (
@@ -272,7 +265,7 @@ export default function LiveAgents() {
                     <td className="td">
                       <div className="font-medium text-ink truncate max-w-[180px]">{r.full_name || r.agent_id}</div>
                       {r._loginDur != null && r.operational_state !== 'Offline' && (
-                        <div className="text-[0.6875rem] text-ink-faint">logged in {fmtDur(r._loginDur)}</div>
+                        <div className="text-[0.6875rem] text-ink-faint">logged in {fmtDurShort(r._loginDur)}</div>
                       )}
                     </td>
                     <td className="td font-mono tnum text-ink-dim">{r.avaya_extension || '—'}</td>
@@ -284,9 +277,9 @@ export default function LiveAgents() {
                       </span>
                       <PhoneStatus status={r.phone_status} className="mt-1 flex" />
                     </td>
-                    <td className="td font-mono tnum text-ink">{fmtDur(r._stateDur)}</td>
+                    <td className="td font-mono tnum text-ink">{fmtDurShort(r._stateDur)}</td>
                     <td className={`px-4 py-2.5 font-mono tnum ${r._idleDur > 600 ? 'text-amber-600 dark:text-lamp-warn font-semibold' : 'text-ink-dim'}`}>
-                      {r._idleDur != null ? fmtDur(r._idleDur) : '—'}
+                      {r._idleDur != null ? fmtDurShort(r._idleDur) : '—'}
                     </td>
                     <td className="td text-ink-dim truncate max-w-[160px]">
                       {(r.queues || []).map(q => q.display_name || q.queue).join(', ') || '—'}

@@ -17,10 +17,5 @@ export function secsSince(since, nowMs) {
   return Math.max(0, Math.floor((nowMs - t) / 1000));
 }
 
-/** Duration as m:ss or h:mm:ss; "—" for null / negative. */
-export function fmtDur(sec) {
-  if (sec == null || sec < 0) return '—';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
+/** Duration as m:ss or h:mm:ss; "—" for null / negative. One copy in lib/format.js (re-exported here). */
+export { fmtDur } from '../../lib/format.js';

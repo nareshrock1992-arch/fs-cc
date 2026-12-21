@@ -7,6 +7,7 @@ import { useMemo } from 'react';
 import { fmtDur } from './format.js';
 import { fillHours } from './model.js';
 import { hourIn, useBusinessZone } from '../../lib/format.js';
+import { SERIES, liveOpsChartStyle } from '../../ui/chartTheme.js';
 
 export { fmtDur }; // kept for existing importers (Dashboard)
 export { Metric } from './KpiHeader.jsx'; // moved in LO-2; Dashboard still imports it from here
@@ -131,13 +132,13 @@ export function CallsByHour({ data: rows, failed, scoped = false }) {
         <div className="h-48" role="img" aria-label={`Calls by hour today: ${total} offered`}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{ top: 4, right: 8, left: -18, bottom: 0 }} maxBarSize={36}>
-              <CartesianGrid vertical={false} stroke="rgb(var(--border))" />
+              <CartesianGrid vertical={false} stroke={liveOpsChartStyle.grid} />
               <XAxis dataKey="hour" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
-              <Tooltip cursor={{ fill: 'rgb(var(--border) / 0.4)' }} />
+              <Tooltip cursor={{ fill: liveOpsChartStyle.cursor }} />
               <Legend iconType="square" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="answered" name="Answered" stackId="c" fill="rgb(var(--status-available))" />
-              <Bar dataKey="abandoned" name="Abandoned" stackId="c" fill="rgb(var(--status-error))" />
+              <Bar dataKey="answered" name="Answered" stackId="c" fill={SERIES.liveOps.answered} />
+              <Bar dataKey="abandoned" name="Abandoned" stackId="c" fill={SERIES.liveOps.abandoned} />
             </BarChart>
           </ResponsiveContainer>
         </div>

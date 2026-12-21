@@ -3,16 +3,10 @@ import { Coffee, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Reports, BreakCodes, Agents } from '../../api/client.js';
 import EmptyState from '../../components/EmptyState.jsx';
 import LoadingState from '../../components/LoadingState.jsx';
-import { formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
+import { fmtDurPadded, formatDateTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
 const LIMIT = 25;
 
-function fmtDur(s) {
-  if (s == null) return '—';
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  const p = n => String(n).padStart(2, '0');
-  return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
-}
 // Business time zone (tz from useBusinessZone; undefined = this computer's zone).
 function fmtDT(iso, tz) { return iso ? formatDateTime(iso, tz, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; }
 
@@ -114,7 +108,7 @@ export default function BreakHistoryReport() {
                     <td className="td text-ink-dim">{r.break_name || r.break_code || 'Break'}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{fmtDT(r.started_at, zone.tz)}</td>
                     <td className="td text-ink-dim dark:text-ink-faint">{r.is_open ? <span className="text-brand dark:text-brand-light">In progress</span> : fmtDT(r.ended_at, zone.tz)}</td>
-                    <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDur(r.duration_seconds)}</td>
+                    <td className="td text-ink dark:text-ink-dim tabular-nums">{fmtDurPadded(r.duration_seconds)}</td>
                     <td className="td text-ink-faint text-xs">{r.source}</td>
                   </tr>
                 ))}
