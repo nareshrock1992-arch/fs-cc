@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Sun, Moon, ChevronDown, ShieldCheck, LogOut, WifiOff, Menu } from 'lucide-react';
 import { socket, useSocketEvent } from '../../api/socket.js';
 import { useAuth, clearToken } from '../../hooks/useAuth.js';
+import { canOpen } from '../../lib/can.js';
 import { pageMetaFor } from '../../lib/pageMeta.js';
 import { formatDate, formatTime, useBusinessZone, zoneNote } from '../../lib/format.js';
 
@@ -12,7 +13,7 @@ function AdminMenu({ user }) {
   const navigate   = useNavigate();
   const [open, setOpen] = useState(false);
   const ref        = useRef(null);
-  const isAdmin    = user?.role === 'admin';
+  const canOpenUsers = canOpen(user, '/users'); // same rule as the User Management page
 
   useEffect(() => {
     function handler(e) {
@@ -72,7 +73,7 @@ function AdminMenu({ user }) {
           </div>
 
           <div className="py-1">
-            {isAdmin && (
+            {canOpenUsers && (
               <button
                 role="menuitem"
                 onClick={() => { setOpen(false); navigate('/users'); }}

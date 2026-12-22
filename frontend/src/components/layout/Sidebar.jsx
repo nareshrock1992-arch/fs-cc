@@ -6,6 +6,7 @@ import {
   PhoneForwarded, Clock, HeartPulse, FileAudio, ListChecks, Star,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth.js';
+import { canOpen } from '../../lib/can.js';
 
 // Live Calls / Live Agents are consolidated into the primary "Live Operations"
 // workspace. Their routes remain active (deep links preserved) but are no longer
@@ -117,28 +118,18 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
   );
 }
 
+// Sidebar order. Each item shows only when its user may open the page (lib/can.js ROUTE_ACCESS).
+const NAV_ITEMS = [
+  ...BASE_NAV,
+  CALLBACKS_ITEM,
+  REPORTS_ITEM, AGENT_PERF_ITEM, BREAK_HISTORY_ITEM, CALL_HISTORY_ITEM, QUALITY_REPORT_ITEM,
+  BREAK_CODES_ITEM, HOURS_ITEM, OUTCOMES_ITEM, ACTIVITY_ITEM,
+  QUALITY_FORMS_ITEM, USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM,
+];
+
 function SidebarContent({ onNavigate }) {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
-  const perms = Array.isArray(user?.permissions) ? user.permissions : [];
-  const canViewReports    = isAdmin || perms.includes('view_reports');
-  const canManageBreaks   = isAdmin || perms.includes('manage_break_codes');
-  const canManageOutcomes = isAdmin || perms.includes('manage_dispositions');
-  const canManageHours    = isAdmin || perms.includes('manage_business_hours');
-  const canViewActivity   = isAdmin || perms.includes('view_activity_log');
-
-  const canSeeCallbacks   = isAdmin || user?.role === 'supervisor';
-
-  const navItems = [
-    ...BASE_NAV,
-    ...(canSeeCallbacks ? [CALLBACKS_ITEM] : []),
-    ...(canViewReports  ? [REPORTS_ITEM, AGENT_PERF_ITEM, BREAK_HISTORY_ITEM, CALL_HISTORY_ITEM, QUALITY_REPORT_ITEM] : []),
-    ...(canManageBreaks ? [BREAK_CODES_ITEM] : []),
-    ...(canManageHours  ? [HOURS_ITEM] : []),
-    ...(canManageOutcomes ? [OUTCOMES_ITEM] : []),
-    ...(canViewActivity ? [ACTIVITY_ITEM] : []),
-    ...(isAdmin         ? [QUALITY_FORMS_ITEM, USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM] : []),
-  ];
+  const navItems = NAV_ITEMS.filter(({ to }) => canOpen(user, to));
 
   const operationsItems = navItems.filter(({ to }) => !MANAGEMENT_PATHS.includes(to));
   const managementItems = navItems.filter(({ to }) => MANAGEMENT_PATHS.includes(to));
@@ -172,7 +163,7 @@ function SidebarContent({ onNavigate }) {
           ))}
         </div>
 
-        {(canViewReports || canManageBreaks || canManageOutcomes || canManageHours || canViewActivity || isAdmin) && (
+        {managementItems.length > 0 && (
           <>
             <p className="px-3 pt-4 pb-1 text-[0.6875rem] font-semibold text-ink-faint">
               Management

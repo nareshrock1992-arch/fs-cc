@@ -2,20 +2,21 @@
 // Activity Log. Words follow the approved mockup (feature-briefs/qm1-quality-scoring-mockup.html).
 
 import { scoreEvaluation, questionsOf } from './qmScore.js';
+import { PERMISSIONS, can, canOpen, isAdmin } from './can.js';
 
 export { scoreEvaluation, questionsOf };
 
 /** Permission key and its label in the user permission editor. */
-export const EVALUATE_PERMISSION = 'evaluate_calls';
+export const EVALUATE_PERMISSION = PERMISSIONS.EVALUATE_CALLS;
 
-const perms = (user) => (Array.isArray(user?.permissions) ? user.permissions : []);
-export const isAdminUser = (user) => user?.role === 'admin';
+// UI Phase 1B: the rules themselves live in lib/can.js; these names stay for existing callers.
+export const isAdminUser = isAdmin;
 /** May score calls (the server still checks queues and own calls). */
-export const canEvaluateCalls = (user) => isAdminUser(user) || perms(user).includes(EVALUATE_PERMISSION);
+export const canEvaluateCalls = (user) => can(user, PERMISSIONS.EVALUATE_CALLS);
 /** May open the quality report. */
-export const canViewQualityReport = (user) => isAdminUser(user) || perms(user).includes('view_reports');
+export const canViewQualityReport = (user) => canOpen(user, '/reports/quality');
 /** May open a call's scoring page or an evaluation (read or score). */
-export const canOpenQuality = (user) => canEvaluateCalls(user) || canViewQualityReport(user);
+export const canOpenQuality = (user) => canOpen(user, '/quality/calls/:callUuid');
 
 /** "70 %" / "81.4 %"; null → "—". */
 export function pct(v) {
