@@ -4,7 +4,7 @@ export const KPI_TILES = [
   // [id, group, label]
   ['waiting',   'now',   'Waiting'],
   ['longest',   'now',   'Longest wait'],
-  ['agents',    'now',   'Agents available'],
+  ['agents',    'now',   'Agents'],
   ['active',    'now',   'Active calls'],
   ['sl',        'today', 'Service level'],
   ['avgwait',   'today', 'Avg wait'],

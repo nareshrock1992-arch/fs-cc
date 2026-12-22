@@ -49,6 +49,8 @@ const kpi = (label) => {
   const box = [...host.querySelectorAll('[data-kpi]')].find(d => d.firstChild?.textContent === label);
   return { value: box.children[1].textContent, sub: box.children[2]?.textContent };
 };
+// Agents tile (LO-6 design): a bar split by state + the five counts, e.g. "2 available, 1 on call, …".
+const agentsLegend = () => host.querySelector('[data-kpi="agents"]').children[2]?.textContent;
 // Alerts are one button in the command bar (LO-6a); the list opens in a menu.
 const alertsBtn = () => host.querySelector('[data-testid="alerts-button"]');
 const openAlerts = async () => { await click(alertsBtn()); return host.querySelector('[role="dialog"][aria-label="Alerts"]'); };
@@ -103,7 +105,7 @@ describe('Live Operations — LO-2 header', () => {
     expect(kpi('Abandoned').value).toBe('2');
     expect(kpi('Abandoned').sub).toBe('5% of calls');            // 2 ÷ 40
     expect(kpi('Service level').value).toBe('87.5%');   // (0.5×10 + 1×30) / 40
-    expect(kpi('Agents available').value).toBe('2');
+    expect(agentsLegend()).toMatch(/^2 available, /);
     const status = host.querySelector('[data-testid="status-line"]').textContent;
     expect(status).toContain('Live');
     // Billing caller waiting 0:40 over a 30 s target → critical: counted on the button, named in the menu.
@@ -123,7 +125,7 @@ describe('Live Operations — LO-2 header', () => {
     expect(kpi('Answered').sub).toBe('of 30 offered');
     expect(kpi('Service level').value).toBe('100%');
     expect(kpi('Avg wait').value).toBe('0:10');
-    expect(kpi('Agents available').value).toBe('1');
+    expect(agentsLegend()).toMatch(/^1 available, /);
     expect(rowsOf('Queues needing attention').map(r => r.cells[0].textContent)).toEqual(['Billing']);
     expect(rowsOf('Calls waiting & ringing').map(r => r.cells[1].textContent).sort()).toEqual(['0502', '0503']);
     expect(rowsOf('Agent Floor Status').map(r => r.querySelector('td .font-medium').textContent).sort()).toEqual(['Bea', 'Ben']);
@@ -219,6 +221,8 @@ describe('Live Operations — LO-2 header', () => {
     expect(status).toContain('Stale — reconnecting');
     expect(status).toContain('last update 0:18 ago');
     expect(kpi('Waiting').sub).toBe('as of 0:18 ago');
+    expect(agentsLegend()).toMatch(/^\d+ available, /);             // Agents counts stay (greyed) …
+    expect(host.querySelector('[data-kpi="agents"]').firstChild.textContent).toBe('Agents · as of 0:18 ago'); // … dated in the label
   });
 
   it('disconnected: red status, no duplicate FreeSWITCH alert in the critical line', async () => {

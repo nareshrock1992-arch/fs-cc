@@ -32,6 +32,7 @@ vi.mock('../../components/PhoneStatus.jsx', () => ({ default: () => null }));
 const { default: LiveOperations } = await import('../LiveOperations.jsx');
 const { Calls, Stats, Schedules } = await import('../../api/client.js');
 const { sanitizeKpi, KPI_DEFAULT } = await import('../liveops/kpis.js');
+const { kpiTiles } = await import('../liveops/KpiHeader.jsx');
 
 let host; let root;
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
@@ -52,6 +53,8 @@ const kpi = (label) => {
   const box = [...host.querySelectorAll('[data-kpi]')].find(d => d.firstChild?.textContent === label);
   return { value: box.children[1].textContent, sub: box.children[2]?.textContent };
 };
+// Agents tile (LO-6 design): a bar split by state + the five counts, e.g. "2 available, 1 on call, …".
+const agentsLegend = () => host.querySelector('[data-kpi="agents"]').children[2]?.textContent;
 // Alerts are one button in the command bar (LO-6a); the list opens in a menu.
 const alertsBtn = () => host.querySelector('[data-testid="alerts-button"]');
 const openAlerts = async () => { await click(alertsBtn()); return host.querySelector('[role="dialog"][aria-label="Alerts"]'); };
@@ -109,8 +112,20 @@ describe('Live Operations — LO-6a command bar and KPI strip', () => {
     const today = host.querySelector('[role="group"][aria-label="Today — figures for the business day"]');
     expect([...now.querySelectorAll('[data-kpi]')].map(d => d.dataset.kpi)).toEqual(['waiting', 'longest', 'agents']);
     expect([...today.querySelectorAll('[data-kpi]')].map(d => d.dataset.kpi)).toEqual(['sl', 'avgwait', 'answered', 'abandoned']);
-    // The Agents tile names every state count (never colour only): 1 on call, 0 ringing, 0 break, 0 offline.
-    expect(kpi('Agents available').sub).toBe('1 on call, 0 ringing, 0 break, 0 offline');
+    // The Agents tile names every state count (never colour only) under a bar split by state.
+    expect(agentsLegend()).toBe('2 available, 1 on call, 0 ringing, 0 break, 0 offline');
+    expect(kpi('Service level').sub).toBe('within target');
+    const seg = [...host.querySelectorAll('[data-kpi="agents"] i')].map(i => Math.round(parseFloat(i.style.width)));
+    expect(seg).toEqual([67, 33]);   // 2 available, 1 on call; empty states drawn as nothing
+    // NOW is wider than TODAY (mockup): the Agents tile weighs more than the others.
+    const flex = (g) => parseFloat(g.style.flex);
+    expect(flex(now)).toBeGreaterThan(flex(today));
+    // Choose figures sits in the command bar next to KPIs, not inside the strip.
+    const bar = host.querySelector('[data-testid="command-bar"]');
+    expect(bar.querySelector('button[aria-label="Choose figures"]')).not.toBeNull();
+    expect(host.querySelector('#lo-kpis button[aria-label="Choose figures"]')).toBeNull();
+    // Queue scope is one control: the "Queues" word is inside the button.
+    expect(bar.querySelector('button[aria-label^="Queue scope"]').textContent).toMatch(/^QueuesAll queues/);
   });
 
   it('choose figures: add Active calls and Offered, keep at least one, saved per user', async () => {
@@ -122,7 +137,7 @@ describe('Live Operations — LO-6a command bar and KPI strip', () => {
     expect(kpi('Offered').value).toBe('40');
     expect(saved().kpi.tiles).toEqual(['waiting', 'longest', 'agents', 'active', 'sl', 'avgwait', 'answered', 'abandoned', 'offered']);
     // Untick all but Waiting: the last one cannot be unticked.
-    for (const l of ['Longest wait', 'Agents available', 'Active calls', 'Service level', 'Avg wait', 'Answered', 'Abandoned', 'Offered']) {
+    for (const l of ['Longest wait', 'Agents', 'Active calls', 'Service level', 'Avg wait', 'Answered', 'Abandoned', 'Offered']) {
       await act(async () => { box(pop, l).click(); });
     }
     expect(tileIds()).toEqual(['waiting']);
@@ -158,7 +173,13 @@ describe('Live Operations — LO-6a command bar and KPI strip', () => {
     expect(toggle().getAttribute('aria-controls')).toBeNull();      // the strip is not in the page while collapsed
     expect(toggle().textContent.trim()).toBe('KPIs');                // visible word = accessible name
     expect(host.querySelector('[data-testid="kpi-summary"]').textContent)
-      .toBe('3 waiting · longest 0:40 · service level 87.5% · 2 available');
+      .toBe('· 3 waiting · longest 0:40 · SL today 87.5% · 2 available');
+    // The summary sits inside the command bar (LO-6 design), and Choose figures is gone while collapsed.
+    expect(host.querySelector('[data-testid="command-bar"] [data-testid="kpi-summary"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Choose figures"]')).toBeNull();
+    // The scope count gives its place to the summary; View and KPIs stay together.
+    expect(host.querySelector('[data-testid="scope-bar"]').textContent).not.toContain('in scope');
+    expect(toggle().closest('.ml-auto').querySelector('button[aria-label^="Saved views"]')).not.toBeNull();
     expect(saved().kpi.collapsed).toBe(true);
     await remount();
     expect(host.querySelector('#lo-kpis')).toBeNull();
@@ -288,6 +309,26 @@ describe('sanitizeKpi — saved KPI settings are untrusted', () => {
     ['collapsed as "true"', { collapsed: 'true' }, { collapsed: false, tiles: KPI_DEFAULT }],
     ['collapsed true', { collapsed: true, tiles: ['sl'] }, { collapsed: true, tiles: ['sl'] }],
   ])('%s', (_n, raw, want) => { expect(sanitizeKpi(raw)).toEqual(want); });
+});
+
+describe('Agents tile — short-staffed signal', () => {
+  const render = async (k, asOf) => {
+    const el = document.createElement('div');
+    const r = createRoot(el);
+    await act(async () => { r.render(kpiTiles({ k, sl: null }).agents.body(asOf)); });
+    const avail = [...el.querySelectorAll('b')][0];
+    r.unmount();
+    return avail.className;
+  };
+  const base = { waiting: 0, longestWait: 0, slaBreached: 0, available: 0, onCall: 2, ringing: 0, onBreak: 1, offline: 0 };
+  it('callers waiting and nobody free: the available count is red', async () => {
+    expect(await render({ ...base, waiting: 3 })).toContain('text-status-error');
+  });
+  it('nobody waiting, or someone free, or the feed is stale: not red', async () => {
+    expect(await render(base)).not.toContain('text-status-error');
+    expect(await render({ ...base, waiting: 3, available: 1 })).not.toContain('text-status-error');
+    expect(await render({ ...base, waiting: 3 }, '0:18')).not.toContain('text-status-error');
+  });
 });
 
 describe('Live Operations — LO-6a views keep the KPI choice', () => {

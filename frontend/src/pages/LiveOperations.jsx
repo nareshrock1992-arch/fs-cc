@@ -17,7 +17,7 @@ import { QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liv
 import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope,
   withClosedHealth, sortQueues, QUEUE_SORTS, agentInQueue } from './liveops/model.js';
 import { WorkspaceTabs, TabPanel, TabToolbar, Chips, ToggleChip } from './liveops/Workspace.jsx';
-import KpiHeader, { KpiSummary } from './liveops/KpiHeader.jsx';
+import KpiHeader, { KpiSummary, ChooseFigures } from './liveops/KpiHeader.jsx';
 import StatusLine from './liveops/StatusLine.jsx';
 import ScopeBar from './liveops/ScopeBar.jsx';
 import { useWorkspacePrefs, VIEW_DEFAULTS, AGENT_COLUMNS, sameScreen } from './liveops/useWorkspacePrefs.js';
@@ -942,26 +942,28 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
         <div className="min-w-0">
           <ScopeBar queues={queueList} scope={scope} onScope={setScope}
             sets={prefs.sets} onSaveSet={saveSet} onDeleteSet={deleteSet}
-            agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} />
+            agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} showCount={!collapsed} />
         </div>
-        <div className="flex-1" aria-hidden="true" />
+        {collapsed ? <KpiSummary f={figures} asOf={asOf} /> : <div className="flex-1" aria-hidden="true" />}
+        {/* View + KPIs stay together on the right; they never split over two lines. */}
+        <div className="flex items-center gap-3 shrink-0 ml-auto">
         <ViewsMenu views={prefs.views} current={currentView} landing={prefs.landing}
           onApply={applyView} onSave={saveView} onDelete={deleteView} onLanding={setLanding} />
-        <button type="button" onClick={() => setKpi({ collapsed: !collapsed })}
-          aria-expanded={!collapsed} aria-controls={collapsed ? undefined : 'lo-kpis'} data-testid="kpi-toggle"
-          title={collapsed ? 'Show KPIs' : 'Hide KPIs'}
-          className="input-sm inline-flex items-center gap-1.5 shrink-0 font-medium hover:bg-surface-2">
-          KPIs <ChevronDown size={14} className={collapsed ? '' : 'rotate-180'} aria-hidden="true" />
-        </button>
+        <div className="inline-flex shrink-0">
+          <button type="button" onClick={() => setKpi({ collapsed: !collapsed })}
+            aria-expanded={!collapsed} aria-controls={collapsed ? undefined : 'lo-kpis'} data-testid="kpi-toggle"
+            title={collapsed ? 'Show KPIs' : 'Hide KPIs'}
+            className={`input-sm relative focus:z-10 inline-flex items-center gap-1.5 font-medium hover:bg-surface-2 ${collapsed ? '' : 'rounded-r-none'}`}>
+            KPIs <ChevronDown size={14} className={collapsed ? '' : 'rotate-180'} aria-hidden="true" />
+          </button>
+          {!collapsed && <ChooseFigures tiles={prefs.kpi.tiles} onChange={(tiles) => setKpi({ tiles })} />}
+        </div>
+        </div>
       </div>
 
       {/* KPI strip — Now (live) and Today, the figures this supervisor chose, for the queues in scope.
-          Collapsed: one slim line with the four figures that matter most. */}
-      {collapsed && <KpiSummary f={figures} asOf={asOf} />}
-      {!collapsed && (
-        <KpiHeader tiles={prefs.kpi.tiles} figures={figures} asOf={asOf} scoped={!!scopeSet}
-          onTiles={(tiles) => setKpi({ tiles })} />
-      )}
+          Collapsed: the four figures that matter most move into the command bar. */}
+      {!collapsed && <KpiHeader tiles={prefs.kpi.tiles} figures={figures} asOf={asOf} scoped={!!scopeSet} />}
 
       {error && (
         <p role="alert" className="inline-flex items-center gap-1.5 text-xs text-status-error">
