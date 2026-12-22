@@ -1,0 +1,1373 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > 'admin' listed as a permission 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > admin 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/activity-log → ActivityLog",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/break-codes → BreakCodes",
+  "/business-hours": "/business-hours → BusinessHours",
+  "/call-recording": "/call-recording → CallRecording",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/disposition-codes → DispositionCodes",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/quality-forms → QualityForms",
+  "/quality-forms/7": "/quality-forms/7 → QualityFormBuilder",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/system-health → SystemHealth",
+  "/users": "/users → UserManagement",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > admin, permissions missing 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/activity-log → ActivityLog",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/break-codes → BreakCodes",
+  "/business-hours": "/business-hours → BusinessHours",
+  "/call-recording": "/call-recording → CallRecording",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/disposition-codes → DispositionCodes",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/quality-forms → QualityForms",
+  "/quality-forms/7": "/quality-forms/7 → QualityFormBuilder",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/system-health → SystemHealth",
+  "/users": "/users → UserManagement",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > agent token 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/ → Dashboard",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > agent token holding view_reports 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/ → Dashboard",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > permissions as a string 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > role in wrong case (Admin) 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/ → Dashboard",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > signed out 1`] = `
+{
+  "/": "/login → Login",
+  "/activity-log": "/login → Login",
+  "/agent-performance": "/login → Login",
+  "/agents": "/login → Login",
+  "/break-codes": "/login → Login",
+  "/business-hours": "/login → Login",
+  "/call-recording": "/login → Login",
+  "/callbacks": "/login → Login",
+  "/disposition-codes": "/login → Login",
+  "/live-agents": "/login → Login",
+  "/live-calls": "/login → Login",
+  "/live-operations": "/login → Login",
+  "/login": "/login → Login",
+  "/no-such-page": "/login → Login",
+  "/quality-forms": "/login → Login",
+  "/quality-forms/7": "/login → Login",
+  "/quality/calls/abc-123": "/login → Login",
+  "/quality/evaluations/5": "/login → Login",
+  "/queue-stats": "/login → Login",
+  "/queues": "/login → Login",
+  "/reports": "/login → Login",
+  "/reports/break-history": "/login → Login",
+  "/reports/call-history": "/login → Login",
+  "/reports/quality": "/login → Login",
+  "/system-health": "/login → Login",
+  "/users": "/login → Login",
+  "/wallboard": "/login → Login",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + change_agent_state 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + evaluate_calls 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + manage_break_codes 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/break-codes → BreakCodes",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + manage_business_hours 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/business-hours → BusinessHours",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + manage_dispositions 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/disposition-codes → DispositionCodes",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + view_activity_log 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/activity-log → ActivityLog",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + view_caller_id 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + view_reports + evaluate_calls 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor + view_reports 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor, all permissions 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/activity-log → ActivityLog",
+  "/agent-performance": "/agent-performance → AgentPerformance",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/break-codes → BreakCodes",
+  "/business-hours": "/business-hours → BusinessHours",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/disposition-codes → DispositionCodes",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/quality/calls/abc-123 → EvaluateCall",
+  "/quality/evaluations/5": "/quality/evaluations/5 → EvaluationDetail",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/reports → Reports",
+  "/reports/break-history": "/reports/break-history → BreakHistory",
+  "/reports/call-history": "/reports/call-history → CallHistory",
+  "/reports/quality": "/reports/quality → QualityReport",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor, no permissions 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — every route × every kind of user lands where it does on the baseline > supervisor, permissions missing 1`] = `
+{
+  "/": "/ → Dashboard",
+  "/activity-log": "/ → Dashboard",
+  "/agent-performance": "/ → Dashboard",
+  "/agents": "/agents → Agents",
+  "/break-codes": "/ → Dashboard",
+  "/business-hours": "/ → Dashboard",
+  "/call-recording": "/ → Dashboard",
+  "/callbacks": "/callbacks → Callbacks",
+  "/disposition-codes": "/ → Dashboard",
+  "/live-agents": "/live-agents → LiveAgents",
+  "/live-calls": "/live-calls → LiveCalls",
+  "/live-operations": "/live-operations → LiveOperations",
+  "/login": "/login → Login",
+  "/no-such-page": "/ → Dashboard",
+  "/quality-forms": "/ → Dashboard",
+  "/quality-forms/7": "/ → Dashboard",
+  "/quality/calls/abc-123": "/ → Dashboard",
+  "/quality/evaluations/5": "/ → Dashboard",
+  "/queue-stats": "/queue-stats → QueueStats",
+  "/queues": "/queues → Queues",
+  "/reports": "/ → Dashboard",
+  "/reports/break-history": "/ → Dashboard",
+  "/reports/call-history": "/ → Dashboard",
+  "/reports/quality": "/ → Dashboard",
+  "/system-health": "/ → Dashboard",
+  "/users": "/ → Dashboard",
+  "/wallboard": "/wallboard → Wallboard",
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > 'admin' listed as a permission 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > admin 1`] = `
+{
+  "menu": [
+    "User Management",
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+      "Break Codes → /break-codes",
+      "Business hours → /business-hours",
+      "Call Outcomes → /disposition-codes",
+      "Activity Log → /activity-log",
+      "Quality forms → /quality-forms",
+      "User Management → /users",
+      "Call recording → /call-recording",
+      "System health → /system-health",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+      "Break Codes",
+      "Business hours",
+      "Call Outcomes",
+      "Activity Log",
+      "Quality forms",
+      "User Management",
+      "Call recording",
+      "System health",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > admin, permissions missing 1`] = `
+{
+  "menu": [
+    "User Management",
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+      "Break Codes → /break-codes",
+      "Business hours → /business-hours",
+      "Call Outcomes → /disposition-codes",
+      "Activity Log → /activity-log",
+      "Quality forms → /quality-forms",
+      "User Management → /users",
+      "Call recording → /call-recording",
+      "System health → /system-health",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+      "Break Codes",
+      "Business hours",
+      "Call Outcomes",
+      "Activity Log",
+      "Quality forms",
+      "User Management",
+      "Call recording",
+      "System health",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > agent token 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > agent token holding view_reports 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > permissions as a string 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > role in wrong case (Admin) 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + change_agent_state 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + evaluate_calls 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + manage_break_codes 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Break Codes → /break-codes",
+    ],
+    "management": [
+      "Break Codes",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + manage_business_hours 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Business hours → /business-hours",
+    ],
+    "management": [
+      "Business hours",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + manage_dispositions 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Call Outcomes → /disposition-codes",
+    ],
+    "management": [
+      "Call Outcomes",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + view_activity_log 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Activity Log → /activity-log",
+    ],
+    "management": [
+      "Activity Log",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + view_caller_id 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + view_reports + evaluate_calls 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor + view_reports 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor, all permissions 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+      "Management",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+      "Reports → /reports",
+      "Agent Performance → /agent-performance",
+      "Break History → /reports/break-history",
+      "Call History → /reports/call-history",
+      "Quality → /reports/quality",
+      "Break Codes → /break-codes",
+      "Business hours → /business-hours",
+      "Call Outcomes → /disposition-codes",
+      "Activity Log → /activity-log",
+    ],
+    "management": [
+      "Reports",
+      "Agent Performance",
+      "Break History",
+      "Call History",
+      "Quality",
+      "Break Codes",
+      "Business hours",
+      "Call Outcomes",
+      "Activity Log",
+    ],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor, no permissions 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;
+
+exports[`RBAC proof — sidebar items, Management heading and account menu per user > supervisor, permissions missing 1`] = `
+{
+  "menu": [
+    "Sign out",
+  ],
+  "sidebar": {
+    "headings": [
+      "Operations",
+    ],
+    "links": [
+      "Dashboard → /",
+      "Live Operations → /live-operations",
+      "Queue Stats → /queue-stats",
+      "Wallboard → /wallboard",
+      "Agents → /agents",
+      "Queues → /queues",
+      "Callbacks → /callbacks",
+    ],
+    "management": [],
+    "operations": [
+      "Dashboard",
+      "Live Operations",
+      "Queue Stats",
+      "Wallboard",
+      "Agents",
+      "Queues",
+      "Callbacks",
+    ],
+  },
+}
+`;

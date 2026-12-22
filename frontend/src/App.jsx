@@ -2,7 +2,8 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Routes, Route } from 'react-router-dom';
 // PERF-1: pages are loaded on demand (code splitting); Login and Layout stay in the main bundle.
 import { useAuth } from './hooks/useAuth.js';
-import { canOpenQuality } from './lib/quality.js';
+// UI Phase 1B: who may open which page lives in one table (lib/can.js ROUTE_ACCESS).
+import RequireAccess from './components/RequireAccess.jsx';
 
 import Layout from './components/layout/Layout.jsx';
 import Login from './pages/Login.jsx';
@@ -37,85 +38,20 @@ function ProtectedRoute({ children }) {
   return isAuth ? children : <Navigate to="/login" replace />;
 }
 
-function AdminRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  if (user?.role !== 'admin') return <Navigate to="/" replace />;
-  return children;
-}
-
-function ReportsRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  const canView =
-    user?.role === 'admin' ||
-    (Array.isArray(user?.permissions) && user.permissions.includes('view_reports'));
-  if (!canView) return <Navigate to="/" replace />;
-  return children;
-}
-
-function BreakCodesRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  const canManage =
-    user?.role === 'admin' ||
-    (Array.isArray(user?.permissions) && user.permissions.includes('manage_break_codes'));
-  if (!canManage) return <Navigate to="/" replace />;
-  return children;
-}
-
-function BusinessHoursRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  const canManage =
-    user?.role === 'admin' ||
-    (Array.isArray(user?.permissions) && user.permissions.includes('manage_business_hours'));
-  if (!canManage) return <Navigate to="/" replace />;
-  return children;
-}
-
-function OutcomesRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  const canManage =
-    user?.role === 'admin' ||
-    (Array.isArray(user?.permissions) && user.permissions.includes('manage_dispositions'));
-  if (!canManage) return <Navigate to="/" replace />;
-  return children;
-}
-
-function ActivityRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  const canView =
-    user?.role === 'admin' ||
-    (Array.isArray(user?.permissions) && user.permissions.includes('view_activity_log'));
-  if (!canView) return <Navigate to="/" replace />;
-  return children;
-}
-
 // QM1: scoring a call / an evaluation — admins, "Evaluate calls" or "View reports" (the server
-// checks queues and answers 404 outside them).
+// checks queues and answers 404 outside them). Exported before 1B, so the name is kept.
 export function QualityRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  if (!canOpenQuality(user)) return <Navigate to="/" replace />;
-  return children;
+  return <RequireAccess page="/quality/calls/:callUuid">{children}</RequireAccess>;
 }
 
-// M8 part 3a: callbacks list — admins and supervisors (same rule as the backend).
-function SupervisorRoute({ children }) {
-  const { user, isAuth } = useAuth();
-  if (!isAuth) return <Navigate to="/login" replace />;
-  if (user?.role !== 'admin' && user?.role !== 'supervisor') return <Navigate to="/" replace />;
-  return children;
-}
+// `page` = the route pattern in lib/can.js ROUTE_ACCESS (signed out → /login, no access → /).
+const guard = (page, element) => <RequireAccess page={page}>{element}</RequireAccess>;
 
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      {/* Full-screen wallboard for a TV (M2): any signed-in admin/supervisor, no sidebar. */}
+      {/* Full-screen wallboard for a TV (M2): any signed-in portal user, no sidebar. */}
       <Route path="/wallboard" element={
         <ProtectedRoute>
           <Suspense fallback={<p className="p-4 text-sm text-ink-dim" role="status">Loading…</p>}><Wallboard /></Suspense>
@@ -138,87 +74,25 @@ export default function App() {
         <Route path="agents" element={<Agents />} />
         <Route path="queues" element={<Queues />} />
         <Route path="queue-stats" element={<QueueStats />} />
-        <Route path="callbacks" element={<SupervisorRoute><Callbacks /></SupervisorRoute>} />
-        <Route
-          path="reports"
-          element={
-            <ReportsRoute>
-              <Reports />
-            </ReportsRoute>
-          }
-        />
-        <Route
-          path="agent-performance"
-          element={
-            <ReportsRoute>
-              <AgentPerformanceDashboard />
-            </ReportsRoute>
-          }
-        />
-        <Route
-          path="reports/break-history"
-          element={
-            <ReportsRoute>
-              <BreakHistoryReport />
-            </ReportsRoute>
-          }
-        />
-        <Route
-          path="reports/call-history"
-          element={
-            <ReportsRoute>
-              <CallHistoryReport />
-            </ReportsRoute>
-          }
-        />
-        <Route
-          path="break-codes"
-          element={
-            <BreakCodesRoute>
-              <BreakCodes />
-            </BreakCodesRoute>
-          }
-        />
-        <Route
-          path="business-hours"
-          element={
-            <BusinessHoursRoute>
-              <BusinessHours />
-            </BusinessHoursRoute>
-          }
-        />
-        <Route
-          path="disposition-codes"
-          element={
-            <OutcomesRoute>
-              <DispositionCodes />
-            </OutcomesRoute>
-          }
-        />
-        <Route
-          path="activity-log"
-          element={
-            <ActivityRoute>
-              <ActivityLog />
-            </ActivityRoute>
-          }
-        />
-        <Route path="system-health" element={<AdminRoute><SystemHealth /></AdminRoute>} />
-        <Route path="call-recording" element={<AdminRoute><CallRecording /></AdminRoute>} />
+        {/* M8 part 3a: callbacks list — admins and supervisors (same rule as the backend). */}
+        <Route path="callbacks" element={guard('/callbacks', <Callbacks />)} />
+        <Route path="reports" element={guard('/reports', <Reports />)} />
+        <Route path="agent-performance" element={guard('/agent-performance', <AgentPerformanceDashboard />)} />
+        <Route path="reports/break-history" element={guard('/reports/break-history', <BreakHistoryReport />)} />
+        <Route path="reports/call-history" element={guard('/reports/call-history', <CallHistoryReport />)} />
+        <Route path="break-codes" element={guard('/break-codes', <BreakCodes />)} />
+        <Route path="business-hours" element={guard('/business-hours', <BusinessHours />)} />
+        <Route path="disposition-codes" element={guard('/disposition-codes', <DispositionCodes />)} />
+        <Route path="activity-log" element={guard('/activity-log', <ActivityLog />)} />
+        <Route path="system-health" element={guard('/system-health', <SystemHealth />)} />
+        <Route path="call-recording" element={guard('/call-recording', <CallRecording />)} />
         {/* QM1 quality scoring */}
-        <Route path="quality-forms" element={<AdminRoute><QualityForms /></AdminRoute>} />
-        <Route path="quality-forms/:id" element={<AdminRoute><QualityFormBuilder /></AdminRoute>} />
-        <Route path="reports/quality" element={<ReportsRoute><QualityReport /></ReportsRoute>} />
-        <Route path="quality/calls/:callUuid" element={<QualityRoute><EvaluateCall /></QualityRoute>} />
-        <Route path="quality/evaluations/:id" element={<QualityRoute><EvaluationDetail /></QualityRoute>} />
-        <Route
-          path="users"
-          element={
-            <AdminRoute>
-              <UserManagement />
-            </AdminRoute>
-          }
-        />
+        <Route path="quality-forms" element={guard('/quality-forms', <QualityForms />)} />
+        <Route path="quality-forms/:id" element={guard('/quality-forms/:id', <QualityFormBuilder />)} />
+        <Route path="reports/quality" element={guard('/reports/quality', <QualityReport />)} />
+        <Route path="quality/calls/:callUuid" element={guard('/quality/calls/:callUuid', <EvaluateCall />)} />
+        <Route path="quality/evaluations/:id" element={guard('/quality/evaluations/:id', <EvaluationDetail />)} />
+        <Route path="users" element={guard('/users', <UserManagement />)} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
