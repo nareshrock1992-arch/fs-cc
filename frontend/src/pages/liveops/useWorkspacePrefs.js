@@ -2,6 +2,7 @@
 // Kept in THIS browser only, per signed-in user, under one versioned key. Nothing is sent to the server.
 // Bad, old or foreign data falls back to the defaults silently.
 import { useCallback, useEffect, useState } from 'react';
+import { sanitizeKpi, KPI_DEFAULTS } from './kpis.js';
 
 export const PREFS_KEY = 'fscc.liveops.v1';
 export const MAX_SETS = 10;
@@ -38,7 +39,8 @@ export function sanitizeView(raw) {
   return out;
 }
 
-const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null), views: [], landing: null };
+// kpi (LO-6a): which figures the KPI strip shows and whether it is collapsed. Display only — not part of a saved view.
+const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null), views: [], landing: null, kpi: KPI_DEFAULTS };
 
 const strList = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x))] : []);
 
@@ -57,7 +59,7 @@ export function sanitizePrefs(raw) {
     .filter((v) => !seen.has(v.name) && seen.add(v.name))
     .slice(0, MAX_VIEWS);
   const landing = typeof raw.landing === 'string' && views.some((v) => v.name === raw.landing) ? raw.landing : null;
-  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view), views, landing };
+  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view), views, landing, kpi: sanitizeKpi(raw.kpi) };
 }
 
 // Same screen? Used to show which saved view is on screen.
