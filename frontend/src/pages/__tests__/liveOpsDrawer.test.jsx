@@ -22,7 +22,8 @@ vi.mock('../../api/client.js', () => ({
     queues: vi.fn(async () => h.stats),
     callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn(async () => ({})) },
+  Agents: { setStatus: vi.fn(async () => ({})), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => []) },
 }));
 vi.mock('../../api/socket.js', async () => {
@@ -109,7 +110,7 @@ describe('Live Operations — LO-4 detail drawer', () => {
     expect(host.querySelector('[data-testid="scope-bar"] button[aria-haspopup]').textContent).toContain('1 of 2 queues');
   });
 
-  it('agent drawer: same Listen / Set state / End stuck call actions; Esc closes and focus returns', async () => {
+  it('agent drawer: same Listen / Set state / End call actions; Esc closes and focus returns', async () => {
     await mount();
     await open('agents');
     const name = btn('Details of Cat');
@@ -117,10 +118,10 @@ describe('Live Operations — LO-4 detail drawer', () => {
     await click(name);
     const d = drawer();
     expect(d.textContent).toContain('0599');
-    expect(d.textContent).toContain('Talk time1:30');
+    expect(d.querySelector('[data-testid="call-card"]').textContent).toContain('1:30talk time');
     await click(byText('Listen', d));
     expect(Calls.monitorStart).toHaveBeenCalledWith('c-talk');
-    await click(byText('End stuck call…', d));
+    await click(byText('End call…', d));
     expect(window.confirm).toHaveBeenCalled();
     expect(Calls.forceHangup).toHaveBeenCalledWith('c-talk');
     await act(async () => {
@@ -139,15 +140,14 @@ describe('Live Operations — LO-4 detail drawer', () => {
     await mount();
     await open('agents');
     const row = agentRows().find(r => r.textContent.includes('Cat'));
-    expect(row.textContent).not.toContain('Force hang-up');
-    await act(async () => {
-      const sel = row.querySelector('select[aria-label="Set state for Cat"]');
-      sel.value = 'Available'; sel.dispatchEvent(new Event('change', { bubbles: true }));
-      sel.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
+    expect(row.textContent).not.toContain('End call');
+    // LO-6c: Set state is in the row's ⋯ menu (Ben is on break, so Available is offered).
+    await click(btn('More actions for Ben'));
+    expect(drawer()).toBeNull();
+    await click(byText('Set to Available', host.querySelector('[role="menu"]')));
     // P0 B2: a state change is confirmed first, then sent unchanged.
     await click(byText('Set to Available', host.querySelector('[data-testid="confirm-dialog"]')));
-    expect(Agents.setStatus).toHaveBeenCalledWith('a3', 'Available');
+    expect(Agents.setStatus).toHaveBeenCalledWith('a2', 'Available');
     expect(drawer()).toBeNull();
     await act(async () => { row.cells[2].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(drawer().querySelector('h2').textContent).toBe('Cat');
@@ -197,20 +197,24 @@ describe('Live Operations — LO-4 Agent floor', () => {
   it('density and hidden columns are saved; queues show first 2 + "+N"', async () => {
     await mount();
     await open('agents');
-    expect(agentRows()[0].style.height).toBe('44px');
+    expect(agentRows()[0].style.height).toBe('40px');
     const ben = agentRows().find(r => r.textContent.includes('Ben'));
     expect(ben.textContent).toContain('+1');
     await act(async () => {
       const sel = host.querySelector('select[aria-label="Row density"]');
       sel.value = 'compact'; sel.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(agentRows()[0].style.height).toBe('34px');
+    expect(agentRows()[0].style.height).toBe('32px');
     const queuesBox = [...host.querySelectorAll('[aria-label="Agent floor columns"] label')].find(l => l.textContent === 'Queues').querySelector('input');
     await click(queuesBox);
     expect(headers()).not.toContain('Queues');
     await remount();
-    expect(agentRows()[0].style.height).toBe('34px');
-    expect(headers()).toEqual(['Agent', 'State', 'Time in state', 'Current call', 'Call time', 'Action']);
+    expect(agentRows()[0].style.height).toBe('32px');
+    expect(headers()).toEqual(['Agent', 'State · time', 'Phone', 'Current call', 'Actions']);
+    // Call time is off by default (LO-6c) and can be switched on.
+    const callTime = [...host.querySelectorAll('[aria-label="Agent floor columns"] label')].find(l => l.textContent === 'Call time').querySelector('input');
+    await click(callTime);
+    expect(headers()).toEqual(['Agent', 'State · time', 'Phone', 'Current call', 'Call time', 'Actions']);
   });
 
   it('Reset clears filters and sort but keeps row density and columns', async () => {
@@ -219,16 +223,16 @@ describe('Live Operations — LO-4 Agent floor', () => {
     expect(agentRows()).toHaveLength(2);
     await click(byText('Reset'));
     expect(agentRows()).toHaveLength(4);
-    expect(host.querySelector('select[aria-label="Sort agents"]').value).toBe('state');
-    expect(agentRows()[0].style.height).toBe('34px');
+    expect(host.querySelector('select[aria-label="Sort agents"]').value).toBe('duration');
+    expect(agentRows()[0].style.height).toBe('32px');
     expect(headers()).not.toContain('Queues');
   });
 
   it('bad saved settings fall back to defaults', async () => {
     localStorage.setItem('fscc.liveops.v1:11', JSON.stringify({ v: 1, view: { tab: 'agents', agents: { density: 'huge', hidden: ['state', 'nope', 7] } } }));
     await mount();
-    expect(agentRows()[0].style.height).toBe('44px');
-    expect(headers()).not.toContain('State');
+    expect(agentRows()[0].style.height).toBe('40px');
+    expect(headers()).not.toContain('State · time');
     expect(headers()).toContain('Queues');
   });
 
@@ -244,8 +248,8 @@ describe('Live Operations — LO-4 Agent floor', () => {
     expect(host.querySelector('#lo-tab-agents').textContent).toContain('500');
     expect(agentRows().length).toBeLessThanOrEqual(60);
     expect(agentRows()[0].textContent).toContain('Agent 000');
-    const box = host.querySelector('table[aria-rowcount="501"]').parentElement;
-    await act(async () => { box.scrollTop = 44 * 300; box.dispatchEvent(new Event('scroll')); });
+    const box = host.querySelector('table[aria-rowcount="502"]').parentElement;   // 500 + 1 group header + header row
+    await act(async () => { box.scrollTop = 30 + 40 * 300; box.dispatchEvent(new Event('scroll')); });
     const shown = agentRows().map(r => Number(r.getAttribute('aria-rowindex')));
     expect(Math.min(...shown)).toBeGreaterThan(250);
     expect(agentRows().some(r => r.textContent.includes('Agent 300'))).toBe(true);
@@ -261,9 +265,13 @@ describe('Live Operations — LO-4 Agent floor', () => {
     ];
     await mount();
     await open('agents');
-    const names = () => agentRows().map(r => r.querySelector('button').textContent);
+    const names = () => agentRows().map(r => r.querySelector('[data-agent-name]').textContent);
     const sort = (v) => act(async () => {
       const sel = host.querySelector('select[aria-label="Sort agents"]'); sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // Grouped by state the groups keep their order; these sorts are meant for one flat list.
+    await act(async () => {
+      const sel = host.querySelector('select[aria-label="Group agents"]'); sel.value = 'none'; sel.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await sort('break');
     expect(names().slice(0, 2)).toEqual(['Break long', 'Break short']);
@@ -287,19 +295,19 @@ describe('Live Operations — LO-4 drawer permissions and edge cases (from QA)',
     expect(drawer().textContent).toContain('This call ended');
   });
 
-  it('agent role sees no Listen / End stuck call / Set state in drawers', async () => {
+  it('agent role sees no Listen / End call / Set state in drawers', async () => {
     h.user = { id: 12, role: 'agent', permissions: [] };
     await mount();
     await open('agents');
     await click(btn('Details of Cat'));
     expect(byText('Listen', drawer())).toBeUndefined();
-    expect(byText('End stuck call…', drawer())).toBeUndefined();
+    expect(byText('End call…', drawer())).toBeUndefined();
     expect(drawer().querySelector('select')).toBeNull();
     await click(btn('Close details'));
     await open('live');
     await click(btn('Details of the call from 0599'));
     expect(byText('Listen', drawer())).toBeUndefined();
-    expect(byText('End stuck call…', drawer())).toBeUndefined();
+    expect(byText('End call…', drawer())).toBeUndefined();
   });
 
   it('supervisor without change_agent_state: Listen + End, no Set state', async () => {
@@ -308,17 +316,17 @@ describe('Live Operations — LO-4 drawer permissions and edge cases (from QA)',
     await open('agents');
     await click(btn('Details of Cat'));
     expect(byText('Listen', drawer())).toBeDefined();
-    expect(byText('End stuck call…', drawer())).toBeDefined();
+    expect(byText('End call…', drawer())).toBeDefined();
     expect(drawer().querySelector('select')).toBeNull();
   });
 
-  it('call drawer from Live calls: Listen and End stuck call use the same API', async () => {
+  it('call drawer from Live calls: Listen and End call use the same API', async () => {
     await mount();
     await open('live');
     await click(btn('Details of the call from 0599'));
     await click(byText('Listen', drawer()));
     expect(Calls.monitorStart).toHaveBeenCalledWith('c-talk');
-    await click(byText('End stuck call…', drawer()));
+    await click(byText('End call…', drawer()));
     expect(Calls.forceHangup).toHaveBeenCalledWith('c-talk');
   });
 

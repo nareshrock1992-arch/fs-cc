@@ -20,7 +20,8 @@ vi.mock('../../api/client.js', () => ({
     queues: vi.fn(async () => h.stats),
     callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn() },
+  Agents: { setStatus: vi.fn(), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => h.hours) },
 }));
 vi.mock('../../api/socket.js', async () => {
@@ -45,7 +46,7 @@ const remount = async () => { act(() => root.unmount()); await mount(); };
 const tab = (id) => host.querySelector(`#lo-tab-${id}`);
 const open = (id) => act(async () => { tab(id).click(); });
 const panel = () => host.querySelector('[role="tabpanel"]');
-const rows = () => [...panel().querySelectorAll('tbody tr')];
+const rows = () => [...panel().querySelectorAll('tbody tr:not([data-group-row])')];
 const count = (id) => tab(id).querySelector('.count-pill:last-child')?.textContent;
 const chip = (group, label) => [...host.querySelectorAll(`[role="group"][aria-label="${group}"] button`)].find(b => b.textContent.startsWith(label));
 const typeInto = (input, value) => act(async () => {
@@ -56,7 +57,7 @@ const pickSort = (label, value) => act(async () => {
   const sel = panel().querySelector(`select[aria-label="${label}"]`);
   sel.value = value; sel.dispatchEvent(new Event('change', { bubbles: true }));
 });
-const names = () => rows().map(r => r.querySelector('td .font-medium')?.textContent);
+const names = () => rows().map(r => r.querySelector('[data-agent-name]')?.textContent);
 const queueNames = () => rows().map(r => [...r.cells].find(c => c.classList.contains('font-medium')).firstChild.textContent);
 
 const Q = (name, extra = {}) => ({ queue_name: `${name}@default`, display_name: name.toUpperCase(), sla_seconds: 30,
@@ -140,7 +141,7 @@ describe('Live Operations — LO-5 saved views', () => {
     await apply('Floor compact');
     expect(tab('agents').getAttribute('aria-selected')).toBe('true');
     expect(scopeLabel()).toContain('All queues');
-    expect(panel().querySelector('tr[data-agent-row]').style.height).toBe('34px');
+    expect(panel().querySelector('tr[data-agent-row]').style.height).toBe('32px');
   });
 
   it('the same name replaces; delete removes it and its ★', async () => {

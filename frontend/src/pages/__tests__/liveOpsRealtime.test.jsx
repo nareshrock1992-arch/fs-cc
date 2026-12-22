@@ -26,7 +26,8 @@ vi.mock('../../api/client.js', () => ({
       offered_today: 0, answered_today: 0, abandoned_today: 0 }]),
     callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn() },
+  Agents: { setStatus: vi.fn(), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => []) },
 }));
 vi.mock('../../api/socket.js', async () => {
@@ -39,7 +40,11 @@ vi.mock('../../api/socket.js', async () => {
   };
 });
 vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: 'supervisor', permissions: ['change_agent_state'] } }) }));
-vi.mock('../../components/PhoneStatus.jsx', () => ({ default: () => { h.phoneRenders.n++; return null; } }));
+// Agent rows read the phone status once per render (LO-6c Phone column): the count = agent rows rendered.
+vi.mock('../../lib/phoneStatus.js', async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, phoneStatusView: (s) => { h.phoneRenders.n++; return real.phoneStatusView(s); } };
+});
 
 const { Calls, Stats } = await import('../../api/client.js');
 const { clockStats } = await import('../liveops/clock.js');
@@ -49,14 +54,14 @@ let host; let root;
 const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 const mount = async () => { await act(async () => root.render(createElement(LiveOperations))); await flush(); };
 const advance = async (ms) => { await act(async () => { vi.advanceTimersByTime(ms); }); await flush(); };
-const TAB_OF = { 'Agent Floor Status': 'agents', 'Calls waiting & ringing': 'waiting', 'Live calls': 'live', 'Queues': 'queues', 'IVR & Pre-Queue Monitor': 'ivr', 'Queues needing attention': 'overview', 'Alerts': 'overview', 'Calls by hour': 'overview' };
+const TAB_OF = { 'Agent floor': 'agents', 'Calls waiting & ringing': 'waiting', 'Live calls': 'live', 'Queues': 'queues', 'IVR & Pre-Queue Monitor': 'ivr', 'Queues needing attention': 'overview', 'Alerts': 'overview', 'Calls by hour': 'overview' };
 const findSection = (title) => [...host.querySelectorAll('section')].find(s => s.querySelector('h2')?.textContent.trim() === title);
 // Lists live in workspace tabs (LO-3): open the tab that holds the section first.
 const section = (title) => {
   if (!findSection(title) && TAB_OF[title]) act(() => { host.querySelector('#lo-tab-' + TAB_OF[title])?.click(); });
   return findSection(title);
 };
-const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr') || [])];
+const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr:not([data-group-row])') || [])];
 const cellText = (tr, i) => tr.querySelectorAll('td')[i].textContent;
 
 function agent(id, name, state, extra = {}) {
@@ -85,18 +90,21 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); 
 
 describe('Live Operations — LO-1 real-time internals', () => {
   it('shows the same durations as before and they tick every second', async () => {
+    // Comfortable rows show "logged in"; Call time is an optional column (LO-6c). Columns: agent, state · time, phone, queues, call, call time.
+    localStorage.setItem('fscc.liveops.v1:1', JSON.stringify({ v: 1, view: { agents: { density: 'comfortable', extra: ['calltime'], group: 'none' } } }));
     await mount();
-    const ann = rowsOf('Agent Floor Status').find(tr => tr.textContent.includes('Ann'));
+    const ann = rowsOf('Agent floor').find(tr => tr.textContent.includes('Ann'));
     expect(cellText(ann, 0)).toContain('Ext 1001 · logged in 1:00:00');
-    expect(cellText(ann, 2)).toBe('1:05');           // in state
+    expect(cellText(ann, 1)).toContain('1:05');      // in state
     expect(cellText(ann, 5)).toBe('2:05');           // call duration
-    const cid = rowsOf('Agent Floor Status').find(tr => tr.textContent.includes('Cid'));
+    const cid = rowsOf('Agent floor').find(tr => tr.textContent.includes('Cid'));
     expect(cellText(cid, 0)).not.toContain('logged in');
     expect(cellText(cid, 5)).toBe('—');
     await advance(3000);
-    expect(cellText(ann, 2)).toBe('1:08');
+    expect(cellText(ann, 1)).toContain('1:08');
     expect(cellText(ann, 5)).toBe('2:08');
     expect(cellText(ann, 0)).toContain('logged in 1:00:03');
+    localStorage.clear();
   });
 
   it('a clock tick re-renders no agent row (300 agents)', async () => {
@@ -104,16 +112,17 @@ describe('Live Operations — LO-1 real-time internals', () => {
     h.calls = [];
     await mount();
     // LO-4: only the visible agent rows are in the page; the table still says 300.
-    expect(section('Agent Floor Status').querySelector('table').getAttribute('aria-rowcount')).toBe('301');
-    const rendered = section('Agent Floor Status').querySelectorAll('tr[data-agent-row]').length;
+    // 300 agents + 1 group header ("Available") + the header row.
+    expect(section('Agent floor').querySelector('table').getAttribute('aria-rowcount')).toBe('302');
+    const rendered = section('Agent floor').querySelectorAll('tr[data-agent-row]').length;
     expect(rendered).toBeGreaterThan(10);
     expect(rendered).toBeLessThanOrEqual(60);
     const before = h.phoneRenders.n;
     await advance(1000);
     await advance(1000);
     expect(h.phoneRenders.n).toBe(before);             // rows untouched
-    const first = section('Agent Floor Status').querySelector('tr[data-agent-row]');
-    expect(cellText(first, 2)).toBe('1:07');           // but the duration cell ticked
+    const first = section('Agent floor').querySelector('tr[data-agent-row]');
+    expect(cellText(first, 1)).toContain('1:07');      // but the duration cell ticked
   }, 20_000);                                          // 300 rows: slow on a busy CI/PC
 
   it('marks a waiting call as breached the second it passes the target', async () => {
@@ -179,8 +188,8 @@ describe('Live Operations — LO-1 real-time internals', () => {
       agent('a4', 'Mid', 'On Call', { state_since: iso(50_000), current_call: { call_uuid: 'x2', agent_answer_time: iso(40_000) } }),
     ];
     await mount();
-    const sel = section('Agent Floor Status').querySelector('select[aria-label="Sort agents"]');
-    const names = () => rowsOf('Agent Floor Status').map(tr => tr.querySelector('td .font-medium').textContent);
+    const sel = section('Agent floor').querySelector('select[aria-label="Sort agents"]');
+    const names = () => rowsOf('Agent floor').map(tr => tr.querySelector('td [data-agent-name]').textContent);
     await act(async () => { sel.value = 'duration'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(names()).toEqual(['Long', 'Mid', 'Short', 'NoTime']);
     await act(async () => { sel.value = 'calldur'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -192,7 +201,7 @@ describe('Live Operations — LO-1 real-time internals', () => {
     h.agents = [agent('a1009', 'Dee', 'Idle', { state_since: new Date(T0 + 60_000 - 5_000).toISOString() })];
     h.calls = [];
     await mount();
-    const dee = rowsOf('Agent Floor Status')[0];
-    expect(cellText(dee, 2)).toBe('0:05');
+    const dee = rowsOf('Agent floor')[0];
+    expect(cellText(dee, 1)).toContain('0:05');
   });
 });

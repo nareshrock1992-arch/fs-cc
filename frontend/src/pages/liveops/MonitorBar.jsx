@@ -9,6 +9,15 @@ export const MONITOR_MODES = [
   { mode: 'barge',   label: 'Barge',   help: 'The agent and the customer both hear you.' },
 ];
 
+/** What the supervisor's phone is doing right now (shared by the bar and the call card, LO-6d). */
+export function monitorText(session) {
+  const phone = `ext ${session.extension}${session.gateway ? ` via ${session.gateway}` : ''}`;
+  const current = MONITOR_MODES.find(m => m.mode === session.mode) || MONITOR_MODES[0];
+  return session.mode === 'listen'
+    ? `Your phone (${phone}) rings — answer it to hear the call. ${current.help}`
+    : `On your phone (${phone}). ${current.help}`;
+}
+
 /**
  * @param {{ session: { callUuid: string, agentId: string, extension: string, gateway?: string|null, mode: string },
  *           agentName?: string, busy?: boolean,
@@ -17,8 +26,6 @@ export const MONITOR_MODES = [
 export default function MonitorBar({ session, agentName, busy = false, onMode, onStop }) {
   if (!session) return null;
   const who = agentName || session.agentId;
-  const phone = `ext ${session.extension}${session.gateway ? ` via ${session.gateway}` : ''}`;
-  const current = MONITOR_MODES.find(m => m.mode === session.mode) || MONITOR_MODES[0];
   return (
     <section aria-label="Call monitoring"
       className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-brand/30 bg-brand/5 px-4 py-3">
@@ -26,11 +33,7 @@ export default function MonitorBar({ session, agentName, busy = false, onMode, o
         <Headphones size={16} className="shrink-0 text-brand" aria-hidden="true" />
         <div className="min-w-0 leading-tight">
           <p className="text-sm font-medium text-ink">Monitoring {who}</p>
-          <p className="text-xs text-ink-dim" role="status">
-            {session.mode === 'listen'
-              ? `Your phone (${phone}) rings — answer it to hear the call. ${current.help}`
-              : `On your phone (${phone}). ${current.help}`}
-          </p>
+          <p className="text-xs text-ink-dim" role="status">{monitorText(session)}</p>
         </div>
       </div>
       <div className="ml-auto flex items-center gap-2">

@@ -21,7 +21,8 @@ vi.mock('../../api/client.js', () => ({
     queues: vi.fn(async () => h.stats),
     callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn() },
+  Agents: { setStatus: vi.fn(), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => []) },
 }));
 vi.mock('../../api/socket.js', () => ({ useSocketEvent: () => {} }));
@@ -36,14 +37,14 @@ const mount = async () => { root = createRoot(host); await act(async () => root.
 const remount = async () => { act(() => root.unmount()); await mount(); };
 const advance = async (ms) => { await act(async () => { vi.advanceTimersByTime(ms); }); await flush(); };
 const click = (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-const TAB_OF = { 'Agent Floor Status': 'agents', 'Calls waiting & ringing': 'waiting', 'Live calls': 'live', 'Queues': 'queues', 'IVR & Pre-Queue Monitor': 'ivr', 'Queues needing attention': 'overview', 'Alerts': 'overview', 'Calls by hour': 'overview' };
+const TAB_OF = { 'Agent floor': 'agents', 'Calls waiting & ringing': 'waiting', 'Live calls': 'live', 'Queues': 'queues', 'IVR & Pre-Queue Monitor': 'ivr', 'Queues needing attention': 'overview', 'Alerts': 'overview', 'Calls by hour': 'overview' };
 const findSection = (title) => [...host.querySelectorAll('section')].find(s => s.querySelector('h2')?.textContent.trim() === title);
 // Lists live in workspace tabs (LO-3): open the tab that holds the section first.
 const section = (title) => {
   if (!findSection(title) && TAB_OF[title]) act(() => { host.querySelector('#lo-tab-' + TAB_OF[title])?.click(); });
   return findSection(title);
 };
-const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr') || [])];
+const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr:not([data-group-row])') || [])];
 // KPI tiles (LO-6a: grouped Now / Today, each tile marked data-kpi).
 const kpi = (label) => {
   const box = [...host.querySelectorAll('[data-kpi]')].find(d => d.firstChild?.textContent === label);
@@ -128,7 +129,7 @@ describe('Live Operations — LO-2 header', () => {
     expect(agentsLegend()).toMatch(/^1 available, /);
     expect(rowsOf('Queues needing attention').map(r => r.cells[0].textContent)).toEqual(['Billing']);
     expect(rowsOf('Calls waiting & ringing').map(r => r.cells[1].textContent).sort()).toEqual(['0502', '0503']);
-    expect(rowsOf('Agent Floor Status').map(r => r.querySelector('td .font-medium').textContent).sort()).toEqual(['Bea', 'Ben']);
+    expect(rowsOf('Agent floor').map(r => r.querySelector('td [data-agent-name]').textContent).sort()).toEqual(['Bea', 'Ben']);
     // Calls by hour has no per-queue data: says so.
     expect(section('Calls by hour').textContent).toContain('all queues');
     // IVR callers have no queue yet: not scoped, and it says so.

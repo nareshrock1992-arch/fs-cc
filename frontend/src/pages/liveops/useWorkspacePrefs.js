@@ -8,22 +8,25 @@ export const PREFS_KEY = 'fscc.liveops.v1';
 export const MAX_SETS = 10;
 export const MAX_VIEWS = 10;
 // Workspace tabs (LO-3): which tab is open and each tab's chips and sort. Search text is never saved.
-export const TAB_IDS = ['overview', 'queues', 'waiting', 'live', 'ivr', 'agents'];
+// LO-6c: display order — the two lists supervisors live in come first. Saved views store ids, so order never matters there.
+export const TAB_IDS = ['overview', 'agents', 'waiting', 'live', 'queues', 'ivr'];
 export const VIEW_DEFAULTS = {
   tab: 'overview',
   queues:  { health: 'all', sort: 'attention' },
   waiting: { state: 'all', over: false, sort: 'attention' },
   live:    { sort: 'talk' },
-  agents:  { state: 'all', sort: 'state', density: 'standard', hidden: [] },
+  agents:  { state: 'all', attn: false, group: 'state', sort: 'duration', density: 'standard', hidden: [], extra: [] },
 };
-// Agent floor columns that can be hidden (LO-4). Agent and Actions are always shown.
-export const AGENT_COLUMNS = [['state', 'State'], ['instate', 'Time in state'], ['queues', 'Queues'], ['call', 'Current call'], ['calltime', 'Call time']];
+// Agent floor columns that can be hidden (LO-4; LO-6c: state + time in one cell, Phone column). Agent and Actions are always shown.
+export const AGENT_COLUMNS = [['state', 'State · time'], ['phone', 'Phone'], ['queues', 'Queues'], ['call', 'Current call']];
+// Off by default, switched on in the column picker (LO-6c): Call time repeats the state time of an agent on a call.
+export const OPTIONAL_COLUMNS = [['calltime', 'Call time']];
 const VIEW_ALLOWED = {
   queues:  { health: ['all', 'critical', 'warning', 'ok', 'idle', 'closed'], sort: ['attention', 'waiting', 'longest', 'sl', 'abandon', 'available', 'name'] },
   waiting: { state: ['all', 'Waiting', 'Ringing'], over: [true, false], sort: ['attention', 'wait', 'newest', 'sla', 'queue', 'agent'] },
   live:    { sort: ['talk', 'newest', 'queue', 'agent'] },
-  agents:  { state: ['all', 'Idle', 'On Call', 'Ringing', 'On Break', 'Offline'], sort: ['state', 'duration', 'agent', 'ext', 'calldur', 'break', 'idle'],
-             density: ['comfortable', 'standard', 'compact'] },
+  agents:  { state: ['all', 'Idle', 'On Call', 'Ringing', 'On Break', 'Offline'], attn: [true, false], group: ['state', 'queue', 'none'],
+             sort: ['state', 'duration', 'agent', 'ext', 'calldur', 'break', 'idle'], density: ['comfortable', 'standard', 'compact'] },
 };
 export function sanitizeView(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
@@ -36,11 +39,22 @@ export function sanitizeView(raw) {
   const cols = AGENT_COLUMNS.map(([id]) => id);
   // Kept in column order, so the same columns hidden in any click order are the same view.
   out.agents.hidden = Array.isArray(v.agents?.hidden) ? cols.filter((c) => v.agents.hidden.includes(c)) : [];
+  out.agents.extra = Array.isArray(v.agents?.extra) ? OPTIONAL_COLUMNS.map(([id]) => id).filter((c) => v.agents.extra.includes(c)) : [];
   return out;
 }
 
 // kpi (LO-6a): which figures the KPI strip shows and whether it is collapsed. Display only — not part of a saved view.
-const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null), views: [], landing: null, kpi: KPI_DEFAULTS };
+// panelW (LO-6b): width of the details panel beside the list. attention (LO-6c): long call / long break after N minutes
+// (0 = off). Both are this user's display settings, not part of a saved view.
+export const PANEL_W = { min: 360, max: 560, def: 400 };
+export const ATTENTION_DEFAULTS = { call: 10, brk: 30 };
+const DEFAULTS = { scope: [], sets: [], view: sanitizeView(null), views: [], landing: null, kpi: KPI_DEFAULTS,
+  panelW: PANEL_W.def, attention: ATTENTION_DEFAULTS };
+const minutes = (v, def) => (Number.isInteger(v) && v >= 0 && v <= 240 ? v : def);
+export const sanitizeAttention = (a) => ({
+  call: minutes(a?.call, ATTENTION_DEFAULTS.call), brk: minutes(a?.brk, ATTENTION_DEFAULTS.brk),
+});
+const sanitizePanelW = (w) => (Number.isFinite(w) ? Math.round(Math.min(PANEL_W.max, Math.max(PANEL_W.min, w))) : PANEL_W.def);
 
 const strList = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x))] : []);
 
@@ -59,7 +73,8 @@ export function sanitizePrefs(raw) {
     .filter((v) => !seen.has(v.name) && seen.add(v.name))
     .slice(0, MAX_VIEWS);
   const landing = typeof raw.landing === 'string' && views.some((v) => v.name === raw.landing) ? raw.landing : null;
-  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view), views, landing, kpi: sanitizeKpi(raw.kpi) };
+  return { scope: strList(raw.scope), sets, view: sanitizeView(raw.view), views, landing, kpi: sanitizeKpi(raw.kpi),
+    panelW: sanitizePanelW(raw.panelW), attention: sanitizeAttention(raw.attention) };
 }
 
 // Same screen? Used to show which saved view is on screen.

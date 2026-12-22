@@ -21,9 +21,10 @@ vi.mock('../../api/client.js', () => ({
     queues: vi.fn(async () => []), callsTrend: vi.fn(async () => []),
   },
   Agents: {
-    setStatus: vi.fn(async () => ({})), list: vi.fn(async () => h.agentList), remove: vi.fn(),
+    setStatus: vi.fn(async () => ({})), list: vi.fn(async () => h.agentList), remove: vi.fn(), history: vi.fn(async () => []),
     update: vi.fn(), create: vi.fn(), setState: vi.fn(), setPin: vi.fn(),
   },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => []) },
   Telephony: { config: vi.fn(async () => ({})) },
   Callbacks: { list: vi.fn(), cancel: vi.fn(), release: vi.fn() },
@@ -126,11 +127,15 @@ describe('B2 — agent state changes are confirmed first', () => {
       localStorage.setItem('fscc.liveops.v1:11', JSON.stringify({ v: 1, view: { tab: 'agents' } }));
     });
 
-    it('row: choosing a state asks; Cancel sends nothing and resets the select; Confirm sends it once', async () => {
+    it('row: choosing a state asks; Cancel sends nothing and focus returns to the row menu; Confirm sends it once', async () => {
       await mount(LiveOperations);
-      const sel = host.querySelector('select[aria-label="Set state for Ann Lee"]');
-      sel.focus();
-      await choose(sel, 'Logged Out');
+      // LO-6c: the row's state actions are in its ⋯ menu.
+      const sel = host.querySelector('button[aria-label="More actions for Ann Lee"]');
+      const pick = async (label) => {
+        await click(sel);
+        await click([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(b => b.textContent === label));
+      };
+      await pick('Log out');
       expect(Agents.setStatus).not.toHaveBeenCalled();
       expect(dialog().textContent).toContain('Set Ann Lee to Logged out?');
       expect(dialog().textContent).toContain('Ann Lee stops receiving new calls.');
@@ -138,9 +143,9 @@ describe('B2 — agent state changes are confirmed first', () => {
       await click(byText('Cancel', dialog()));
       expect(dialog()).toBeNull();
       expect(Agents.setStatus).not.toHaveBeenCalled();
-      expect(sel.value).toBe('');
+      expect(document.querySelector('[role="menu"]')).toBeNull();
       expect(document.activeElement).toBe(sel);
-      await choose(sel, 'Logged Out');
+      await pick('Log out');
       await click(byText('Set to Logged out', dialog()));
       expect(Agents.setStatus).toHaveBeenCalledTimes(1);
       expect(Agents.setStatus).toHaveBeenCalledWith('a1', 'Logged Out');
