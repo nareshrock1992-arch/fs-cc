@@ -203,7 +203,7 @@ describe('Live Operations — LO-2 header', () => {
     h.agents = [];
     h.calls = [waiting('c1', 'q1', 5_000), waiting('c2', 'q2', 5_000), waiting('c3', 'q3', 5_000)];
     await mount();
-    const alert = host.querySelector('[role="alert"][aria-label="Critical alerts"]');
+    const alert = host.querySelector('[role="alert"][data-testid="critical-announce"]');
     expect(alert.textContent.trim()).toBe('3 critical alerts');      // announced, apart from the button
     expect(alertsBtn().textContent.trim()).toBe('3 critical');
     const menu = await openAlerts();
@@ -226,7 +226,7 @@ describe('Live Operations — LO-2 header', () => {
     await mount();
     const line = host.querySelector('[data-testid="status-line"]');
     expect(line.textContent).toContain('Disconnected');
-    expect(line.querySelector('[aria-label="Critical alerts"]').textContent.trim()).toBe('1 critical alert');
+    expect(line.querySelector('[data-testid="critical-announce"]').textContent.trim()).toBe('1 critical alert');
     const menu = await openAlerts();
     expect(menu.textContent).toContain('Billing: service level breached');
     expect(menu.textContent).not.toContain('FreeSWITCH');   // said once, in the health box

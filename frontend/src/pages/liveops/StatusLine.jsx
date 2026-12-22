@@ -63,7 +63,7 @@ function AlertsMenu({ alerts, onOpen, onShowAll }) {
   return (
     <div className="relative min-w-0">
       {/* Critical alerts are announced: a short live message, kept apart from the button so the button is not re-read. */}
-      <span role="alert" aria-label="Critical alerts" className="sr-only">
+      <span role="alert" data-testid="critical-announce" className="sr-only">
         {crit.length ? `${crit.length} critical alert${crit.length === 1 ? '' : 's'}` : ''}
       </span>
       <button ref={btnRef} type="button" onClick={() => (open ? close() : setOpen(true))}

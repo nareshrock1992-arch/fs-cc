@@ -214,7 +214,7 @@ describe('Live Operations — LO-6a command bar and KPI strip', () => {
     h.agents = [ringing('a9', 'Rita', 40_000)];
     await mount();
     expect(alertsBtn().textContent).toContain('No critical alerts · 1 warning');
-    expect(host.querySelector('[role="alert"][aria-label="Critical alerts"]').textContent).toBe('');   // nothing announced
+    expect(host.querySelector('[role="alert"][data-testid="critical-announce"]').textContent).toBe('');   // nothing announced
   });
 
   it('one scroll area: on a desktop-size window the page is sized to the window; otherwise left to its content', async () => {
@@ -258,6 +258,11 @@ describe('Live Operations — LO-6a command bar and KPI strip', () => {
     h.calls = [];
     await advance(6_000);
     expect(alertsBtn()).toBeNull();
+    expect(host.querySelector('[role="dialog"][aria-label="Alerts"]')).toBeNull();
+    // The next alert shows the button again, but the menu must not pop open by itself.
+    h.calls = [waiting('0502', 'billing', 40_000)];
+    await advance(6_000);
+    expect(alertsBtn()).not.toBeNull();
     expect(host.querySelector('[role="dialog"][aria-label="Alerts"]')).toBeNull();
   });
 
