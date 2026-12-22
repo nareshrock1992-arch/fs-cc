@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { Queues as QueuesApi, Agents as AgentsApi, Schedules } from '../api/client.js';
 import Panel from '../components/Panel.jsx';
 import Modal from '../components/Modal.jsx';
+import { useConfirm } from '../components/ConfirmDialog.jsx';
 import StatusLamp from '../components/StatusLamp.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary } from '../components/form.jsx';
@@ -32,6 +33,7 @@ const TIER_STATES = ['Ready', 'Standby', 'No Answer'];
 
 export default function Queues() {
   const { user } = useAuth();
+  const [confirmDialog, ask] = useConfirm();
   const isAdmin = user?.role === 'admin';
 
   const [queues, setQueues]       = useState([]);
@@ -169,7 +171,8 @@ export default function Queues() {
   }
 
   async function handleDelete(name) {
-    if (!window.confirm(`Delete queue "${name}"? Agents will be unassigned.`)) return;
+    if (!(await ask({ title: `Delete queue "${name}"?`, body: 'Agents will be unassigned.',
+      confirmLabel: 'Delete queue', tone: 'danger' }))) return;
     await QueuesApi.remove(name);
     await load();
   }
@@ -222,6 +225,7 @@ export default function Queues() {
 
   return (
     <div className="space-y-4">
+      {confirmDialog}
       {isAdmin && (
         <div className="flex justify-end gap-2">
           <ApplyToFreeswitch onApplied={() => load()} />

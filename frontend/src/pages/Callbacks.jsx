@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Callbacks as CallbacksApi, Queues as QueuesApi } from '../api/client.js';
 import Panel from '../components/Panel.jsx';
+import { useConfirm } from '../components/ConfirmDialog.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { inputClass, buttonSecondary } from '../components/form.jsx';
 import { dayKey, formatDate, formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
@@ -52,6 +53,7 @@ export function statusOf(c, nowMs = Date.now()) {
 }
 
 export default function Callbacks() {
+  const [confirmDialog, ask] = useConfirm();
   const [status, setStatus] = useState('open');
   const [queue, setQueue] = useState('');
   const [queues, setQueues] = useState([]);
@@ -87,6 +89,7 @@ export default function Callbacks() {
 
   return (
     <div className="space-y-4">
+      {confirmDialog}
       <Panel
         title="Callbacks"
         eyebrow={data ? `${data.open} open · ${data.due} due now` : undefined}
@@ -154,7 +157,10 @@ export default function Callbacks() {
                         )}
                         {open && (
                           <button type="button" className={buttonSecondary} disabled={busy === c.id}
-                            onClick={() => { if (window.confirm('Cancel this callback? The customer will not be called.')) act(CallbacksApi.cancel, c.id); }}>
+                            onClick={async () => {
+                              if (await ask({ title: 'Cancel this callback?', body: 'The customer will not be called.',
+                                confirmLabel: 'Cancel callback', cancelLabel: 'Keep callback', tone: 'danger' })) act(CallbacksApi.cancel, c.id);
+                            }}>
                             Cancel
                           </button>
                         )}

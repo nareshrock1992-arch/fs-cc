@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 // ConfirmDialog — asks once before an action that changes something for someone else.
 // role="alertdialog", named by its title, described by its body. Focus moves to Cancel (the safe
@@ -58,11 +58,11 @@ export default function ConfirmDialog({ open, title, body, confirmLabel = 'Confi
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
       <div className="absolute inset-0 bg-navy/40" aria-hidden="true" onClick={() => answer(onCancel)} />
-      <div ref={boxRef} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`}
+      <div ref={boxRef} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={body ? `${id}-d` : undefined}
         data-testid="confirm-dialog" tabIndex={-1}
         className="focus:outline-none relative w-full max-w-sm rounded-md border border-border bg-surface p-4 space-y-3 shadow-card-hover">
         <h2 id={`${id}-t`} className="text-sm font-semibold text-ink break-words">{title}</h2>
-        <p id={`${id}-d`} className="text-sm text-ink-dim break-words">{body}</p>
+        {body && <p id={`${id}-d`} className="text-sm text-ink-dim break-words">{body}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button ref={cancelRef} type="button" className="btn-secondary h-8 px-3 text-xs" onClick={() => answer(onCancel)}>
             {cancelLabel}
@@ -86,4 +86,27 @@ export function agentStateConfirm(name, status) {
     : status === 'On Break' ? `${name} stops receiving new calls. The break is recorded without a reason.`
     : `${name} stops receiving new calls.`;
   return { title: `Set ${name} to ${label}?`, body, confirmLabel: `Set to ${label}`, tone: status === 'Logged Out' ? 'danger' : 'primary' };
+}
+
+// useConfirm — the in-page replacement for window.confirm (UI Phase 1C). `ask({ title, body, confirmLabel,
+// cancelLabel, tone })` opens one ConfirmDialog and resolves true (confirmed) or false (Cancel, Esc, click
+// outside). Render `dialog` once in the page. Same flow as before: `if (!(await ask({...}))) return;`.
+export function useConfirm() {
+  const [req, setReq] = useState(null);       // { title, body, …, resolve }
+  const pendingRef = useRef(null);            // resolver of the open question
+  // A new question (or the page going away) answers an earlier open one with "no", so no caller waits forever.
+  const ask = useCallback((opts) => new Promise((resolve) => {
+    pendingRef.current?.(false);
+    pendingRef.current = resolve;
+    setReq({ ...opts, resolve });
+  }), []);
+  useEffect(() => () => { pendingRef.current?.(false); pendingRef.current = null; }, []);
+  const answer = (ok) => {
+    const r = req; setReq(null);
+    if (pendingRef.current === r?.resolve) pendingRef.current = null;
+    r?.resolve(ok);
+  };
+  const { resolve: _r, ...words } = req || {};
+  const dialog = <ConfirmDialog open={!!req} {...words} onConfirm={() => answer(true)} onCancel={() => answer(false)} />;
+  return [dialog, ask];
 }

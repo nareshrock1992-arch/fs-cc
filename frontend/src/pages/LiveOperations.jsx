@@ -8,7 +8,7 @@ import { useSocketEvent } from '../api/socket.js';
 import { useAuth } from '../hooks/useAuth.js';
 import Panel, { LiveIndicator } from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
-import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
+import ConfirmDialog, { agentStateConfirm, useConfirm } from '../components/ConfirmDialog.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
 import MonitorBar from './liveops/MonitorBar.jsx';
@@ -424,6 +424,7 @@ function PreQueuePanel({ rows, open, onToggle, loadFailed, health, scoped = fals
 
 export default function LiveOperations() {
   const { user } = useAuth();
+  const [confirmDialog, ask] = useConfirm();
   const canChangeState = user?.role === 'admin'
     || (Array.isArray(user?.permissions) && user.permissions.includes('change_agent_state'));
 
@@ -840,14 +841,14 @@ export default function LiveOperations() {
   const canHangup = user?.role === 'admin' || user?.role === 'supervisor';
   const forceHangup = useCallback(async (agent, cc) => {
     const who = cc.caller_name ? `${cc.caller_name} (${cc.ani || '—'})` : (cc.ani || 'this call');
-    if (!window.confirm(`End ${who} for ${agent.full_name || agent.agent_id} now?
-
-Use this only when the call is stuck. Everyone on the call is disconnected.`)) return;
+    if (!(await ask({ title: `End ${who} for ${agent.full_name || agent.agent_id} now?`,
+      body: 'Use this only when the call is stuck. Everyone on the call is disconnected.',
+      confirmLabel: 'End call', tone: 'danger' }))) return;
     setActionError(null);
     try { await Calls.forceHangup(cc.call_uuid); }
     catch (err) { setActionError(`Force hang-up failed: ${err.response?.data?.error || err.message}`); }
     finally { scheduleRefresh(); }
-  }, [scheduleRefresh]);
+  }, [scheduleRefresh, ask]);
 
   // M3: supervisor monitoring (listen / whisper / barge). Same roles as force hang-up.
   const canMonitor = canHangup;
@@ -1120,6 +1121,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
         onCancel={() => setPendingState(null)}
         onConfirm={() => { const p = pendingState; setPendingState(null); setStatus(p.agentId, p.status); }} />
+      {confirmDialog}
     </div>
   );
 }

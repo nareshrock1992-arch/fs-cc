@@ -121,7 +121,7 @@ describe('Live Operations — LO-4 detail drawer', () => {
     await click(byText('Listen', d));
     expect(Calls.monitorStart).toHaveBeenCalledWith('c-talk');
     await click(byText('End stuck call…', d));
-    expect(window.confirm).toHaveBeenCalled();
+    await click(byText('End call', host.querySelector('[data-testid="confirm-dialog"]')));
     expect(Calls.forceHangup).toHaveBeenCalledWith('c-talk');
     await act(async () => {
       const sel = d.querySelector('select[aria-label="Set state for Cat"]');
@@ -319,6 +319,7 @@ describe('Live Operations — LO-4 drawer permissions and edge cases (from QA)',
     await click(byText('Listen', drawer()));
     expect(Calls.monitorStart).toHaveBeenCalledWith('c-talk');
     await click(byText('End stuck call…', drawer()));
+    await click(byText('End call', host.querySelector('[data-testid="confirm-dialog"]')));
     expect(Calls.forceHangup).toHaveBeenCalledWith('c-talk');
   });
 

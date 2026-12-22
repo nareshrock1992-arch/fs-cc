@@ -20,6 +20,7 @@ const render = async () => { await act(async () => root.render(createElement(Bus
 const click = async (el) => { await act(async () => { el.click(); }); await flush(); };
 const btn = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 const byLabel = (label) => document.querySelector(`[aria-label="${label}"]`);
+const inConfirm = (t) => [...document.querySelectorAll('[data-testid="confirm-dialog"] button')].find((b) => b.textContent.trim() === t);
 const setValue = (el, v) => act(async () => {
   const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
@@ -45,7 +46,7 @@ beforeEach(() => {
   Object.values(m).forEach((f) => f.mockReset());
   host = document.createElement('div'); document.body.appendChild(host);
   root = createRoot(host);
-  window.confirm = () => true;
+  window.confirm = () => { throw new Error('window.confirm is no longer used (UI 1C)'); };
   m.list.mockResolvedValue(LIST);
   m.phoneStatus.mockResolvedValue({ enabled: false, ok: true, last_written_at: null, files: 0, error: null });
 });
@@ -75,6 +76,7 @@ describe('Business hours — list', () => {
     m.remove.mockRejectedValue({ response: { data: { error: 'This schedule is used by a queue.', used_by: ['Billing'] } } });
     await render();
     await click(byLabel('Delete Main office hours'));
+    await click(inConfirm('Delete schedule'));
     expect(m.remove).toHaveBeenCalledWith(1);
     expect(host.textContent).toContain('This schedule is used by a queue.');
     expect(host.textContent).toContain('Billing');
@@ -87,6 +89,7 @@ describe('Business hours — delete refused by an IVR (M4c)', () => {
       used_by: [{ app: 'enrs', kind: 'ivr', ref_name: 'Main menu' }] } } });
     await render();
     await click(byLabel('Delete Main office hours'));
+    await click(inConfirm('Delete schedule'));
     expect(host.textContent).toContain('Used by IVR: Main menu.');
     expect(host.textContent).not.toContain('SCHEDULE_IN_USE');
   });
@@ -176,6 +179,7 @@ describe('Business hours — editor', () => {
     await render();
     await click(byLabel('Edit Main office hours'));
     await click(byLabel('Remove Staff event'));
+    await click(inConfirm('Remove holiday'));
     expect(m.removeClosure).toHaveBeenCalledWith(1, 5);
     expect(host.textContent).not.toContain('Could not remove the holiday.');
     expect(host.textContent).toContain('Saved, but the list could not be refreshed.');
@@ -270,5 +274,44 @@ describe('Business hours — do calls follow these hours (M4b status line)', () 
     await render();
     expect(line().textContent).toBe('Could not check whether calls follow these hours.');
     expect(host.textContent).toContain('Main office hours');
+  });
+});
+
+describe('UI 1C — delete and remove ask inside the page (same words)', () => {
+  const box = () => document.querySelector('[data-testid="confirm-dialog"]');
+  it('delete schedule: Cancel and Esc send nothing; Delete sends it once', async () => {
+    m.remove.mockResolvedValue({});
+    await render();
+    await click(byLabel('Delete Main office hours'));
+    expect(box().querySelector('h2').textContent).toBe('Delete "Main office hours"?');
+    expect(inConfirm('Delete schedule').className).toContain('btn-danger');
+    expect(document.activeElement).toBe(inConfirm('Cancel'));
+    await click(inConfirm('Cancel'));
+    expect(box()).toBeNull();
+    await click(byLabel('Delete Main office hours'));
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await flush();
+    expect(box()).toBeNull();
+    expect(m.remove).not.toHaveBeenCalled();
+    await click(byLabel('Delete Main office hours'));
+    await click(inConfirm('Delete schedule'));
+    expect(m.remove).toHaveBeenCalledTimes(1);
+    expect(m.remove).toHaveBeenCalledWith(1);
+  });
+
+  it('remove holiday: Cancel sends nothing', async () => {
+    m.get.mockResolvedValue(FULL);
+    await render();
+    await click(byLabel('Edit Main office hours'));
+    await click(byLabel('Remove Staff event'));
+    expect(box().querySelector('h2').textContent).toBe('Remove "Staff event"?');
+    expect(inConfirm('Remove holiday').className).toContain('btn-danger');
+    await click(inConfirm('Cancel'));
+    expect(m.removeClosure).not.toHaveBeenCalled();
+    m.removeClosure.mockResolvedValue({});
+    await click(byLabel('Remove Staff event'));
+    await click(inConfirm('Remove holiday'));
+    expect(m.removeClosure).toHaveBeenCalledTimes(1);
+    expect(m.removeClosure).toHaveBeenCalledWith(1, 5);
   });
 });

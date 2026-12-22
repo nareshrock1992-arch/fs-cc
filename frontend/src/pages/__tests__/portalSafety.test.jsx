@@ -81,7 +81,7 @@ beforeEach(() => {
   h.calls = [{ ...TALK, agent_id: 'a3', disposition: 'answered', queue_enter_time: iso(100_000) }];
   h.agentList = [{ agent_id: 'a1', full_name: 'Ann Lee', avaya_extension: '1001', contact: 'user/1001', status: 'Available', pin_hash: null }];
   h.users = [{ id: 2, username: 'sam', role: 'supervisor', permissions: [], created_at: '2026-01-01T00:00:00Z' }];
-  window.confirm = () => true;
+  window.confirm = () => { throw new Error('window.confirm is no longer used (UI 1C)'); };
   host = document.createElement('div'); document.body.appendChild(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); });
@@ -209,6 +209,7 @@ describe('B3 — Agents: a failed delete is shown', () => {
     Agents.remove.mockRejectedValueOnce({ response: { data: { error: 'Agent is still in a queue' } } });
     await mount(AgentsPage);
     await click(host.querySelector('button[aria-label="Delete agent"]'));
+    await click(byText('Remove agent', dialog()));
     await flush();
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Could not remove a1: Agent is still in a queue');
@@ -293,5 +294,25 @@ describe('B6 — Login: labelled fields, reachable show-password, announced erro
     expect(label('Password').control.type).toBe('text');
     await act(async () => { host.querySelector('form').requestSubmit(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Please enter your username and password.');
+  });
+});
+
+describe('UI 1C — Agents: remove asks inside the page (same words)', () => {
+  it('Cancel sends nothing; "Remove agent" sends it once', async () => {
+    Agents.remove.mockResolvedValue({});
+    await mount(AgentsPage);
+    await click(host.querySelector('button[aria-label="Delete agent"]'));
+    expect(dialog().querySelector('h2').textContent).toBe('Remove agent a1?');
+    expect(dialog().querySelector('p').textContent).toBe('This also removes it from SIPCommunication.');
+    expect(byText('Remove agent', dialog()).className).toContain('btn-danger');
+    expect(document.activeElement).toBe(byText('Cancel', dialog()));
+    await click(byText('Cancel', dialog()));
+    expect(dialog()).toBeNull();
+    expect(Agents.remove).not.toHaveBeenCalled();
+    await click(host.querySelector('button[aria-label="Delete agent"]'));
+    await click(byText('Remove agent', dialog()));
+    await flush();
+    expect(Agents.remove).toHaveBeenCalledTimes(1);
+    expect(Agents.remove).toHaveBeenCalledWith('a1');
   });
 });
