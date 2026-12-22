@@ -5,7 +5,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { useSocketEvent } from '../api/socket.js';
 import Panel from '../components/Panel.jsx';
 import Modal from '../components/Modal.jsx';
-import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
+import ConfirmDialog, { agentStateConfirm, useConfirm } from '../components/ConfirmDialog.jsx';
 import StatusLamp from '../components/StatusLamp.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
 import { applyPhoneEvent } from '../lib/phoneStatus.js';
@@ -36,6 +36,7 @@ const STATUS_SELECT = {
 
 export default function Agents() {
   const { user } = useAuth();
+  const [confirmDialog, ask] = useConfirm();
   const isAdmin        = user?.role === 'admin';
   const canChangeState = isAdmin || (Array.isArray(user?.permissions) && user.permissions.includes('change_agent_state'));
 
@@ -201,7 +202,8 @@ export default function Agents() {
   const [actionError, setActionError] = useState(null);
 
   async function handleDelete(agentId) {
-    if (!window.confirm(`Remove agent ${agentId}? This also removes it from SIPCommunication.`)) return;
+    if (!(await ask({ title: `Remove agent ${agentId}?`, body: 'This also removes it from SIPCommunication.',
+      confirmLabel: 'Remove agent', tone: 'danger' }))) return;
     setActionError(null);
     try {
       await AgentsApi.remove(agentId);
@@ -689,6 +691,7 @@ export default function Agents() {
       <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
         onCancel={() => setPendingState(null)}
         onConfirm={() => { const p = pendingState; setPendingState(null); handleStatusChange(p.agentId, p.status); }} />
+      {confirmDialog}
     </div>
   );
 }

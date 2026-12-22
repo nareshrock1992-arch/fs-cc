@@ -3,6 +3,7 @@ import { Clock, Plus, Trash2 } from 'lucide-react';
 import { Schedules } from '../api/client.js';
 import Panel from '../components/Panel.jsx';
 import Modal from '../components/Modal.jsx';
+import { useConfirm } from '../components/ConfirmDialog.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import HoursBadge from '../components/HoursBadge.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary } from '../components/form.jsx';
@@ -125,6 +126,7 @@ function ClosureDialog({ scheduleId, closure, onClose, onSaved }) {
 // ---- the one-page editor ---------------------------------------------------------
 function Editor({ id, onBack, onChanged }) {
   const isNew = id === 'new';
+  const [confirmDialog, ask] = useConfirm();
   const [loading, setLoading] = useState(!isNew);
   const [loadErr, setLoadErr] = useState(null);
   const [saved, setSaved] = useState(null); // full object from the API
@@ -181,7 +183,7 @@ function Editor({ id, onBack, onChanged }) {
     }
   }
   async function removeClosure(c) {
-    if (!window.confirm(`Remove "${c.name}"?`)) return;
+    if (!(await ask({ title: `Remove "${c.name}"?`, confirmLabel: 'Remove holiday', tone: 'danger' }))) return;
     try { await Schedules.removeClosure(saved.id, c.id); await afterClosure(`Removed "${c.name}".`); }
     catch (ex) { setErr(errText(ex, 'Could not remove the holiday.')); }
   }
@@ -209,6 +211,7 @@ function Editor({ id, onBack, onChanged }) {
 
   return (
     <>
+    {confirmDialog}
     <form onSubmit={save} className="space-y-4" aria-label="Edit schedule">
       <Panel title={isNew ? 'New schedule' : name || 'Schedule'}
         eyebrow={!isNew ? (usedBy.length ? `Used by ${usedBy.length} queue${usedBy.length === 1 ? '' : 's'}` : 'Not used yet') : undefined}>
@@ -350,6 +353,7 @@ export function PhoneStatusLine() {
 
 // ---- list -----------------------------------------------------------------------------
 export default function BusinessHours() {
+  const [confirmDialog, ask] = useConfirm();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -364,7 +368,7 @@ export default function BusinessHours() {
   useEffect(() => { load(); }, [load]);
 
   async function remove(r) {
-    if (!window.confirm(`Delete "${r.name}"?`)) return;
+    if (!(await ask({ title: `Delete "${r.name}"?`, confirmLabel: 'Delete schedule', tone: 'danger' }))) return;
     try { await Schedules.remove(r.id); setNotice(`Deleted "${r.name}".`); setError(null); await load(); }
     catch (e) {
       const inUse = scheduleInUseText(e.response?.data);    // M4c: used by an IVR / campaign
@@ -383,6 +387,7 @@ export default function BusinessHours() {
 
   return (
     <div className="space-y-4">
+      {confirmDialog}
       <PhoneStatusLine />
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-ink-dim">When each team is open, with holidays. Choose a schedule in a queue's Opening hours.</p>

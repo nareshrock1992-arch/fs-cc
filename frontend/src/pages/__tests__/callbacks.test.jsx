@@ -33,6 +33,7 @@ let host; let root;
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const render = async (el) => { await act(async () => root.render(el)); await flush(); };
 const button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
+const inConfirm = (t) => [...document.querySelectorAll('[data-testid="confirm-dialog"] button')].find((b) => b.textContent.trim() === t);
 const setInput = (el, v) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -45,7 +46,7 @@ beforeEach(() => {
   m.hoursSave.mockResolvedValue({}); m.schedules.mockResolvedValue([]);
   host = document.createElement('div'); document.body.appendChild(host);
   root = createRoot(host);
-  window.confirm = () => true;
+  window.confirm = () => { throw new Error('window.confirm is no longer used (UI 1C)'); };
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
@@ -83,6 +84,7 @@ describe('Callbacks page', () => {
     await flush();
     expect(m.release).toHaveBeenCalledWith(3);
     await act(async () => { button('Cancel').click(); });
+    await act(async () => { inConfirm('Cancel callback').click(); });
     await flush();
     expect(m.cancel).toHaveBeenCalledWith(3);
     expect(host.querySelector('[role="alert"]').textContent).toBe('Only open callbacks can be cancelled');
@@ -154,5 +156,45 @@ describe('queue form — Callbacks section', () => {
     expect(callbackSettingsError({ ...CALLBACK_DEFAULTS, max_attempts: 11 })).toMatch(/1 to 10/);
     expect(callbackSettingsError({ ...CALLBACK_DEFAULTS, calling_start: '18:00', calling_end: '09:00' })).toMatch(/end after they start/);
     expect(callbackSettingsError({ ...CALLBACK_DEFAULTS, calling_hours_enabled: false, calling_start: '18:00', calling_end: '09:00' })).toBeNull();
+  });
+});
+
+describe('UI 1C — cancel callback and delete queue ask inside the page (same words)', () => {
+  const box = () => document.querySelector('[data-testid="confirm-dialog"]');
+  it('cancel callback: "Keep callback" sends nothing; "Cancel callback" sends it once', async () => {
+    m.list.mockResolvedValue({ open: 2, due: 2, callbacks: ROWS });
+    m.queues.mockResolvedValue([]);
+    m.cancel.mockResolvedValue({});
+    await render(createElement(Callbacks));
+    await act(async () => { button('Cancel').click(); });
+    expect(box().querySelector('h2').textContent).toBe('Cancel this callback?');
+    expect(box().querySelector('p').textContent).toBe('The customer will not be called.');
+    expect(inConfirm('Cancel callback').className).toContain('btn-danger');
+    await act(async () => { inConfirm('Keep callback').click(); });
+    expect(box()).toBeNull();
+    expect(m.cancel).not.toHaveBeenCalled();
+    await act(async () => { button('Cancel').click(); });
+    await act(async () => { inConfirm('Cancel callback').click(); });
+    await flush();
+    expect(m.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('delete queue: Cancel sends nothing; "Delete queue" sends it once', async () => {
+    const { Queues: QueuesApi } = await import('../../api/client.js');
+    QueuesApi.remove.mockResolvedValue({});
+    m.queues.mockResolvedValue([{ name: 'billing', display_name: 'Billing', strategy: 'longest-idle-agent', active: true }]);
+    m.agents.mockResolvedValue([]); m.drift.mockResolvedValue(null);
+    await render(createElement(Queues));
+    await act(async () => { document.querySelector('[aria-label="Delete queue Billing"]').click(); });
+    expect(box().querySelector('h2').textContent).toBe('Delete queue "billing"?');
+    expect(box().querySelector('p').textContent).toBe('Agents will be unassigned.');
+    expect(inConfirm('Delete queue').className).toContain('btn-danger');
+    await act(async () => { inConfirm('Cancel').click(); });
+    expect(QueuesApi.remove).not.toHaveBeenCalled();
+    await act(async () => { document.querySelector('[aria-label="Delete queue Billing"]').click(); });
+    await act(async () => { inConfirm('Delete queue').click(); });
+    await flush();
+    expect(QueuesApi.remove).toHaveBeenCalledTimes(1);
+    expect(QueuesApi.remove).toHaveBeenCalledWith('billing');
   });
 });
