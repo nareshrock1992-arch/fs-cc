@@ -1,49 +1,91 @@
 import { useEffect, useRef } from 'react';
-import { X, Headphones, PhoneOff } from 'lucide-react';
+import { X } from 'lucide-react';
 import StatusBadge from '../../components/StatusBadge.jsx';
-import PhoneStatus from '../../components/PhoneStatus.jsx';
 import HoursBadge from '../../components/HoursBadge.jsx';
+import { phoneStatusView } from '../../lib/phoneStatus.js';
 import Elapsed from './Elapsed.jsx';
 import { fmtDur, qn } from './format.js';
+import { PANEL_W } from './useWorkspacePrefs.js';
+import { ATTENTION_TEXT } from './attention.js';
+import SupervisorCallCard from './CallCard.jsx';
+import { Section, AgentToday, RecentActivity, AgentQueues } from './AgentInsights.jsx';
 
-// Detail drawer (LO-4): queue, agent or call details on the right while the list stays visible and live.
-// It only reads data the page already has (by id) and uses the page's own action handlers — no fetch,
-// no new action. When the item goes away it says so instead of showing old numbers as live.
+// Details (LO-4, LO-6b): queue, agent or call details while the list stays visible and live.
+// Wide windows (≥ 1280 px): a panel BESIDE the list, resizable. Smaller windows: an overlay drawer on the right.
+// It reads data the page already has (by id) and uses the page's own action handlers; the agent's Today and
+// Recent activity come from existing endpoints (AgentInsights). When the item goes away it says so.
 
 const HEALTH = { critical: 'Critical', warning: 'Attention', ok: 'Healthy', idle: 'No agents', closed: 'Closed' };
 const HEALTH_DOT = { critical: 'bg-status-error', warning: 'bg-status-ringing', ok: 'bg-status-available', idle: 'bg-status-loggedout', closed: 'bg-ink-faint' };
 
-export function Drawer({ focusKey, kicker, title, sub, onClose, gone, goneAt, children }) {
+/** Drag or ←/→ to resize the panel (360–560 px). Home/End: smallest/largest. Saved when the drag or key ends. */
+export function PanelDivider({ width, max = PANEL_W.max, onWidth, onDone }) {
+  const drag = useRef(null);
+  const clamp = (w) => Math.round(Math.min(max, Math.max(PANEL_W.min, w)));
+  const onPointerDown = (e) => {
+    e.preventDefault();
+    drag.current = { x: e.clientX, w: width, last: width };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    if (!drag.current) return;
+    const w = clamp(drag.current.w + (drag.current.x - e.clientX));
+    drag.current.last = w; onWidth(w);
+  };
+  const onPointerUp = () => { if (drag.current) { const w = drag.current.last; drag.current = null; onDone(w); } };
+  const onKeyDown = (e) => {
+    const w = { ArrowLeft: width + 16, ArrowRight: width - 16, Home: PANEL_W.min, End: max }[e.key];
+    if (w === undefined) return;
+    e.preventDefault();
+    const next = clamp(w); onWidth(next); onDone(next);
+  };
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label="Resize details panel" tabIndex={0}
+      aria-valuenow={width} aria-valuemin={PANEL_W.min} aria-valuemax={max}
+      title="Drag to resize · ← → when focused" data-testid="panel-divider"
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={onKeyDown}
+      className="group flex w-2.5 shrink-0 cursor-col-resize items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+      <i className="block h-9 w-[3px] rounded bg-border-strong group-hover:bg-primary/60 group-focus-visible:bg-primary" aria-hidden="true" />
+    </div>
+  );
+}
+
+export function Drawer({ focusKey, autoFocus = true, inline = false, width, kicker, title, sub, meta, onClose, gone, goneAt, children }) {
   const titleRef = useRef(null);
   const boxRef = useRef(null);
-  // Focus moves only when a different item opens, never on a live update of the same one.
-  useEffect(() => { titleRef.current?.focus(); }, [focusKey]);
+  // Focus moves only when a different item opens by click/Enter, never on a live update or an ↑/↓ move in the list.
+  useEffect(() => { if (autoFocus) titleRef.current?.focus(); }, [focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    // Esc closes the drawer when focus is in it (or nowhere), not while another menu has focus.
+    // Esc closes the details when focus is in them, nowhere, or on an agent row (↑/↓ browsing) — not in another menu.
     const onKey = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const a = document.activeElement;
-      if (!a || a === document.body || boxRef.current?.contains(a)) onClose();
+      if (!a || a === document.body || boxRef.current?.contains(a) || a.closest?.('tr[data-agent-row]')) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
+  const frame = inline
+    ? 'relative flex flex-col shrink-0 min-w-0 rounded-lg border border-border bg-surface overflow-hidden self-start max-h-[80vh] tall:self-stretch tall:max-h-none tall:min-h-0'
+    : 'fixed inset-y-0 right-0 z-40 w-full sm:w-[400px] flex flex-col bg-surface border-l border-border shadow-[-4px_0_16px_rgb(0_0_0/0.06)]';
   return (
-    <aside ref={boxRef} role="complementary" aria-label={`${kicker} details`} data-testid="detail-drawer"
-      className="fixed inset-y-0 right-0 z-40 w-full sm:w-[400px] flex flex-col bg-surface border-l border-border
-                 shadow-[-4px_0_16px_rgb(0_0_0/0.06)]">
-      <header className="flex items-start gap-3 px-4 py-3 border-b border-border">
-        <div className="min-w-0">
-          <div className="text-xs text-ink-faint">{kicker}</div>
-          <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold text-ink break-words focus:outline-none">{title}</h2>
-          {sub && <div className="mt-1 text-sm text-ink-dim">{sub}</div>}
+    <aside ref={boxRef} role="complementary" aria-label={`${kicker} details`} data-testid="detail-drawer" data-inline={inline ? '' : undefined}
+      className={frame} style={inline ? { width } : undefined}>
+      <header className="px-3.5 pt-3 pb-2.5 border-b border-border">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0">
+            <div className="truncate text-xs text-ink-faint">{kicker}</div>
+            <h2 ref={titleRef} tabIndex={-1} className="text-base font-semibold text-ink break-words focus:outline-none">{title}</h2>
+            {sub && <div className="text-sm text-ink-dim">{sub}</div>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close details" title="Close (Esc)"
+            className="ml-auto h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-ink-dim hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close details"
-          className="ml-auto h-8 w-8 inline-flex items-center justify-center rounded-md text-ink-dim hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
-          <X size={16} aria-hidden="true" />
-        </button>
+        {meta && <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-dim">{meta}</div>}
       </header>
-      <div className="flex-1 overflow-auto px-4 py-3 space-y-4 text-sm">
+      <div className="flex-1 min-h-0 overflow-auto px-3.5 py-3 space-y-4 text-sm">
         {gone && (
           <p role="status" className="rounded-md border border-border bg-surface-2 px-3 py-2 text-ink-dim">
             {gone} <Elapsed since={goneAt} /> ago. Figures below are no longer live.
@@ -78,9 +120,6 @@ function Rows({ items }) {
   );
 }
 
-const Section = ({ title, children }) => (
-  <section><h3 className="mb-1.5 text-xs font-semibold text-ink-dim">{title}</h3>{children}</section>
-);
 const linkBtn = 'text-left text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50 rounded-sm';
 
 // ── Queue ────────────────────────────────────────────────────────────────────
@@ -135,60 +174,54 @@ export function QueueDetail({ q, stats, hours, waiting, breached, members, onSco
   );
 }
 
-// ── Agent + call actions (same handlers and permission checks as the rows) ──────
-function CallActions({ agent, cc, canMonitor, canHangup, monitorCallUuid, monitorBusy, onListen, onHangup }) {
-  if (!agent || !cc?.call_uuid || (!canMonitor && !canHangup)) return null;
+
+// ── Agent ────────────────────────────────────────────────────────────────────
+const PHONE_WORD = { online: 'Browser phone registered', grace: 'Browser phone reconnecting', offline: 'Browser phone offline', none: 'Browser phone not signed in' };
+const PHONE_TONE = { ok: 'text-status-available', warn: 'text-status-ringing', bad: 'text-status-error font-semibold', muted: 'text-ink-faint' };
+
+/** Header line of the agent panel: state + time in state (+ attention), phone, logged in. */
+export function AgentMeta({ a, attn }) {
+  const v = phoneStatusView(a.phone_status);
+  const at = attn ? ATTENTION_TEXT[attn] : null;
   return (
-    <div className="flex flex-wrap gap-2">
-      {canMonitor && (monitorCallUuid === cc.call_uuid ? (
-        <span className="inline-flex items-center gap-1.5 h-8 text-xs font-medium text-brand"><Headphones size={14} aria-hidden="true" />Monitoring…</span>
-      ) : (
-        <button type="button" className="btn-secondary h-8 px-3 text-xs" disabled={!!monitorCallUuid || monitorBusy}
-          title={monitorCallUuid ? 'Stop the call you are monitoring first' : 'Ring your phone and listen to this call'}
-          onClick={() => onListen(agent, cc)}><Headphones size={14} aria-hidden="true" />Listen</button>
-      ))}
-      {canHangup && (
-        <button type="button" className="btn-danger h-8 px-3 text-xs" title="End this call in FreeSWITCH (use when a call is stuck)"
-          onClick={() => onHangup(agent, cc)}><PhoneOff size={14} aria-hidden="true" />End stuck call…</button>
+    <>
+      <StatusBadge status={a.operational_state}
+        label={a.operational_state === 'On Break' && a.break_name ? `On Break · ${a.break_name}` : undefined} />
+      {a.operational_state !== 'Offline' && a._stateAt != null && (
+        <span className={`tabular-nums ${at && attn !== 'phone' ? 'font-semibold text-status-ringing' : 'text-ink'}`}>
+          <Elapsed since={a._stateAt} />{at && attn !== 'phone' ? ` · ${at.wide}` : ''}
+        </span>
       )}
-    </div>
+      {v && <span className={`inline-flex items-center gap-1 ${PHONE_TONE[v.tone]}`} title={v.title}>● {PHONE_WORD[a.phone_status] || v.label}</span>}
+      {a._loginAt != null && a.operational_state !== 'Offline'
+        ? <span className="tabular-nums text-ink-faint">· logged in <Elapsed since={a._loginAt} /></span>
+        : <span className="text-ink-faint">· not logged in</span>}
+    </>
   );
 }
 
-export function AgentDetail({ a, gone, canChangeState, onSetStatus, ...actions }) {
+const callActs = (p) => ({
+  canMonitor: p.canMonitor, canHangup: p.canHangup, monitor: p.monitor, monitorBusy: p.monitorBusy,
+  onListen: p.onListen, onMode: p.onMode, onStop: p.onStop, onHangup: p.onHangup,
+});
+
+export function AgentDetail({ a, gone, canChangeState, onSetStatus, canReports, queueByName, slaFor, queueLabel, ...acts }) {
   const cc = a.current_call;
-  const queues = (a.queues || []).map((q) => q.display_name || qn(q.queue));
+  const sla = cc?.queue_name ? slaFor(qn(cc.queue_name)) : null;
+  const label = cc?.queue_name ? queueLabel(qn(cc.queue_name)) : null;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={a.operational_state}
-          label={a.operational_state === 'On Break' && a.break_name ? `On Break · ${a.break_name}` : undefined} />
-        <span className="tabular-nums text-ink">{a._stateAt != null ? <Elapsed since={a._stateAt} /> : '—'}</span>
-        <PhoneStatus status={a.phone_status} />
-      </div>
-      <Rows items={[
-        ['Logged in', a._loginAt != null && a.operational_state !== 'Offline' ? <span className="tabular-nums"><Elapsed since={a._loginAt} /> ago</span> : <span className="text-ink-faint">Not logged in</span>],
-        a.operational_state === 'On Break' && a.break_name && ['Break reason', a.break_name],
-      ]} />
-      <Section title="Current call">
+      <Section title="Current call" aside={label ? `${label}${sla != null ? ` · target ${sla} s` : ''}` : null}>
         {!cc ? <p className="text-ink-faint">No call.</p> : (
-          <div className="space-y-2">
-            <Rows items={[
-              ['Caller', <span className="tabular-nums">{cc.caller_name ? `${cc.caller_name} · ${cc.ani || '—'}` : (cc.ani || 'Unknown')}</span>],
-              cc.queue_name && ['Queue', qn(cc.queue_name)],
-              ['Talk time', a._callAt != null ? <b className="tabular-nums"><Elapsed since={a._callAt} /></b> : <span className="text-ink-faint">Ringing</span>],
-            ]} />
-            {!gone && <CallActions agent={a} cc={cc} {...actions} />}
-          </div>
+          <SupervisorCallCard agent={a} cc={cc} gone={gone} queueLabel={label} enterAt={cc.queue_enter_time ? new Date(cc.queue_enter_time).getTime() : null}
+            answerAt={a._callAt} ringAt={a.operational_state === 'Ringing' ? a._stateAt : null} {...callActs(acts)} />
         )}
       </Section>
-      <Section title={`Queues (${queues.length})`}>
-        {queues.length === 0 ? <p className="text-ink-faint">No queues.</p> : (
-          <div className="flex flex-wrap gap-1">{queues.map((n) => <span key={n} className="rounded bg-surface-2 px-1.5 py-0.5 text-xs text-ink-dim">{n}</span>)}</div>
-        )}
-      </Section>
+      {canReports && <AgentToday agentId={a.agent_id} />}
+      <RecentActivity agentId={a.agent_id} stateKey={`${a.operational_state}|${a._stateAt ?? ''}`} />
+      <AgentQueues queues={a.queues || []} byName={queueByName} />
       {canChangeState && !gone && (
-        <label className="flex items-center gap-2">
+        <label className="flex flex-wrap items-center gap-2">
           <span className="text-ink-dim">Set state</span>
           <select value="" onChange={(e) => { if (e.target.value) onSetStatus(a.agent_id, e.target.value); }}
             aria-label={`Set state for ${a.full_name || a.agent_id}`} className="input-sm text-xs">
@@ -197,34 +230,48 @@ export function AgentDetail({ a, gone, canChangeState, onSetStatus, ...actions }
             <option value="On Break">On Break</option>
             <option value="Logged Out">Logged Out</option>
           </select>
+          <span className="text-xs text-ink-faint">asks before changing</span>
         </label>
       )}
-      <p className="text-xs text-ink-faint">Actions follow your role's permissions and are recorded in the Activity Log.</p>
+      <p className="text-xs text-ink-faint">Transfer and pick-up are not available from Live Operations. Every action follows your role's permissions and is recorded in the Activity Log.</p>
     </>
   );
 }
 
-export function CallDetail({ c, agent, slaSeconds, breached, gone, onOpenAgent, ...actions }) {
-  const connected = c.state === 'Connected';
-  const cc = agent?.current_call?.call_uuid === c.uuid ? agent.current_call : null;
+// ── Call ─────────────────────────────────────────────────────────────────────
+export function CallMeta({ c, breached }) {
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={c.state} />
-        {c.state === 'Waiting' && (breached
-          ? <span className="text-xs font-semibold text-status-error">Over target</span>
-          : <span className="text-xs text-ink-dim">Within target</span>)}
-      </div>
-      <Rows items={[
-        ['Queue', c.queue ? `${c.queue}${slaSeconds != null ? ` (target ${slaSeconds} s)` : ''}` : '—'],
-        [connected ? 'Talk time' : c.state === 'Ringing' ? 'Ringing for' : 'Waiting', <b className="tabular-nums"><Elapsed since={c._durAt} /></b>],
-        connected && c._waitAt != null && ['In queue since', <span className="tabular-nums"><Elapsed since={c._waitAt} /> ago</span>],
-        ['Agent', c.agent_name || c.agent_ext ? (
-          agent ? <button type="button" className={linkBtn} onClick={() => onOpenAgent(agent.agent_id)}>{c.agent_name || agent.full_name}{c.agent_ext ? ` · Ext ${c.agent_ext}` : ''}</button>
-            : `${c.agent_name || ''}${c.agent_ext ? ` · Ext ${c.agent_ext}` : ''}`
-        ) : <span className="text-ink-faint">Not offered yet</span>],
-      ]} />
-      {!gone && connected && <CallActions agent={agent} cc={cc} {...actions} />}
+      <StatusBadge status={c.state} />
+      {c.state === 'Waiting' && (breached
+        ? <span className="text-xs font-semibold text-status-error">Over target</span>
+        : <span className="text-xs text-ink-dim">Within target</span>)}
+    </>
+  );
+}
+
+export function CallDetail({ c, agent, slaSeconds, gone, onOpenAgent, queueLabel, ...acts }) {
+  const connected = c.state === 'Connected';
+  const label = c.queue ? queueLabel(c.queue) : null;
+  const cc = agent?.current_call?.call_uuid === c.uuid ? agent.current_call : null;
+  const agentLink = c.agent_name || c.agent_ext ? (
+    agent ? <button type="button" className={linkBtn} onClick={() => onOpenAgent(agent.agent_id)}>{c.agent_name || agent.full_name}{c.agent_ext ? ` · Ext ${c.agent_ext}` : ''}</button>
+      : `${c.agent_name || ''}${c.agent_ext ? ` · Ext ${c.agent_ext}` : ''}`
+  ) : <span className="text-ink-faint">Not offered yet</span>;
+  return (
+    <>
+      {connected && cc ? (
+        <Section title="Call" aside={label ? `${label}${slaSeconds != null ? ` · target ${slaSeconds} s` : ''}` : null}>
+          <SupervisorCallCard agent={agent} cc={cc} gone={gone} queueLabel={label} enterAt={c._waitAt} answerAt={c._durAt} {...callActs(acts)} />
+        </Section>
+      ) : (
+        <Rows items={[
+          ['Queue', c.queue ? `${c.queue}${slaSeconds != null ? ` (target ${slaSeconds} s)` : ''}` : '—'],
+          [connected ? 'Talk time' : c.state === 'Ringing' ? 'Ringing for' : 'Waiting', <b className="tabular-nums"><Elapsed since={c._durAt} /></b>],
+          connected && c._waitAt != null && ['In queue since', <span className="tabular-nums"><Elapsed since={c._waitAt} /> ago</span>],
+        ]} />
+      )}
+      <Rows items={[['Agent', agentLink]]} />
       <p className="text-xs text-ink-faint">From here you can listen to a call (then whisper or barge) or end a stuck call. Transfer and pick-up are not available.</p>
     </>
   );

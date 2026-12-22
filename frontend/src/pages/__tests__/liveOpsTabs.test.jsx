@@ -21,7 +21,8 @@ vi.mock('../../api/client.js', () => ({
     queues: vi.fn(async () => h.stats),
     callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn() },
+  Agents: { setStatus: vi.fn(), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => h.hours) },
 }));
 vi.mock('../../api/socket.js', async () => {
@@ -46,7 +47,7 @@ const remount = async () => { act(() => root.unmount()); await mount(); };
 const tab = (id) => host.querySelector(`#lo-tab-${id}`);
 const open = (id) => act(async () => { tab(id).click(); });
 const panel = () => host.querySelector('[role="tabpanel"]');
-const rows = () => [...panel().querySelectorAll('tbody tr')];
+const rows = () => [...panel().querySelectorAll('tbody tr:not([data-group-row])')];
 const count = (id) => tab(id).querySelector('.count-pill:last-child')?.textContent;
 const chip = (group, label) => [...host.querySelectorAll(`[role="group"][aria-label="${group}"] button`)].find(b => b.textContent.startsWith(label));
 const typeInto = (input, value) => act(async () => {
@@ -57,7 +58,7 @@ const pickSort = (label, value) => act(async () => {
   const sel = panel().querySelector(`select[aria-label="${label}"]`);
   sel.value = value; sel.dispatchEvent(new Event('change', { bubbles: true }));
 });
-const names = () => rows().map(r => r.querySelector('td .font-medium')?.textContent);
+const names = () => rows().map(r => r.querySelector('[data-agent-name]')?.textContent);
 const queueNames = () => rows().map(r => [...r.cells].find(c => c.classList.contains('font-medium')).firstChild.textContent);
 
 const Q = (name, extra = {}) => ({ queue_name: `${name}@default`, display_name: name.toUpperCase(), sla_seconds: 30,
@@ -95,7 +96,7 @@ describe('Live Operations — LO-3 workspace tabs', () => {
   it('opens on Overview: top 8 queues by urgency, then "View all" goes to the Queues tab', async () => {
     await mount();
     expect([...host.querySelectorAll('[role="tab"]')].map(t => t.textContent.replace(/\d.*$/, '').trim()))
-      .toEqual(['Overview', 'Queues', 'Waiting & ringing', 'Live calls', 'IVR', 'Agent floor']);
+      .toEqual(['Overview', 'Agent floor', 'Waiting & ringing', 'Live calls', 'Queues', 'IVR']);
     expect(tab('overview').getAttribute('aria-selected')).toBe('true');
     expect(queueNames()).toHaveLength(8);
     expect(queueNames().slice(0, 2)).toEqual(['Q1', 'Q2']);                  // critical, then attention
@@ -180,12 +181,13 @@ describe('Live Operations — LO-3 workspace tabs', () => {
   it('keyboard: arrow keys move between tabs', async () => {
     await mount();
     tab('overview').focus();
+    // LO-6c order: Overview · Agent floor · Waiting & ringing · Live calls · Queues · IVR
     await act(async () => { tab('overview').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
-    expect(tab('queues').getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tab('queues'));
-    await act(async () => { tab('queues').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); });
     expect(tab('agents').getAttribute('aria-selected')).toBe('true');
-    expect(panel().getAttribute('aria-labelledby')).toBe('lo-tab-agents');
+    expect(document.activeElement).toBe(tab('agents'));
+    await act(async () => { tab('agents').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); });
+    expect(tab('ivr').getAttribute('aria-selected')).toBe('true');
+    expect(panel().getAttribute('aria-labelledby')).toBe('lo-tab-ivr');
   });
 
   it('switching tabs adds no request and no socket listener', async () => {

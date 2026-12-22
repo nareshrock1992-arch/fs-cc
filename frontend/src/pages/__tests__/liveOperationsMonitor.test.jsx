@@ -24,7 +24,8 @@ vi.mock('../../api/client.js', () => ({
     liveAgents: vi.fn(async () => ({ agents: AGENTS, eslConnected: true })),
     queues: vi.fn(async () => []), callsTrend: vi.fn(async () => []),
   },
-  Agents: { setStatus: vi.fn() },
+  Agents: { setStatus: vi.fn(), history: vi.fn(async () => []) },
+  Reports: { agentActivityDetail: vi.fn(async () => ({ call_metrics: { calls_answered: 0, avg_talk_seconds: 0, total_talk_seconds: 0 }, state_durations: { break_seconds: 0 } })) },
   Schedules: { queueStatus: vi.fn(async () => []) },
 }));
 vi.mock('../../api/socket.js', () => ({ useSocketEvent: () => {} }));
@@ -57,7 +58,7 @@ describe('Live Operations — monitoring', () => {
     await act(async () => listenBtn().click()); await flush();
     expect(m.start).toHaveBeenCalledWith(CALL);
     expect(host.textContent).toContain('Monitoring Wednesday');
-    expect(host.textContent).toContain('Monitoring…');        // the row shows it instead of Listen
+    expect(host.querySelector('[aria-label="Monitoring this call"]')).toBeTruthy();   // the row shows it instead of Listen
     expect(listenBtn()).toBeFalsy();
     await act(async () => byText('Whisper').click()); await flush();
     expect(m.mode).toHaveBeenCalledWith(CALL, 'whisper');
