@@ -196,12 +196,12 @@ describe('Live Operations — LO-3 workspace tabs', () => {
     for (const [evt, set] of h.listeners) expect(set.size, evt).toBe(1);
   });
 
-  it('"+N more critical" opens Overview and focuses the Alerts panel', async () => {
+  it('alerts menu "See all in Overview" opens Overview and focuses the Alerts panel', async () => {
     h.calls = ['q5', 'q6', 'q7'].map((q, i) => waiting(`x${i}`, q, 40_000));   // 3 queues over target
     await mount();
     await open('agents');
-    const more = host.querySelector('[aria-label="Critical alerts"] button');
-    expect(more.textContent).toMatch(/^\+\d+ more critical$/);
+    await act(async () => { host.querySelector('[data-testid="alerts-button"]').click(); });
+    const more = [...host.querySelectorAll('[role="dialog"][aria-label="Alerts"] button')].find(b => b.textContent === 'See all in Overview');
     await act(async () => { more.click(); });
     expect(tab('overview').getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement.textContent).toContain('Alerts');

@@ -44,10 +44,14 @@ const section = (title) => {
   return findSection(title);
 };
 const rowsOf = (title) => [...(section(title)?.querySelectorAll('tbody tr') || [])];
+// KPI tiles (LO-6a: grouped Now / Today, each tile marked data-kpi).
 const kpi = (label) => {
-  const box = [...host.querySelectorAll('section[aria-label] > div')].find(d => d.firstChild?.textContent === label);
+  const box = [...host.querySelectorAll('[data-kpi]')].find(d => d.firstChild?.textContent === label);
   return { value: box.children[1].textContent, sub: box.children[2]?.textContent };
 };
+// Alerts are one button in the command bar (LO-6a); the list opens in a menu.
+const alertsBtn = () => host.querySelector('[data-testid="alerts-button"]');
+const openAlerts = async () => { await click(alertsBtn()); return host.querySelector('[role="dialog"][aria-label="Alerts"]'); };
 const scopeBtn = () => host.querySelector('[data-testid="scope-bar"] button[aria-haspopup]');
 const openPicker = async () => { await click(scopeBtn()); return host.querySelector('[role="dialog"][aria-label="Choose queues"]'); };
 const checkbox = (pop, label) => [...pop.querySelectorAll('label')].find(l => l.textContent.trim() === label).querySelector('input');
@@ -94,14 +98,17 @@ describe('Live Operations — LO-2 header', () => {
     expect(scopeBtn().textContent).toContain('All queues (2)');
     expect(host.querySelector('[data-testid="scope-bar"]').textContent).toContain('3 agents · 4 open calls in scope');
     expect(kpi('Waiting').value).toBe('3');
-    expect(kpi('Calls today').value).toBe('40');
-    expect(kpi('Service level today').value).toBe('87.5%');   // (0.5×10 + 1×30) / 40
-    expect(kpi('Active calls').value).toBe('1');
+    expect(kpi('Answered').value).toBe('38');
+    expect(kpi('Answered').sub).toBe('of 40 offered');          // was "Calls today 40"
+    expect(kpi('Abandoned').value).toBe('2');
+    expect(kpi('Abandoned').sub).toBe('5% of calls');            // 2 ÷ 40
+    expect(kpi('Service level').value).toBe('87.5%');   // (0.5×10 + 1×30) / 40
     expect(kpi('Agents available').value).toBe('2');
     const status = host.querySelector('[data-testid="status-line"]').textContent;
     expect(status).toContain('Live');
-    // Billing caller waiting 0:40 over a 30 s target → critical, shown by name.
-    expect(status).toContain('Billing: service level breached');
+    // Billing caller waiting 0:40 over a 30 s target → critical: counted on the button, named in the menu.
+    expect(alertsBtn().textContent).toContain('1 critical');
+    expect((await openAlerts()).textContent).toContain('Billing: service level breached');
     expect(rowsOf('Queues needing attention')).toHaveLength(2);
   });
 
@@ -113,9 +120,9 @@ describe('Live Operations — LO-2 header', () => {
     expect(host.querySelector('[data-testid="scope-bar"]').textContent).toContain('2 agents · 3 open calls in scope');
     expect(kpi('Waiting').value).toBe('2');
     expect(kpi('Longest wait').value).toBe('0:40');
-    expect(kpi('Calls today').value).toBe('30');
-    expect(kpi('Service level today').value).toBe('100%');
-    expect(kpi('Avg wait today').value).toBe('0:10');
+    expect(kpi('Answered').sub).toBe('of 30 offered');
+    expect(kpi('Service level').value).toBe('100%');
+    expect(kpi('Avg wait').value).toBe('0:10');
     expect(kpi('Agents available').value).toBe('1');
     expect(rowsOf('Queues needing attention').map(r => r.cells[0].textContent)).toEqual(['Billing']);
     expect(rowsOf('Calls waiting & ringing').map(r => r.cells[1].textContent).sort()).toEqual(['0502', '0503']);
@@ -191,16 +198,17 @@ describe('Live Operations — LO-2 header', () => {
     expect(document.activeElement).toBe(scopeBtn());
   });
 
-  it('shows 2 critical alerts by name and "+N more critical"', async () => {
+  it('critical alerts: counted on the button (announced), all of them listed in the menu', async () => {
     h.stats = ['q1', 'q2', 'q3'].map(n => Q(n, n.toUpperCase()));
     h.agents = [];
     h.calls = [waiting('c1', 'q1', 5_000), waiting('c2', 'q2', 5_000), waiting('c3', 'q3', 5_000)];
     await mount();
     const alert = host.querySelector('[role="alert"][aria-label="Critical alerts"]');
-    expect(alert.textContent).toContain('Q1: no agent available');
-    expect(alert.textContent).toContain('Q2: no agent available');
-    expect(alert.textContent).not.toContain('Q3');
-    expect(alert.querySelector('button').textContent).toBe('+1 more critical');
+    expect(alert.textContent.trim()).toBe('3 critical alerts');      // announced, apart from the button
+    expect(alertsBtn().textContent.trim()).toBe('3 critical');
+    const menu = await openAlerts();
+    expect([...menu.querySelectorAll('li')].map(li => li.querySelector('.text-sm').textContent))
+      .toEqual(['Q1: no agent available', 'Q2: no agent available', 'Q3: no agent available']);
   });
 
   it('stale feed: amber status and KPI values marked "as of"', async () => {
@@ -218,9 +226,10 @@ describe('Live Operations — LO-2 header', () => {
     await mount();
     const line = host.querySelector('[data-testid="status-line"]');
     expect(line.textContent).toContain('Disconnected');
-    const crit = line.querySelector('[aria-label="Critical alerts"]');
-    expect(crit.textContent).toContain('Billing: service level breached');
-    expect(crit.textContent).not.toContain('FreeSWITCH');   // said once, in the health box
+    expect(line.querySelector('[aria-label="Critical alerts"]').textContent.trim()).toBe('1 critical alert');
+    const menu = await openAlerts();
+    expect(menu.textContent).toContain('Billing: service level breached');
+    expect(menu.textContent).not.toContain('FreeSWITCH');   // said once, in the health box
     expect(kpi('Waiting').sub).toMatch(/^as of /);
   });
 });

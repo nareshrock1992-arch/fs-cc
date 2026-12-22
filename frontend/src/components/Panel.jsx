@@ -15,6 +15,8 @@
  *   noPad     — body without padding (tables)
  *   className — extra classes on the section
  *   headerProps — extra props for the header row (e.g. a toggle button wrapper)
+ *   fill      — on desktop-size windows (`tall`), take the parent's remaining height; the body becomes a
+ *               flex column so a list inside can scroll on its own (Live Operations, LO-6a). Off by default.
  */
 const LIVE = {
   live:    { dot: 'bg-status-available', text: 'text-status-available', label: 'Live' },
@@ -32,10 +34,10 @@ export function LiveIndicator({ state = 'live', label }) {
   );
 }
 
-export default function Panel({ title, eyebrow, count, live, action, children, className = '', noPad = false }) {
+export default function Panel({ title, eyebrow, count, live, action, children, className = '', noPad = false, fill = false }) {
   const hasHeader = title || action;
   return (
-    <section className={`card ${className}`}>
+    <section className={`card ${fill ? 'tall:flex tall:flex-col tall:flex-1 tall:min-h-0' : ''} ${className}`}>
       {/* Header wraps instead of truncating: on narrow widths / high zoom the
           actions drop below the title rather than squeezing it. */}
       {hasHeader && (
@@ -51,7 +53,7 @@ export default function Panel({ title, eyebrow, count, live, action, children, c
           {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
         </div>
       )}
-      <div className={noPad ? '' : 'p-4'}>{children}</div>
+      <div className={`${noPad ? '' : 'p-4'} ${fill ? 'tall:flex tall:flex-col tall:flex-1 tall:min-h-0' : ''}`}>{children}</div>
     </section>
   );
 }

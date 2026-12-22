@@ -17,12 +17,13 @@ import { QueuePerformance, AlertsPanel, CallsByHour, AgentOverview } from './liv
 import { buildQueueRows, buildAlerts, agentStateCounts, overallServiceLevel, overallAvgWait, sumToday, inScope, agentInScope,
   withClosedHealth, sortQueues, QUEUE_SORTS, agentInQueue } from './liveops/model.js';
 import { WorkspaceTabs, TabPanel, TabToolbar, Chips, ToggleChip } from './liveops/Workspace.jsx';
-import KpiHeader from './liveops/KpiHeader.jsx';
+import KpiHeader, { KpiSummary } from './liveops/KpiHeader.jsx';
 import StatusLine from './liveops/StatusLine.jsx';
 import ScopeBar from './liveops/ScopeBar.jsx';
 import { useWorkspacePrefs, VIEW_DEFAULTS, AGENT_COLUMNS, sameScreen } from './liveops/useWorkspacePrefs.js';
 import ViewsMenu from './liveops/ViewsMenu.jsx';
 import { useVirtualRows } from './liveops/useVirtualRows.js';
+import { useFillHeight } from './liveops/useFillHeight.js';
 import { Drawer, QueueDetail, AgentDetail, CallDetail } from './liveops/Drawer.jsx';
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
 import { useNow, setClockSkew } from './liveops/clock.js';
@@ -134,7 +135,7 @@ function CallsTable({ rows, breached, allEmpty, sort, onSort, onOpen, title = 'C
   emptyTitle = 'No callers waiting',
   emptyBody = 'callers waiting in a queue or ringing an agent appear here; calls in progress are in Live calls' }) {
   return (
-    <Panel title={title} count={rows.length} noPad
+    <Panel title={title} count={rows.length} noPad fill
       action={<SortControl value={sort} onChange={onSort} options={sorts} label="Sort calls" />}>
       {rows.length === 0 ? (
         /* Compact empty state — collapses to one row so the agent floor rises
@@ -143,7 +144,7 @@ function CallsTable({ rows, breached, allEmpty, sort, onSort, onOpen, title = 'C
           title={allEmpty ? emptyTitle : 'No calls match the current filters'}
           body={allEmpty ? emptyBody : 'adjust the filters or search'} />
       ) : (
-        <div className="overflow-auto tall:max-h-[64vh]">
+        <div className="overflow-auto tall:flex-1 tall:min-h-0">
           <table className="data-table" style={{ minWidth: 720 }}>
             <thead className="sticky top-0 z-10">
               <tr>
@@ -285,7 +286,7 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
   const cols = [['agent', 'Agent'], ...AGENT_COLUMNS.filter(([id]) => !hidden.includes(id)),
     ...(canChangeState || canMonitor ? [['actions', 'Action']] : [])];
   return (
-    <Panel title="Agent Floor Status" count={rows.length} noPad
+    <Panel title="Agent Floor Status" count={rows.length} noPad fill
       action={<>
         <label className="flex items-center gap-1.5 text-xs text-ink-dim">
           <span className="hidden sm:inline">Rows</span>
@@ -301,7 +302,7 @@ function AgentsTable({ rows, allEmpty, canChangeState, onSetStatus, sort, onSort
           title={allEmpty ? 'No agents configured' : 'No agents match the current filters'}
           body={allEmpty ? 'Agent states will appear here in real time.' : 'Adjust the filters or search to see agents.'} />
       ) : (
-        <div ref={boxRef} className={`overflow-auto ${v.on ? 'max-h-[64vh]' : 'tall:max-h-[64vh]'}`}>
+        <div ref={boxRef} className={`overflow-auto ${v.on ? 'max-h-[64vh]' : ''} tall:max-h-none tall:flex-1 tall:min-h-0`}>
           <table className="data-table" style={{ minWidth: 760 }} aria-rowcount={rows.length + 1}>
             <thead className="sticky top-0 z-10">
               <tr aria-rowindex={1}>
@@ -901,6 +902,19 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
     setPendingState({ agentId, status, name: a?.full_name || agentId });
   }, []);
 
+  // ── Key figures (LO-6a): one object for the KPI strip and the collapsed summary ──
+  const figures = {
+    k: kpi, sl: overallServiceLevel(scopedStats), avgWait: overallAvgWait(scopedStats),
+    abandoned: sumToday(scopedStats, 'abandoned_today'), offered: sumToday(scopedStats, 'offered_today'),
+    answered: sumToday(scopedStats, 'answered_today'), activeCalls,
+  };
+  const asOf = health !== 'connected' && lastOk ? fmtDur(Math.max(0, Math.floor((Date.now() - lastOk) / 1000))) : null;
+  const setKpi = useCallback((patch) => updatePrefs(p => ({ kpi: { ...p.kpi, ...patch } })), [updatePrefs]);
+  const openAlert = useCallback((t) => { if (t?.kind === 'queue') openQueue(t.id); else if (t?.kind === 'agent') openAgent(t.id); }, [openQueue, openAgent]);
+  // One scroll area (LO-6a): on desktop-size windows the page is sized to the window.
+  const pageRef = useRef(null);
+  const fillHeight = useFillHeight(pageRef, !loading);
+
   // ── Loading (never show misleading zeros before first load) ──────────────────
   // Skeleton mirrors the real layout so nothing jumps when data arrives.
   if (loading) {
@@ -918,29 +932,36 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
     );
   }
 
+  const collapsed = prefs.kpi.collapsed;
   return (
-    <div className="space-y-4">
+    <div ref={pageRef} className="flex flex-col gap-3 min-h-0" style={fillHeight ? { height: fillHeight } : undefined}>
 
-      {/* Status line — is the data live, is anything critical (LO-2) */}
-      <StatusLine health={health} lastOk={lastOk} alerts={alerts} onShowAlerts={showAlerts} />
-
-      {/* Queue scope — every figure and list below follows it (LO-2) */}
-      {/* + saved views: the whole screen under a name, and which one the page opens on (LO-5) */}
-      <div className="flex items-start gap-3">
-        <div className="flex-1 min-w-0">
+      {/* Command bar (LO-6a): feed status + alerts, queue scope (LO-2), saved views (LO-5), key figures on/off */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 shrink-0" data-testid="command-bar">
+        <StatusLine health={health} lastOk={lastOk} alerts={alerts} onShowAlerts={showAlerts} onOpenAlert={openAlert} />
+        <div className="min-w-0">
           <ScopeBar queues={queueList} scope={scope} onScope={setScope}
             sets={prefs.sets} onSaveSet={saveSet} onDeleteSet={deleteSet}
             agentsInScope={scopedAgents.length} callsInScope={scopedCallBase.length} />
         </div>
+        <div className="flex-1" aria-hidden="true" />
         <ViewsMenu views={prefs.views} current={currentView} landing={prefs.landing}
           onApply={applyView} onSave={saveView} onDelete={deleteView} onLanding={setLanding} />
+        <button type="button" onClick={() => setKpi({ collapsed: !collapsed })}
+          aria-expanded={!collapsed} aria-controls={collapsed ? undefined : 'lo-kpis'} data-testid="kpi-toggle"
+          title={collapsed ? 'Show KPIs' : 'Hide KPIs'}
+          className="input-sm inline-flex items-center gap-1.5 shrink-0 font-medium hover:bg-surface-2">
+          KPIs <ChevronDown size={14} className={collapsed ? '' : 'rotate-180'} aria-hidden="true" />
+        </button>
       </div>
 
-      {/* KPI header — the numbers a supervisor reads first, for the queues in scope */}
-      <KpiHeader k={kpi} sl={overallServiceLevel(scopedStats)} avgWait={overallAvgWait(scopedStats)}
-        abandoned={sumToday(scopedStats, 'abandoned_today')} offered={sumToday(scopedStats, 'offered_today')}
-        activeCalls={activeCalls} scoped={!!scopeSet}
-        asOf={health !== 'connected' && lastOk ? fmtDur(Math.max(0, Math.floor((Date.now() - lastOk) / 1000))) : null} />
+      {/* KPI strip — Now (live) and Today, the figures this supervisor chose, for the queues in scope.
+          Collapsed: one slim line with the four figures that matter most. */}
+      {collapsed && <KpiSummary f={figures} asOf={asOf} />}
+      {!collapsed && (
+        <KpiHeader tiles={prefs.kpi.tiles} figures={figures} asOf={asOf} scoped={!!scopeSet}
+          onTiles={(tiles) => setKpi({ tiles })} />
+      )}
 
       {error && (
         <p role="alert" className="inline-flex items-center gap-1.5 text-xs text-status-error">
@@ -975,7 +996,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       ]} />
 
       {view.tab === 'overview' && (
-        <TabPanel id="overview">
+        <TabPanel id="overview" fill="scroll">
           <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
             <QueuePerformance rows={attentionQueues} hours={hoursByQueue} onSelect={openQueue} title="Queues needing attention" count={criticalQueues ? `${criticalQueues} critical` : null}
               footer={queueRows.length > 0 && (
@@ -998,7 +1019,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
       {view.tab === 'queues' && (
-        <TabPanel id="queues">
+        <TabPanel id="queues" fill="list">
           <TabToolbar search={searches.queues} onSearch={(v) => setSearch('queues', v)} placeholder="Search queue name"
             shown={queueView.length} total={queueRows.length} onReset={() => resetTab('queues')}
             right={queueTicks.size > 0 ? (
@@ -1015,7 +1036,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
               ['ok', 'Healthy', healthCount('ok')], ['idle', 'No agents', healthCount('idle')], ['closed', 'Closed', healthCount('closed')],
             ]} />
           </TabToolbar>
-          <QueuePerformance rows={queueView} hours={hoursByQueue} onSelect={openQueue} checked={queueTicks} onCheck={toggleTick}
+          <QueuePerformance fill rows={queueView} hours={hoursByQueue} onSelect={openQueue} checked={queueTicks} onCheck={toggleTick}
             title="Queues" emptyTitle={queueRows.length ? 'No queues match the current filters' : undefined}
             emptyBody={queueRows.length ? 'adjust the filters or search' : undefined}
             action={<SortControl value={view.queues.sort} onChange={(v) => setFilter('queues', { sort: v })} options={QUEUE_SORTS} label="Sort queues" />} />
@@ -1023,7 +1044,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
       {view.tab === 'waiting' && (
-        <TabPanel id="waiting">
+        <TabPanel id="waiting" fill="list">
           <TabToolbar search={searches.waiting} onSearch={(v) => setSearch('waiting', v)} placeholder="Search caller, queue or agent"
             shown={waitView.length} total={waitBase.length} onReset={() => resetTab('waiting')}>
             <Chips label="Call state" value={view.waiting.state} onChange={(v) => setFilter('waiting', { state: v })} options={[
@@ -1040,7 +1061,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
       {view.tab === 'live' && (
-        <TabPanel id="live">
+        <TabPanel id="live" fill="list">
           <TabToolbar search={searches.live} onSearch={(v) => setSearch('live', v)} placeholder="Search caller, queue, agent or ext"
             shown={liveView.length} total={liveBase.length} onReset={() => resetTab('live')} />
           <CallsTable rows={liveView} breached={breached} allEmpty={liveBase.length === 0} onOpen={openCall} title="Live calls" sorts={LIVE_SORTS}
@@ -1050,14 +1071,14 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
       )}
 
       {view.tab === 'ivr' && (
-        <TabPanel id="ivr">
+        <TabPanel id="ivr" fill="scroll">
           <PreQueuePanel rows={prequeueRows} open={pqOpen} scoped={!!scopeSet}
             onToggle={() => setPqOpen(o => !o)} loadFailed={pqFailed} health={health} />
         </TabPanel>
       )}
 
       {view.tab === 'agents' && (
-        <TabPanel id="agents">
+        <TabPanel id="agents" fill="list">
           <TabToolbar search={searches.agents} onSearch={(v) => setSearch('agents', v)} placeholder="Search name, extension or agent ID"
             shown={agentView.length} total={scopedAgents.length} onReset={() => { resetTab('agents'); setAgentQueue(null); }}>
             <Chips label="Agent state" value={view.agents.state} onChange={(v) => setFilter('agents', { state: v })}

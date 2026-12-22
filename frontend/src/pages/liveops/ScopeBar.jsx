@@ -40,7 +40,7 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
       <span className="text-xs font-semibold text-ink-dim">Queues</span>
       <button ref={btnRef} type="button" onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={`Queue scope: ${label}`}
-        className="input-sm inline-flex items-center justify-between gap-2 min-w-[13rem] font-medium hover:bg-surface-2">
+        className="input-sm inline-flex items-center justify-between gap-2 min-w-[11rem] font-medium hover:bg-surface-2">
         <span>{label}</span><ChevronDown size={14} className="text-ink-faint" aria-hidden="true" />
       </button>
       {scope.length > 0 && (
@@ -52,8 +52,9 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
           <button type="button" onClick={() => onScope([])} className="font-medium text-primary hover:underline">Clear</button>
         </span>
       )}
-      <span className="ml-auto text-xs text-ink-faint tabular-nums">
-        {agentsInScope} agent{agentsInScope === 1 ? '' : 's'} · {callsInScope} open call{callsInScope === 1 ? '' : 's'} in scope
+      {/* Short on screen so the command bar stays one line (LO-6a); screen readers hear the full sentence. */}
+      <span className="ml-auto text-xs text-ink-faint tabular-nums whitespace-nowrap" title="Agents and open calls in the queues in scope">
+        {agentsInScope} agent{agentsInScope === 1 ? '' : 's'} · {callsInScope} <span className="sr-only">open </span>call{callsInScope === 1 ? '' : 's'}<span className="sr-only"> in scope</span>
       </span>
 
       {open && (
