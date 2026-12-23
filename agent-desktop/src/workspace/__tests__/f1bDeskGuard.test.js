@@ -180,9 +180,6 @@ describe('Dashboard — the server has the last word; live events', () => {
     expect(signOut().getAttribute('aria-disabled')).toBe('true');
     fire('call:bridge-end', { callUuid: 'u1' });
     expect(signOut().getAttribute('aria-disabled')).toBeNull();
-    fire('agent:offering', { agentId: 'alice', callUuid: 'u2' });
-    fire('channel:hangup', { uuid: 'u2' });                // caller hung up while ringing
-    expect(signOut().getAttribute('aria-disabled')).toBeNull();
     fire('agent:offering', { agentId: 'alice', callUuid: 'u3' });
     fire('call:abandoned', { callUuid: 'u3' });
     expect(signOut().getAttribute('aria-disabled')).toBeNull();
@@ -192,18 +189,75 @@ describe('Dashboard — the server has the last word; live events', () => {
   });
 });
 
-describe('Dashboard — stale ringing card', () => {
-  it('own agent:state back to Waiting clears a ringing card that missed its end event (ring-all answered elsewhere)', async () => {
+describe('Dashboard — stale ringing card (late Waiting / Idle)', () => {
+  let now;
+  const ringing = () => signOut().getAttribute('aria-disabled') === 'true';
+  const later = (ms) => act(() => { now += ms; vi.advanceTimersByTime(ms); });
+  beforeEach(async () => {
+    now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
     const auth = { agent: { agent_id: 'alice', full_name: 'Alice', status: 'Available', webrtc_allowed: false },
       logout: vi.fn(), updateAgent: vi.fn(), sessionEnded: false, finishEndedSession: vi.fn() };
     render(createElement(Dashboard, { auth, theme: THEME }));
     await flush();
-    fire('agent:offering', { agentId: 'alice', callUuid: 'u9' });
-    expect(signOut().getAttribute('aria-disabled')).toBe('true');
-    fire('agent:state', { agentId: 'alice', state: 'In a queue call' });   // answered here: stays
-    expect(signOut().getAttribute('aria-disabled')).toBe('true');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('the desk no longer listens to channel:hangup (the server stopped sending it)', () => {
+    expect(sock.handlers['channel:hangup']?.size || 0).toBe(0);
+  });
+
+  it.each([
+    ['offer, late Waiting, Receiving', ['offer', 'Waiting', 'Receiving']],
+    ['Receiving, offer, late Waiting', ['Receiving', 'offer', 'Waiting']],
+    ['offer, Receiving, late Waiting', ['offer', 'Receiving', 'Waiting']],
+  ])('a late Waiting right after a NEW offer keeps the ringing card (%s)', (_n, order) => {
+    for (const step of order) {
+      if (step === 'offer') fire('agent:offering', { agentId: 'alice', callUuid: 'new' });
+      else fire('agent:state', { agentId: 'alice', state: step });
+    }
+    expect(ringing()).toBe(true);
+    later(10_000);                                                    // nothing re-checks it later either
+    expect(ringing()).toBe(true);                                     // still ringing; Sign out still blocked
+    fire('call:bridged', { agentId: 'alice', callUuid: 'new' });      // answer works as before
+    expect(ringing()).toBe(true);
+    fire('call:bridge-end', { callUuid: 'new' });
+    expect(ringing()).toBe(false);
+  });
+
+  it('a ring that fails fast (decline, phone not registered) is cleared by the no-answer the server now sends', () => {
+    fire('agent:offering', { agentId: 'alice', callUuid: 'f1' });
+    fire('agent:state', { agentId: 'alice', state: 'Waiting' });      // < 1.5 s: ignored
+    expect(ringing()).toBe(true);
+    fire('agent:no-answer', { agentId: 'alice', callUuid: 'f1' });    // from bridge-agent-fail
+    expect(ringing()).toBe(false);
+  });
+
+  it('a young ring that really ends early is cleared by its own end event', () => {
+    fire('agent:offering', { agentId: 'alice', callUuid: 'u1' });
     fire('agent:state', { agentId: 'alice', state: 'Waiting' });
-    expect(signOut().getAttribute('aria-disabled')).toBeNull();
+    expect(ringing()).toBe(true);
+    fire('call:bridge-end', { callUuid: 'u1' });                      // answered by another agent (ring-all)
+    expect(ringing()).toBe(false);
+  });
+
+  it('Waiting after the ring has settled clears at once (ring-all answered elsewhere, end event missed)', () => {
+    fire('agent:offering', { agentId: 'alice', callUuid: 'u9' });
+    later(3000);
+    fire('agent:state', { agentId: 'alice', state: 'Idle' });
+    expect(ringing()).toBe(false);
+  });
+
+  it('In a queue call never clears; a talking call is never cleared by Waiting', () => {
+    fire('agent:offering', { agentId: 'alice', callUuid: 'u7' });
+    later(3000);
+    fire('agent:state', { agentId: 'alice', state: 'In a queue call' });
+    expect(ringing()).toBe(true);
+    fire('call:bridged', { agentId: 'alice', callUuid: 'u7' });
+    fire('agent:state', { agentId: 'alice', state: 'Waiting' });
+    later(3000);
+    expect(ringing()).toBe(true);                                     // talking: only call:bridge-end ends it
   });
 });
 

@@ -252,3 +252,36 @@ describe('F-1b pinned event inventory', () => {
     expect(events).toEqual(REVIEWED_EVENTS);
   });
 });
+
+describe('F-1b follow-ups', () => {
+  it('answering a call refreshes the waiting count of that queue at once (queue:changed on call:bridged)', async () => {
+    const h = setup();
+    h.router.route('call:enqueued', { callUuid: 'q1', queueName: 'sales', ani: RAW });
+    h.router.route('agent:offering', { agentId: '1001', callUuid: 'q1' });
+    await h.flush();
+    h.sent.length = 0;
+    h.router.route('call:bridged', { agentId: '1001', callUuid: 'q1' });
+    await h.flush();
+    const pings = h.sent.filter((m) => m.event === 'queue:changed');
+    expect(pings.map((m) => m.room).sort()).toEqual(['agent:1001', 'agent:1002']);
+    expect(pings.every((m) => JSON.stringify(m.payload) === '{"queue":"sales"}')).toBe(true);
+    expect(to(h.sent, 'agent:1003')).toEqual([]);                        // other queue: nothing
+  });
+  it('an unknown call answered → no queue:changed (nothing guessed)', async () => {
+    const h = setup();
+    h.router.route('call:bridged', { agentId: '1001', callUuid: 'nobody-knows' });
+    await h.flush();
+    expect(h.sent.filter((m) => m.event === 'queue:changed')).toEqual([]);
+  });
+  it('the last no-answer removes the call entry (no empty entry kept); a later abandon still pings the queue', async () => {
+    const h = setup();
+    h.router.route('call:enqueued', { callUuid: 'q2', queueName: 'sales', ani: RAW });
+    h.router.route('agent:offering', { agentId: '1001', callUuid: 'q2' });
+    h.router.route('agent:no-answer', { agentId: '1001', callUuid: 'q2' });
+    expect(h.router._state().callAgent.has('q2')).toBe(false);
+    await h.flush(); h.sent.length = 0;
+    h.router.route('call:abandoned', { callUuid: 'q2' });
+    await h.flush();
+    expect(to(h.sent, 'agent:1001').map((m) => m.event)).toEqual(['queue:changed']);
+  });
+});

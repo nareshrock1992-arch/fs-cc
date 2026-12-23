@@ -106,11 +106,15 @@ export function createLiveEventRouter({ emit, agentsInQueue, now = Date.now, log
           remember(callAgent, p.callUuid, { agents });
         } else if (event === 'agent:no-answer') {
           agents.delete(p.agentId);
-          if (cur) remember(callAgent, p.callUuid, { agents });
+          if (agents.size) remember(callAgent, p.callUuid, { agents });
+          else callAgent.delete(p.callUuid);   // nobody rings any more: no empty entry left behind
         } else if (event === 'call:bridged') {
           // Ring-all: the other agents that were offered this call stop ringing → clear their offer.
           for (const other of agents) if (other !== p.agentId) emit(agentRoom(other), 'call:bridge-end', { callUuid: p.callUuid });
           remember(callAgent, p.callUuid, { agents: new Set([p.agentId]) });
+          // Answered: the call left the waiting list → the queue's agents refresh their count now.
+          const q = lookup(callQueue, p.callUuid);
+          if (q) queueChanged(q.queue);
         }
       }
       if (event === 'agent:status' || event === 'agent:state') {

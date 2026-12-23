@@ -168,7 +168,11 @@ export function initSocket(httpServer, corsOrigin) {
       socket.join('supervisors');
       socket.join(SUBSCRIBERS);
       // F-1b D1: full caller numbers only for admins and view_caller_id (live from the database).
-      socket.join(canSeeCallerId(result.user) ? ROOMS.FULL : ROOMS.MASKED);
+      // Leave the other staff room first, so a re-authentication after a permission change can
+      // never leave this socket in both rooms (full and masked copies at once).
+      const full = canSeeCallerId(result.user);
+      socket.leave(full ? ROOMS.MASKED : ROOMS.FULL);
+      socket.join(full ? ROOMS.FULL : ROOMS.MASKED);
       socket.isSupervisor = true;
       socket.userId = result.user.id;
       socket.emit('supervisor:authenticated', ...withReqId(rid, { role: result.user.role }));

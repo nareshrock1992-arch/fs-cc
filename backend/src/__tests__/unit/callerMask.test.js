@@ -115,3 +115,28 @@ describe('F-1b review fixes', () => {
     expect(JSON.stringify(maskDeep(deep))).not.toContain('4567');
   });
 });
+
+describe('F-1b follow-up tests', () => {
+  const runLayer = async (name, user, body) => {
+    const router = (await import(`../../../routes/${name}.js`)).default;
+    const layer = router.stack.find((l) => !l.route && /canSeeCallerId/.test(String(l.handle)));
+    const sent = [];
+    const res = { json: (b) => { sent.push(b); return res; } };
+    layer.handle({ user }, res, () => {});
+    res.json(body);
+    return sent[0];
+  };
+  it('/api/callbacks masks the callback number for a masked supervisor; full for view_caller_id and admin', async () => {
+    const body = { callbacks: [{ id: 7, number: RAW, ani: RAW, status: 'pending' }] };
+    expect(await runLayer('callbacks', SUP, body)).toEqual({ callbacks: [{ id: 7, number: '•••• 4567', ani: '•••• 4567', status: 'pending' }] });
+    expect((await runLayer('callbacks', SUP_VCI, body)).callbacks[0].number).toBe(RAW);
+    expect((await runLayer('callbacks', ADMIN, body)).callbacks[0].number).toBe(RAW);
+  });
+  it('only callbacks treats `number` as a caller number (calls router leaves a plain `number` alone)', async () => {
+    expect((await runLayer('calls', SUP, { number: 12 })).number).toBe(12);
+  });
+  it('caller_id_name holding a number is masked; a real name stays', () => {
+    expect(maskDeep({ caller_id_name: RAW })).toEqual({ caller_id_name: '•••• 4567' });
+    expect(maskDeep({ caller_id_name: 'Priya Sharma' })).toEqual({ caller_id_name: 'Priya Sharma' });
+  });
+});

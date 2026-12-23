@@ -126,6 +126,17 @@ describe('revokeSockets', () => {
     expect(s.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:masked']);
   });
 
+  it('F-1b: re-authenticating after a permission change (even without a revoke) leaves the other staff room', async () => {
+    const s2 = connect(); await s2.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'supervisor' }) });
+    expect(s2.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:masked']);
+    people.users[2].permissions = ['view_caller_id'];                // e.g. changed directly in the database
+    await s2.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'supervisor' }) });
+    expect(s2.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:full']);   // never both copies
+    people.users[2].permissions = [];
+    await s2.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'supervisor' }) });
+    expect(s2.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:masked']);
+  });
+
   it('no target, or nobody connected → 0, no error', () => {
     expect(revokeSockets({}, 'x')).toBe(0);
     expect(revokeSockets({ userId: 77 }, 'x')).toBe(0);

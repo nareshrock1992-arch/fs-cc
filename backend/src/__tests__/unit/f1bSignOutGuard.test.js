@@ -62,6 +62,17 @@ describe('allowed', () => {
   });
 });
 
+describe('only Logged Out is guarded', () => {
+  it.each(['Available', 'On Break'])('%s during a ringing or live call is allowed and sent to FreeSWITCH as a status only', async (status) => {
+    callState({ ringing: true, open: true });
+    const r = res();
+    await agentSetStatus(req(status), r);
+    expect(r.statusCode).toBe(200);
+    expect(cc.agentSetStatus).toHaveBeenCalledWith('alice', status);
+    expect(guardSql()).toBeUndefined();
+  });
+});
+
 describe('agentHasActiveCall — server state only', () => {
   it('asks for this agent, the mod_callcenter call states and a 6 h bound on open rows', async () => {
     callState();
