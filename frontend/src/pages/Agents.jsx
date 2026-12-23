@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { useSocketEvent } from '../api/socket.js';
 import Panel from '../components/Panel.jsx';
 import Modal from '../components/Modal.jsx';
+import Switch from '../components/Switch.jsx';
 import ConfirmDialog, { agentStateConfirm } from '../components/ConfirmDialog.jsx';
 import StatusLamp from '../components/StatusLamp.jsx';
 import PhoneStatus from '../components/PhoneStatus.jsx';
@@ -23,6 +24,8 @@ const EMPTY_FORM = {
   ringTimeout: '',
   // Browser phone (CP3). Only shown/sent when the installation's TELEPHONY_MODE allows it.
   webrtcEnabled: false,
+  // F-1a: switched on = the agent can sign in to the Agent Desktop and is offered queue calls.
+  active: true,
   maxNoAnswer: 3, wrapUpTime: 20, rejectDelayTime: 2, busyDelayTime: 60, noAnswerDelayTime: 10
 };
 
@@ -50,6 +53,10 @@ export default function Agents() {
   const [form,      setForm]      = useState(EMPTY_FORM);
   const [saving,    setSaving]    = useState(false);
   const [formError, setFormError] = useState(null);
+  // F-1a: whether the agent being edited was switched on when the form opened, and the
+  // confirmation shown before switching an agent off.
+  const [wasActive,  setWasActive]  = useState(true);
+  const [confirmOff, setConfirmOff] = useState(false);
   // Customer telephony mode; null until loaded. Unknown/failed = browser phone hidden.
   const [telephony, setTelephony] = useState(null);
   const webrtcAvailable = telephony?.webrtc_available === true;
@@ -117,6 +124,7 @@ export default function Agents() {
     // FREESWITCH_WEBRTC: new internal agents start with the browser phone ticked.
     // HYBRID: the administrator chooses per agent (starts unticked).
     setForm({ ...EMPTY_FORM, webrtcEnabled: telephony?.mode === 'FREESWITCH_WEBRTC' });
+    setWasActive(true);
     setFormError(null);
     setModalOpen(true);
   }
@@ -159,7 +167,9 @@ export default function Agents() {
       rejectDelayTime: agent.reject_delay_time,
       busyDelayTime:   agent.busy_delay_time,
       noAnswerDelayTime: agent.no_answer_delay_time ?? 10,
+      active:          agent.active !== false,
     });
+    setWasActive(agent.active !== false);
     setFormError(null);
     setModalOpen(true);
   }
@@ -176,13 +186,24 @@ export default function Agents() {
         return;
       }
     }
+    // Switching an agent off signs them out and stops new calls: ask once first.
+    if (editingId && wasActive && form.active === false) {
+      setConfirmOff(true);
+      return;
+    }
+    await saveAgent();
+  }
+
+  async function saveAgent() {
     setSaving(true);
     setFormError(null);
     try {
       // The browser-phone setting is only sent when the installation allows it and
       // the agent is internal; otherwise the backend keeps (or defaults) its value.
-      const { webrtcEnabled, ...rest } = form;
+      // "active" is sent only when an existing agent is switched off or on (new agents start on).
+      const { webrtcEnabled, active, ...rest } = form;
       const payload = webrtcAvailable && form.agentType === 'internal' ? { ...rest, webrtcEnabled } : rest;
+      if (editingId && active !== wasActive) payload.active = active;
       if (editingId) {
         await AgentsApi.update(editingId, payload);
       } else {
@@ -382,7 +403,15 @@ export default function Agents() {
                         {(a.full_name?.[0] || '?').toUpperCase()}
                       </div>
                       <div>
-                        <p className="font-semibold text-ink">{a.full_name}</p>
+                        <p className="font-semibold text-ink">
+                          {a.full_name}
+                          {a.active === false && (
+                            <span className="ml-2 align-middle rounded px-1.5 py-0.5 text-[0.6875rem] font-medium
+                                             bg-surface-2 dark:bg-panel-raised text-ink-dim border border-border dark:border-panel-border">
+                              Switched off
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[0.6875rem] text-ink-faint font-mono">{a.agent_id}</p>
                       </div>
                     </div>
@@ -403,6 +432,8 @@ export default function Agents() {
                           <span className={`h-2 w-2 rounded-full shrink-0 ${sc.dot}`} aria-hidden="true" />
                           <select
                             value={a.status || ''}
+                            disabled={a.active === false}
+                            title={a.active === false ? 'Switched off — switch the agent on in Edit first' : undefined}
                             onChange={(e) => {
                               if (e.target.value && e.target.value !== a.status) {
                                 setPendingState({ agentId: a.agent_id, status: e.target.value, name: a.full_name || a.agent_id });
@@ -411,7 +442,7 @@ export default function Agents() {
                             aria-label={`Set state for ${a.full_name || a.agent_id}`}
                             className={`text-xs rounded-lg border px-2 py-1.5 bg-white dark:bg-panel-raised
                                         focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand/60
-                                        transition-colors cursor-pointer ${sc.cls}`}
+                                        transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${sc.cls}`}
                           >
                             {STATUS_OPTIONS.map((s) => (
                               <option key={s} value={s} className="dark:bg-panel-surface bg-white text-ink">{s}</option>
@@ -496,6 +527,21 @@ export default function Agents() {
         }
       >
         <form id="agent-form" onSubmit={handleSave}>
+          {editingId && (
+            <div className="mb-4">
+              <span className="block text-[0.8125rem] font-medium text-ink mb-1.5">Agent account</span>
+              <Switch checked={form.active === true} label="Agent can sign in and take calls"
+                describedBy="agent-active-hint"
+                onChange={(v) => setForm({ ...form, active: v })} />
+              <span id="agent-active-hint" className="block text-xs text-ink-dim mt-1 leading-snug">
+                {form.active
+                  ? (wasActive
+                      ? 'Switch off to sign the agent out of the Agent Desktop and stop new queue calls. A call in progress continues to the end.'
+                      : 'After saving, the agent can sign in again and chooses Available themselves.')
+                  : 'Switched off: the agent cannot sign in and gets no queue calls. Their settings, queues and history are kept.'}
+              </span>
+            </div>
+          )}
           {formError && (
             <div className="mb-4 p-3 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25">
               <p className="text-sm text-lamp-alert">{formError}</p>
@@ -685,6 +731,13 @@ export default function Agents() {
         </form>
       </Modal>
 
+      {/* Switching an agent off (Edit Agent): asked once, saved only after Confirm. */}
+      <ConfirmDialog open={confirmOff}
+        title={`Switch off ${form.fullName || editingId}?`}
+        body="They are signed out of the Agent Desktop and set to Logged Out, so no new queue calls reach them. A call in progress continues to the end. You can switch them back on later."
+        confirmLabel="Switch off" tone="danger"
+        onCancel={() => setConfirmOff(false)}
+        onConfirm={() => { setConfirmOff(false); saveAgent(); }} />
       {/* Agent state change: asked once, sent only after Confirm (same call, same body). */}
       <ConfirmDialog open={!!pendingState} {...(pendingState ? agentStateConfirm(pendingState.name, pendingState.status) : {})}
         onCancel={() => setPendingState(null)}
