@@ -239,11 +239,11 @@ describe('B5 — User management: each window is a form; Enter submits once', ()
     await mount(UserManagement);
     await click(byText('Add User', host));
     const [name, pw] = document.querySelectorAll('input[placeholder="john.smith"], input[type="password"]');
-    await setInput(name, 'zz.test'); await setInput(pw, 'secret12');
+    await setInput(name, 'zz.test'); await setInput(pw, 'secret1234');
     expect(name.form).toBeTruthy();
     await submitTwice(name.form); await flush();
     expect(Users.create).toHaveBeenCalledTimes(1);
-    expect(Users.create).toHaveBeenCalledWith({ username: 'zz.test', password: 'secret12', role: 'supervisor' });
+    expect(Users.create).toHaveBeenCalledWith({ username: 'zz.test', password: 'secret1234', role: 'supervisor' });
   });
 
   it('Edit user', async () => {
@@ -261,11 +261,11 @@ describe('B5 — User management: each window is a form; Enter submits once', ()
     await mount(UserManagement);
     await click(host.querySelector('button[title="Reset password"]'));
     const pw = document.querySelector('input[type="password"]');
-    await setInput(pw, 'newpass1');
+    await setInput(pw, 'newpass123');
     expect(pw.form).toBeTruthy();
     await submitTwice(pw.form); await flush();
     expect(Users.resetPassword).toHaveBeenCalledTimes(1);
-    expect(Users.resetPassword).toHaveBeenCalledWith(2, 'newpass1');
+    expect(Users.resetPassword).toHaveBeenCalledWith(2, 'newpass123');
   });
 
   it('Permissions', async () => {

@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { LayoutDashboard, PhoneCall, Coffee, ListOrdered, ClipboardCheck } from 'lucide-react';
 import { api, notifyPageReload } from '../api/client.js';
 import { socket }         from '../api/socket.js';
+import { isSessionEnded } from '../api/session.js';
 import Desk               from '../workspace/Desk.jsx';
 
 // ── Browser phone (WebRTC) ──────────────────────────────────────────────────
@@ -27,6 +28,11 @@ async function stopSoftphone() {
   if (!WEBRTC_ENABLED) return;
   try { await (await import('../features/softphone/index.js')).stopSoftphoneIfActive(); } catch {}
 }
+// F-1a (D3) session ended: sign the phone out only when no call leg is live.
+async function stopSoftphoneIfIdle() {
+  if (!WEBRTC_ENABLED) return 'none';
+  try { return await (await import('../features/softphone/index.js')).stopSoftphoneIfIdle(); } catch { return 'none'; }
+}
 
 /** Fields from GET /agent-desk/me that the desk keeps on the agent object. */
 function mePatch(fresh) {
@@ -46,7 +52,7 @@ const PERF_INTERVAL  = 30_000;
 const OFFER_HOLD_MS  = 120_000;
 
 export default function Dashboard({ auth, theme }) {
-  const { agent, logout, updateAgent } = auth;
+  const { agent, logout, updateAgent, sessionEnded = false, finishEndedSession } = auth;
 
   const [queues,      setQueues]      = useState([]);
   const [perf,        setPerf]        = useState(null);
@@ -97,6 +103,7 @@ export default function Dashboard({ auth, theme }) {
 
   // ── Queue stats polling ───────────────────────────────────────────────────
   const fetchQueues = useCallback(async () => {
+    if (isSessionEnded()) return; // F-1a: nothing to ask once the session ended
     try { setQueues(await api.queues()); setApiOk(true); } catch { setApiOk(false); }
   }, []);
 
@@ -119,6 +126,7 @@ export default function Dashboard({ auth, theme }) {
 
   // ── Performance polling ───────────────────────────────────────────────────
   const fetchPerf = useCallback(async () => {
+    if (isSessionEnded()) return;
     try { setPerf(await api.performance()); }
     catch {}
     finally { setPerfLoading(false); }
@@ -132,6 +140,7 @@ export default function Dashboard({ auth, theme }) {
 
   // ── Active call polling (fallback) ────────────────────────────────────────
   const fetchCalls = useCallback(async () => {
+    if (isSessionEnded()) return;
     try {
       const calls  = await api.calls();
       const active = calls.find(c => !c.end_time);
@@ -345,6 +354,37 @@ export default function Dashboard({ auth, theme }) {
     updateAgent({ webrtc_allowed: false });
   }, [updateAgent]);
 
+  // F-1a (D3): the server ended the session. Called by Desk when no call leg is live
+  // on the browser phone. Signs the phone out WITHOUT asking the server for a status:
+  // with the ended session that request is refused (401), so the desk sends none.
+  // Today the server does NOT set the agent Logged Out on its own (owner decision
+  // pending): mod_callcenter keeps the agent's last status. For a browser-phone agent
+  // the unregister starts the CP3-D phone-presence grace (15 s); after it, an Available
+  // agent is put On Break (PHONE_OFFLINE) by the server. A desk-phone agent keeps the
+  // status (calls can still reach the desk phone). Then the sign-in page shows
+  // the message. A call that is live is never touched: 'busy' → nothing happens now,
+  // Desk calls again when the call is over.
+  const finishing = useRef(false);
+  const retry = useRef(null);
+  const onSessionEndedIdle = useCallback(async () => {
+    if (finishing.current) return;
+    finishing.current = true;
+    try {
+      const r = await stopSoftphoneIfIdle();
+      if (r === 'busy') {
+        // A call arrived in the meantime (or this view has no phone object): look again
+        // in a moment. Local check only — no request goes to the server.
+        clearTimeout(retry.current);
+        retry.current = setTimeout(() => onSessionEndedIdle(), 1000);
+        return;
+      }
+      finishEndedSession?.();
+    } finally {
+      finishing.current = false;
+    }
+  }, [finishEndedSession]);
+  useEffect(() => () => clearTimeout(retry.current), []);
+
   async function handleLogout() {
     await stopSoftphone();
     try { await api.setStatus('Logged Out'); } catch {}
@@ -372,11 +412,12 @@ export default function Dashboard({ auth, theme }) {
     agent, agentStatus, view, queues, perf, perfLoading, callState, apiOk, socketUp, eslConn,
     breakCodes, currentBreakCfg, toast, recentCalls, recentLoading, dialRequest,
     webrtcAllowed, serverPhone, webrtcRevoked, wrapUpSeconds: agent?.wrap_up_time ?? null,
+    sessionEnded,
   };
   const deskActions = {
     setView, setToast, setDialRequest,
     onLogout: handleLogout, onStatusChange: handleStatusChange, onReturnFromBreak: handleReturnFromBreak,
-    onPhoneDisabled,
+    onPhoneDisabled, onSessionEndedIdle,
   };
   const renderDesk = (phone) => <Desk phone={phone} data={deskData} actions={deskActions} theme={theme} nav={NAV} />;
 

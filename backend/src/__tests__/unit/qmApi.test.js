@@ -15,6 +15,10 @@ vi.mock('../../../db/pool.js', () => {
   const run = async (sql, p = []) => {
     db.log.push(sql);
     if (/FROM users WHERE id = \$1/.test(sql)) return { rows: db.users[p[0]] ? [db.users[p[0]]] : [] };
+    // F-1a D3: the desk sign-in is re-checked on every request (agent exists and is active).
+    if (/SELECT agent_id, full_name, active, sessions_valid_after FROM agents WHERE agent_id = \$1/.test(sql)) {
+      return { rows: [{ agent_id: p[0], full_name: 'Agent', active: true, sessions_valid_after: null }] };
+    }
     if (/FROM supervisor_queues sq JOIN queues q ON q.id = sq.queue_id WHERE sq.user_id/.test(sql)) {
       return { rows: (db.queues[p[0]] || []).map((name) => ({ name })) };
     }
@@ -188,7 +192,8 @@ describe('agent desk', () => {
     query.mockClear();
     const r = await call('GET', '/api/agent-desk/evaluations/new-count', agentTok('agent_9'));
     expect(r).toEqual({ status: 200, body: { count: 0 } });
-    const [sql, params] = query.mock.calls[0];
+    // F-1a D3: the first query is now the per-request agent check; take the evaluations query.
+    const [sql, params] = query.mock.calls.find(([s]) => /qm_evaluations/.test(s));
     expect(sql).toMatch(/e\.agent_id = \$1 AND e\.deleted_at IS NULL AND e\.status <> 'draft'/);
     expect(params).toEqual(['agent_9']);
     expect(writeAudit).not.toHaveBeenCalled();

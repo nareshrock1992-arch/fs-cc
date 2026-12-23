@@ -35,3 +35,21 @@ export function PhoneDisabledNotice({ inCall }) {
     </div>
   );
 }
+
+/**
+ * F-1a (D3): the desk session ended while a call is live. The call and the phone's own
+ * controls stay; the desk signs in again after the call. Polite: it must not talk over
+ * the caller's audio cues for a screen-reader user.
+ */
+export function SessionEndedNotice() {
+  return (
+    <div role="status" aria-live="polite" aria-label="Session ended"
+      className="flex items-start gap-3 rounded-lg border border-status-ringing/50 bg-status-ringing/10 px-4 py-3">
+      <PhoneOff size={18} className="mt-0.5 text-status-ringing shrink-0" aria-hidden="true" />
+      <p className="text-sm text-ink">
+        Your session has ended — finish this call, then sign in again. Outcomes, notes and
+        status changes cannot be saved until you sign in.
+      </p>
+    </div>
+  );
+}

@@ -39,7 +39,7 @@ export function useAuth() {
   // Treat expired tokens as no token
   if (payload && isExpired(payload)) {
     clearToken();
-    return { token: null, user: null, isAuth: false };
+    return { token: null, user: null, isAuth: false, expired: true };
   }
 
   return {

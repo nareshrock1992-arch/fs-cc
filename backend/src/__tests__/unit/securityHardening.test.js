@@ -7,6 +7,21 @@ import jwt from 'jsonwebtoken';
 
 vi.mock('../../../config/index.js', () => ({ config: { jwt: { secret: 'test-secret' } } }));
 
+// F-1a D3: requireAuth and the socket sign-ins read the person from the database on
+// every request. This stand-in knows staff user 1 (admin) / 2 (supervisor) and agent 1000.
+const people = vi.hoisted(() => ({
+  users: { 1: { id: 1, username: 'u', role: 'admin', permissions: [] }, 2: { id: 2, username: 'u', role: 'supervisor', permissions: [] } },
+  agents: { 1000: { agent_id: '1000', full_name: 'A', active: true } },
+}));
+vi.mock('../../../db/pool.js', () => ({
+  query: async (sql, p = []) => {
+    if (/FROM users WHERE id = \$1/.test(sql)) return { rows: people.users[p[0]] ? [people.users[p[0]]] : [] };
+    if (/FROM agents WHERE agent_id = \$1/.test(sql)) return { rows: people.agents[p[0]] ? [people.agents[p[0]]] : [] };
+    return { rows: [] };
+  },
+  pool: {},
+}));
+
 const ccEvents = new EventEmitter();
 vi.mock('../../../services/eslService.js', () => ({ ccEvents, isConnected: () => true }));
 
@@ -35,24 +50,24 @@ function mockRes() {
 const bearer = (payload) => ({ headers: { authorization: `Bearer ${jwt.sign(payload, 'test-secret')}` } });
 
 describe('SEC-1 admin API rejects Agent Desktop tokens', () => {
-  it('agent token → 403, next not called', () => {
+  it('agent token → 403, next not called', async () => {
     const res = mockRes(); const next = vi.fn();
-    requireAuth(bearer({ role: 'agent', agentId: '1000' }), res, next);
+    await requireAuth(bearer({ role: 'agent', agentId: '1000' }), res, next);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
   });
-  it('admin and supervisor tokens still pass', () => {
-    for (const role of ['admin', 'supervisor']) {
-      const req = bearer({ role, username: 'u' }); const next = vi.fn();
-      requireAuth(req, mockRes(), next);
+  it('admin and supervisor tokens still pass', async () => {
+    for (const [id, role] of [[1, 'admin'], [2, 'supervisor']]) {
+      const req = bearer({ id, role, username: 'u' }); const next = vi.fn();
+      await requireAuth(req, mockRes(), next);
       expect(next).toHaveBeenCalledOnce();
       expect(req.user.role).toBe(role);
     }
   });
-  it('missing / invalid token → 401', () => {
-    const r1 = mockRes(); requireAuth({ headers: {} }, r1, vi.fn());
+  it('missing / invalid token → 401', async () => {
+    const r1 = mockRes(); await requireAuth({ headers: {} }, r1, vi.fn());
     expect(r1.status).toHaveBeenCalledWith(401);
-    const r2 = mockRes(); requireAuth({ headers: { authorization: 'Bearer nope' } }, r2, vi.fn());
+    const r2 = mockRes(); await requireAuth({ headers: { authorization: 'Bearer nope' } }, r2, vi.fn());
     expect(r2.status).toHaveBeenCalledWith(401);
   });
 });
@@ -106,20 +121,20 @@ describe('SEC-3 live events only to authenticated sockets', () => {
     expect(s.sent).toEqual([{ ev: 'esl:status', p: { connected: true } }]);
     expect(s.rooms.size).toBe(0);
   });
-  it('agent and supervisor authentication join subscribers; bad tokens do not', () => {
-    const a = connect(); a.handlers['agent:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1000' }, 'test-secret') });
+  it('agent and supervisor authentication join subscribers; bad tokens do not', async () => {
+    const a = connect(); await a.handlers['agent:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1000' }, 'test-secret') });
     expect([...a.rooms]).toEqual(['agent:1000', SUBSCRIBERS]);
-    const v = connect(); v.handlers['supervisor:authenticate']({ token: jwt.sign({ role: 'supervisor' }, 'test-secret') });
+    const v = connect(); await v.handlers['supervisor:authenticate']({ token: jwt.sign({ id: 2, role: 'supervisor' }, 'test-secret') });
     expect(v.rooms.has(SUBSCRIBERS)).toBe(true);
-    const x = connect(); x.handlers['agent:authenticate']({ token: 'forged' });
-    x.handlers['supervisor:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1' }, 'test-secret') });
+    const x = connect(); await x.handlers['agent:authenticate']({ token: 'forged' });
+    await x.handlers['supervisor:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1' }, 'test-secret') });
     expect(x.rooms.size).toBe(0);
   });
-  it('SEC-5: deauthenticate on logout leaves every live-event room', () => {
-    const a = connect(); a.handlers['agent:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1000' }, 'test-secret') });
+  it('SEC-5: deauthenticate on logout leaves every live-event room', async () => {
+    const a = connect(); await a.handlers['agent:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1000' }, 'test-secret') });
     a.handlers['client:deauthenticate']();
     expect(a.rooms.size).toBe(0);
-    const v = connect(); v.handlers['supervisor:authenticate']({ token: jwt.sign({ role: 'admin' }, 'test-secret') });
+    const v = connect(); await v.handlers['supervisor:authenticate']({ token: jwt.sign({ id: 1, role: 'admin' }, 'test-secret') });
     v.handlers['client:deauthenticate']();
     expect(v.rooms.size).toBe(0);
     expect(v.sent.at(-1).ev).toBe('client:deauthenticated');

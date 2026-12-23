@@ -100,11 +100,18 @@ export async function createQueue(req, res) {
   const cols = ['name', 'display_name', 'strategy', 'max_wait_time', 'max_queue_size', 'agent_no_answer_status', 'sla_seconds', ...extraCols];
   const vals = [name, displayName, strategy, maxWaitTime, maxQueueSize, agentNoAnswerStatus, Number(slaSeconds),
     ...extraCols.map((c) => opts.values[c])];
-  const { rows } = await query(
-    `INSERT INTO queues (${cols.join(', ')})
-     VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
-    vals
-  );
+  let rows;
+  try {
+    ({ rows } = await query(
+      `INSERT INTO queues (${cols.join(', ')})
+       VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
+      vals
+    ));
+  } catch (err) {
+    // queues.name is unique. Nothing was sent to FreeSWITCH.
+    if (err?.code === '23505') return res.status(409).json({ error: 'A queue with that name already exists' });
+    throw err;
+  }
 
   try {
     // Loads the queue when callcenter.conf.xml already has it; otherwise "Apply to FreeSWITCH" does.

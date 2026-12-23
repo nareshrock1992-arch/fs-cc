@@ -1,12 +1,16 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { api }         from '../api/client.js';
 import ThemeToggle     from '../components/ThemeToggle.jsx';
 
-export default function Login({ onLogin, theme }) {
+export default function Login({ onLogin, theme, notice = null }) {
   const [agentId, setAgentId] = useState('');
   const [pin,     setPin]     = useState('');
   const [error,   setError]   = useState('');
   const [loading, setLoading] = useState(false);
+  // The live region is in the page first, the message is put in after the first paint,
+  // so screen readers announce it (once).
+  const [shownNotice, setShownNotice] = useState(null);
+  useEffect(() => { setShownNotice(notice); }, [notice]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -51,6 +55,15 @@ export default function Login({ onLogin, theme }) {
 
           {/* Form card */}
           <form onSubmit={handleSubmit} className="card p-6 space-y-4">
+
+            {/* F-1a: why the agent is here again (session ended). Announced once, politely. */}
+            <div aria-live="polite" role="status">
+              {shownNotice && !error && (
+                <p className="rounded-lg border border-status-ringing/50 bg-status-ringing/10 px-4 py-2.5 text-sm text-ink">
+                  {shownNotice}
+                </p>
+              )}
+            </div>
 
             {error && (
               <div role="alert" className="bg-red-500/10 border border-red-500/30 rounded-lg

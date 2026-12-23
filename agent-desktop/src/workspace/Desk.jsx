@@ -12,10 +12,10 @@ import { Section, EmptyState } from '../ui/primitives.jsx';
 import { correlate } from '../interactions/correlate.js';
 import PhoneConsole from './phone/PhoneConsole.jsx';
 import IncomingCallNotification from './phone/IncomingCallNotification.jsx';
-import { PhoneRecoveredPrompt, PhoneDisabledNotice } from './phone/PhoneNotices.jsx';
+import { PhoneRecoveredPrompt, PhoneDisabledNotice, SessionEndedNotice } from './phone/PhoneNotices.jsx';
 import WrapUpPanel from './WrapUpPanel.jsx';
 import PhoneConnectionStatus from '../shell/PhoneConnectionStatus.jsx';
-import { phonePresence, availableBlockedReason, showRecoveryPrompt, PHONE } from '../features/softphone/presence.js';
+import { phonePresence, availableBlockedReason, showRecoveryPrompt, phoneHasLiveCall, PHONE } from '../features/softphone/presence.js';
 import InteractionWorkspace from './InteractionWorkspace.jsx';
 import CallStrip from './CallStrip.jsx';
 import ColleaguesPanel from '../colleagues/ColleaguesPanel.jsx';
@@ -45,10 +45,11 @@ export default function Desk({ phone, data, actions, theme, nav }) {
     agent, agentStatus, view, queues, perf, perfLoading, callState, apiOk, socketUp, eslConn,
     breakCodes, currentBreakCfg, toast, recentCalls, recentLoading, dialRequest,
     webrtcAllowed = false, serverPhone = 'none', webrtcRevoked = false, wrapUpSeconds = null,
+    sessionEnded = false,
   } = data;
   const {
     setView, setToast, setDialRequest, onLogout, onStatusChange, onReturnFromBreak,
-    onPhoneDisabled = () => {},
+    onPhoneDisabled = () => {}, onSessionEndedIdle = () => {},
   } = actions;
 
   // Browser phone in use by THIS agent (server decides: mode, switch, internal, active).
@@ -67,6 +68,15 @@ export default function Desk({ phone, data, actions, theme, nav }) {
     Promise.resolve(phone?.logout?.()).catch(() => {}).finally(() => { if (!done) onPhoneDisabled(); });
     return () => { done = true; };
   }, [webrtcRevoked, callOnPhone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // F-1a (D3) session ended: a call in progress is never cut. While any leg is live
+  // (ringing, connected, on hold, consult, conference) the phone and its own controls
+  // stay; once every leg is over, Dashboard signs the phone out and shows sign-in.
+  const phoneLive = phoneHasLiveCall(phone?.state || null);
+  useEffect(() => {
+    if (!sessionEnded || phoneLive) return;
+    onSessionEndedIdle();
+  }, [sessionEnded, phoneLive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const result = correlate({
     esl: callState,
@@ -203,6 +213,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
 
       <ShortcutHelp open={helpOpen} onClose={closeHelp} />
       {showConsole && presence.key === PHONE.REGISTERED && <RingAlertOffer />}
+      {sessionEnded && phoneLive && <SessionEndedNotice />}
       {webrtcRevoked && <PhoneDisabledNotice inCall={callOnPhone} />}
       {recovered && <PhoneRecoveredPrompt onAvailable={onReturnFromBreak} />}
       {notReachable && <NotReachableBanner extension={phone?.eligibility?.extension || agent?.avaya_extension} />}

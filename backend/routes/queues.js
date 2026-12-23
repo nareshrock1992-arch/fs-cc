@@ -7,6 +7,7 @@ import { writeAndReloadXml, generateCallcenterXml } from '../utils/queueXml.js';
 import { getCallbackSettings, putCallbackSettings } from '../controllers/callbacksController.js';
 import { getQueueHours, putQueueHours } from '../controllers/schedulesController.js';
 import { getQueueOverflow, putQueueOverflow } from '../controllers/overflowController.js';
+import { writeAudit, staffActor } from '../services/auditService.js';
 
 const router = Router();
 
@@ -18,7 +19,31 @@ router.get('/drift',      asyncHandler(async (_req, res) => res.json(await check
 router.get('/preview-xml', requireAdmin, asyncHandler(async (_req, res) => {
   res.type('text/xml').send(await generateCallcenterXml());
 }));
-router.post('/export-xml', requireAdmin, asyncHandler(async (_req, res) => res.json(await writeAndReloadXml())));
+// P7 (F-1a): "Applied queue configuration to FreeSWITCH" goes to the activity log with
+// the result (no file content or paths: kept <settings> may hold credentials).
+export function configAppliedSummary(out) {
+  if (!out?.written) return { result: 'failed', reason: out?.reason ?? 'not written' };
+  const liveFailed = (out.live || []).filter((r) => r && r.ok === false).map((r) => r.name);
+  const ok = out.reloaded === true && !out.reloadError && liveFailed.length === 0;
+  return {
+    result: ok ? 'ok' : 'failed', reloaded: out.reloaded === true,
+    ...(out.reloadError ? { reason: out.reloadError } : {}),
+    ...(liveFailed.length ? { queues_not_live: liveFailed } : {}),
+  };
+}
+router.post('/export-xml', requireAdmin, asyncHandler(async (req, res) => {
+  let out;
+  try {
+    out = await writeAndReloadXml();
+  } catch (err) {
+    await writeAudit({ ...staffActor(req), action: 'QUEUE_CONFIG_APPLIED', entityType: 'queue', entityId: null,
+      newValue: { result: 'failed', reason: 'error' } });
+    throw err;
+  }
+  await writeAudit({ ...staffActor(req), action: 'QUEUE_CONFIG_APPLIED', entityType: 'queue', entityId: null,
+    newValue: configAppliedSummary(out) });
+  res.json(out);
+}));
 router.get('/:queueName', asyncHandler(queues.getQueue));
 // M8 part 3a: callback rules per queue (read: any staff user; change: admin).
 router.get('/:queueName/callback-settings', asyncHandler(getCallbackSettings));

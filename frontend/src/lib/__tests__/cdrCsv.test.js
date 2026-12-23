@@ -16,6 +16,7 @@ describe('CDR export', () => {
     const f = vi.fn(async () => rowsOf(12));
     const r = await fetchForExport(f, { from: 'a', to: 'b' });
     expect(f).toHaveBeenCalledTimes(1);
+    expect(f.mock.calls[0][0]).toMatchObject({ export: '1', offset: 0 });   // logged as an export (F-1a)
     expect(r).toMatchObject({ truncated: false });
     expect(r.rows.length).toBe(12);
   });

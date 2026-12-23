@@ -65,3 +65,15 @@ export function availableBlockedReason(presence) {
 export function showRecoveryPrompt({ presence, agentStatus, breakCode }) {
   return presence?.key === PHONE.REGISTERED && agentStatus === 'On Break' && breakCode === 'PHONE_OFFLINE';
 }
+
+/**
+ * F-1a (D3): true while the browser phone has any live call leg — the customer call
+ * (ringing, connected, on hold), a consult line or a conference. Used to keep the
+ * phone signed in after the desk session ended, until every leg is over.
+ */
+export function phoneHasLiveCall(engine) {
+  if (!engine) return false;
+  if (engine.call && engine.call.status !== 'ended') return true;
+  if (engine.consult && engine.consult.status !== 'ended') return true;
+  return Boolean(engine.conference);
+}

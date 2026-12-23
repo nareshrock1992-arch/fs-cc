@@ -12,6 +12,7 @@ import { getPhonePresence, PHONE_OFFLINE_CODE } from '../services/phonePresenceS
 import { getSipRelay } from '../services/sipRelayService.js';
 import { slaPct } from '../services/metricsSql.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
+import { revokeSockets } from '../services/socketRegistry.js';
 
 // Browser-phone permission for response bodies (no secrets).
 function webrtcInfo(agent) {
@@ -43,19 +44,34 @@ export async function agentLogin(req, res) {
     [String(agent_id).trim()]
   );
 
+  // P7 (F-1a): desk sign-in failures go to the activity log (the agent, client address,
+  // reason). Never the PIN, and never a typed ID that is not one existing active agent:
+  // then 'unknown'. Best-effort. The address is req.ip (no trust proxy).
+  const ip = req.ip || req.socket?.remoteAddress || null;
+  const failed = (reason, agentId = 'unknown') => writeAudit({ actor: agentId, actorRole: 'agent', action: 'AGENT_SIGN_IN_FAILED',
+    entityType: 'agent', entityId: agentId, newValue: { ip, reason } });
+
   if (rows.length > 1) {
     console.warn(`[agentLogin] ambiguous case-insensitive match for submitted id (${rows.length} rows) — rejecting`);
+    await failed('ambiguous_id');   // several agents: none is named
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
   const agent = rows[0];
-  if (!agent) return res.status(401).json({ error: 'Invalid credentials' });
+  if (!agent) {
+    await failed('unknown_user');   // no such active agent
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
   if (!agent.pin_hash) {
+    await failed('no_pin', agent.agent_id);
     return res.status(401).json({ error: 'No PIN set — ask your supervisor to set one via the Admin UI' });
   }
 
   const valid = await bcrypt.compare(String(pin), agent.pin_hash);
-  if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+  if (!valid) {
+    await failed('wrong_pin', agent.agent_id);
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
 
   // Session boundary: close any stale session/state event left by a previous
   // unclean logout and start a fresh session, so the Live Agents timer never
@@ -74,6 +90,8 @@ export async function agentLogin(req, res) {
     { expiresIn: '12h' }
   );
 
+  await writeAudit({ actor: agent.agent_id, actorRole: 'agent', action: 'AGENT_SIGN_IN', entityType: 'agent',
+    entityId: agent.agent_id, newValue: { ip } });
   res.json({
     token,
     agent: {
@@ -620,13 +638,17 @@ export async function setAgentPin(req, res) {
   }
 
   const hash = await bcrypt.hash(String(pin).trim(), 10);
+  // F-1a D3: a new PIN ends the agent's older desk sessions (whole seconds, like the
+  // token's iat — a sign-in in the same second still works). A call in progress is not
+  // touched: no FreeSWITCH command is sent here.
   const { rowCount } = await query(
-    `UPDATE agents SET pin_hash = $2 WHERE agent_id = $1`,
-    [agentId, hash]
+    `UPDATE agents SET pin_hash = $2, sessions_valid_after = to_timestamp($3::bigint) WHERE agent_id = $1`,
+    [agentId, hash, Math.floor(Date.now() / 1000)]   // Node clock, whole seconds — like the token's iat
   );
   if (!rowCount) return res.status(404).json({ error: 'Agent not found' });
 
   // Activity log (M2): the fact only, never the PIN.
   await writeAudit({ ...staffActor(req), action: 'AGENT_PIN_SET', entityType: 'agent', entityId: agentId });
+  revokeSockets({ agentId }, 'pin_reset');
   res.json({ ok: true, message: `PIN updated for ${agentId}` });
 }
