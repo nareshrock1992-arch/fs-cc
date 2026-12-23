@@ -20,7 +20,7 @@ const { query } = await import('../../../db/pool.js');
 const { cc } = await import('../../../services/eslService.js');
 const { writeAudit } = await import('../../../services/auditService.js');
 const { setAgentStatus } = await import('../../../controllers/agentsController.js');
-const { createSwitchedOffGuard, COOLDOWN_MS } = await import('../../../services/switchedOffGuard.js');
+const { createSwitchedOffGuard, COOLDOWN_MS, COMMAND_TIMEOUT_MS, MIN_RECHECK_MS } = await import('../../../services/switchedOffGuard.js');
 
 function res() { const r = {}; r.status = vi.fn(() => r); r.json = vi.fn((b) => { r.body = b; return r; }); return r; }
 const admin = { username: 'admin', role: 'admin' };
@@ -99,11 +99,15 @@ describe('FreeSWITCH event path: switchedOffGuard', () => {
     const setStatus = vi.fn(async () => '+OK');
     const audit = vi.fn(async () => {});
     const log = { warn: vi.fn(), error: vi.fn() };
-    const timers = [];   // scheduled re-checks: { fn, ms }
+    const timers = [];   // pending timers (re-checks and command time limits): { fn, ms }
     const schedule = vi.fn((fn, ms) => { const t = { fn, ms }; timers.push(t); return t; });
-    const g = createSwitchedOffGuard({ setStatus, db, audit, now: () => clock.t, log, schedule, cancel: vi.fn() });
-    const runTimers = async () => { while (timers.length) { const t = timers.shift(); clock.t += t.ms; t.fn(); await vi.waitFor(() => {}); await new Promise((r) => setTimeout(r, 0)); } };
-    return { g, db, setStatus, audit, log, clock, schedule, timers, runTimers };
+    const cancel = vi.fn((t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); });
+    const g = createSwitchedOffGuard({ setStatus, db, audit, now: () => clock.t, log, schedule, cancel });
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const fireNext = async () => { const t = timers.shift(); clock.t += t.ms; t.fn(); await tick(); await tick(); };
+    const runTimers = async (max = 20) => { while (timers.length && max-- > 0) await fireNext(); };
+    const rechecks = () => timers.filter((t) => t.ms !== COMMAND_TIMEOUT_MS);
+    return { g, db, setStatus, audit, log, clock, schedule, timers, runTimers, fireNext, rechecks, tick };
   }
 
   it('switched-off agent reported Available → exactly one Logged Out command, audit row, status not stored', async () => {
@@ -138,15 +142,15 @@ describe('FreeSWITCH event path: switchedOffGuard', () => {
   });
 
   it('no command storm: repeated Available within the cooldown → blocked, ONE re-check scheduled for the cooldown end', async () => {
-    const { g, setStatus, log, clock, schedule, timers } = make();
+    const { g, setStatus, log, clock, rechecks } = make();
     await g.onStatusEvent('a1', 'Available');
     clock.t = 1000;
     expect(await g.onStatusEvent('a1', 'Available')).toBe(true);
     expect(await g.onStatusEvent('a1', 'On Break')).toBe(true);
     expect(await g.onStatusEvent('a1', 'Available')).toBe(true);
     expect(setStatus).toHaveBeenCalledTimes(1);          // nothing sent during the cooldown
-    expect(schedule).toHaveBeenCalledTimes(1);           // at most one pending re-check per agent
-    expect(timers[0].ms).toBe(COOLDOWN_MS - 1000);       // runs exactly when the cooldown ends
+    expect(rechecks()).toHaveLength(1);                  // at most one pending re-check per agent
+    expect(rechecks()[0].ms).toBe(COOLDOWN_MS - 1000);   // runs exactly when the cooldown ends
     expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/after the cooldown/));
   });
 
@@ -167,21 +171,48 @@ describe('FreeSWITCH event path: switchedOffGuard', () => {
     expect(h.setStatus).toHaveBeenCalledTimes(1);
   });
 
-  it('a quiet agent gets no re-check: one event → one command, no timer', async () => {
-    const { g, schedule } = make();
+  it('a quiet agent gets no re-check: one event → one command, no timer left', async () => {
+    const { g, timers } = make();
     await g.onStatusEvent('a1', 'Available');
-    expect(schedule).not.toHaveBeenCalled();
+    expect(timers).toHaveLength(0);                      // the command time limit was cancelled
+  });
+
+  it('re-check never sooner than MIN_RECHECK_MS, even right at the cooldown end', async () => {
+    const { g, clock, rechecks } = make();
+    await g.onStatusEvent('a1', 'Available');
+    clock.t = COOLDOWN_MS - 1;
+    await g.onStatusEvent('a1', 'Available');
+    expect(rechecks()[0].ms).toBe(MIN_RECHECK_MS);
+  });
+
+  it('hanging FreeSWITCH command: times out as failed, no polling loop while in flight, one re-check after', async () => {
+    const { g, db, setStatus, audit, rechecks, timers, fireNext } = make();
+    setStatus.mockImplementationOnce(() => new Promise(() => {}));   // never answers (ESL dropped)
+    const p1 = g.onStatusEvent('a1', 'Available');
+    await vi.waitFor(() => expect(setStatus).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 5; i++) expect(await g.onStatusEvent('a1', 'Available')).toBe(true);
+    expect(rechecks()).toHaveLength(0);                  // nothing scheduled while the command runs
+    const dbBefore = db.mock.calls.length;
+    expect(timers.map((t) => t.ms)).toEqual([COMMAND_TIMEOUT_MS]);
+    await fireNext();                                    // the time limit fires
+    await p1;
+    expect(audit.mock.calls[0][0].newValue.result).toBe('failed');
+    expect(rechecks()).toHaveLength(1);                  // exactly one re-check, after the flight
+    expect(rechecks()[0].ms).toBeGreaterThanOrEqual(MIN_RECHECK_MS);
+    expect(db.mock.calls.length).toBe(dbBefore);         // no database polling meanwhile
+    await fireNext();                                    // the re-check corrects once more
+    expect(setStatus).toHaveBeenCalledTimes(2);
   });
 
   it('parallel events while a correction is in flight → one command now, one re-check later', async () => {
-    const { g, setStatus, schedule } = make();
+    const { g, setStatus, timers } = make();
     let release; setStatus.mockImplementationOnce(() => new Promise((r) => { release = r; }));
     const p1 = g.onStatusEvent('a1', 'Available');
     await vi.waitFor(() => expect(setStatus).toHaveBeenCalledTimes(1));
     expect(await g.onStatusEvent('a1', 'On Break')).toBe(true);
     release('+OK'); await p1;
     expect(setStatus).toHaveBeenCalledTimes(1);
-    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(timers).toHaveLength(1);                      // the time limit is cancelled; one re-check, scheduled when the command ended
   });
 
   it('active agent: no command, event handled as today', async () => {

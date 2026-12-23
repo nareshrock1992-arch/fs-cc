@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Headphones, PhoneCall, PhoneIncoming, Coffee, PowerOff, UserCheck,
-  Search, Timer, RefreshCw,
+  Search, Timer, RefreshCw, AlertTriangle, X,
 } from 'lucide-react';
 import { Stats, Agents as AgentsApi } from '../api/client.js';
 import { useSocketEvent } from '../api/socket.js';
@@ -46,6 +46,8 @@ export default function LiveAgents() {
   const [esl, setEsl]         = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
+  // A refused action keeps its own message: the next refresh must not clear it (same as Live Ops).
+  const [actionError, setActionError] = useState(null);
   const [tick, setTick]       = useState(Date.now());
   const zone = useBusinessZone();
   const skewRef = useRef(0); // serverTime - clientTime at last fetch, to align the local timer
@@ -166,8 +168,9 @@ export default function LiveAgents() {
 
   // ── Supervisor action: force status (reuses existing RBAC-guarded endpoint) ──
   const setStatus = useCallback(async (agentId, status) => {
+    setActionError(null);
     try { await AgentsApi.setStatus(agentId, status); }
-    catch (err) { setError(`Status change failed: ${err.response?.data?.error || err.message}`); }
+    catch (err) { setActionError(`Status change failed: ${err.response?.data?.error || err.message}`); }
     finally { scheduleRefresh(); } // let the existing socket events + refresh propagate truth
   }, [scheduleRefresh]);
   // Choosing a state only asks; the change is sent after Confirm.
@@ -195,6 +198,16 @@ export default function LiveAgents() {
       {error && (
         <div className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/60 dark:bg-red-500/5 px-4 py-2 text-sm text-red-600 dark:text-lamp-alert flex items-center gap-2">
           <RefreshCw size={14} /> {error}
+        </div>
+      )}
+      {actionError && (
+        <div role="alert" data-testid="action-error" className="flex items-center gap-2 rounded-md border border-status-error/30 px-3 py-1.5 text-xs text-status-error">
+          <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss this message"
+            className="ml-auto h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-ink-dim hover:bg-surface-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
+            <X size={13} aria-hidden="true" />
+          </button>
         </div>
       )}
 
