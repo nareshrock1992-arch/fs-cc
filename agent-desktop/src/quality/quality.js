@@ -61,7 +61,7 @@ export function formatOffset(sec) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 
-// The caller number (`ani`) arrives already masked by the server ("+91 98•• ••• 412");
+// The caller number (`ani`) arrives already masked by the server ("•••• 5412", F-1b D1 rule);
 // the desk shows it exactly as given and never masks it again.
 
 /** When the agent disputed: `disputedAt` from the server, else the dispute's own time. */

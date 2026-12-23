@@ -16,7 +16,7 @@ export function statusLevel(status) {
   return 'off';
 }
 
-export default function StatusSelector({ currentStatus, breakName, breakCodes, onStatusChange, onError, availableBlockedReason = null, openRequest = 0 }) {
+export default function StatusSelector({ currentStatus, breakName, breakCodes, onStatusChange, onError, availableBlockedReason = null, signOutBlockedReason = null, openRequest = 0 }) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(null);
   const ref = useRef(null);
@@ -103,9 +103,16 @@ export default function StatusSelector({ currentStatus, breakName, breakCodes, o
           ))}
 
           <div className="my-1 border-t border-panel-border" />
-          <button role="menuitem" className={item} onClick={() => post('Logged Out')}>
-            <LogOut size={14} className="text-ink-dim" /> Log out of queues
+          {/* F-1b D2: "Sign out" (was "Log out of queues": it also signs out); not during a call. */}
+          <button role="menuitem" className={item} onClick={() => post('Logged Out')}
+            disabled={Boolean(signOutBlockedReason)}
+            aria-describedby={signOutBlockedReason ? 'sign-out-blocked-reason' : undefined}>
+            <LogOut size={14} className="text-ink-dim" />
+            <span className="flex-1">Sign out</span>
           </button>
+          {signOutBlockedReason && (
+            <p id="sign-out-blocked-reason" className="px-3 pb-1 text-[0.6875rem] text-ink-dim">{signOutBlockedReason}</p>
+          )}
         </div>
       )}
     </div>

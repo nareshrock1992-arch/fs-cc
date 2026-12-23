@@ -4,13 +4,31 @@ import { ccEvents, isConnected } from './eslService.js';
 import { config } from '../config/index.js';
 import { checkStaff, checkAgent } from './principalService.js';
 import { registerIO, revokeSockets } from './socketRegistry.js';
+import { query } from '../db/pool.js';
+import { canSeeCallerId } from './callerMask.js';
+import { createLiveEventRouter, ROOMS } from './liveEventRouter.js';
+import { tierEvents } from './liveTiers.js';
 
 let io = null;
+let router = null;
 
-// Room joined by every socket that authenticated (agent, admin or supervisor).
-export const SUBSCRIBERS = 'subscribers';
+/** Agent ids tiered in a queue (for the content-free queue:changed ping). */
+async function agentsInQueue(queueName) {
+  const { rows } = await query(
+    `SELECT a.agent_id FROM agent_tiers t
+       JOIN queues q ON q.id = t.queue_id
+       JOIN agents a ON a.id = t.agent_id
+      WHERE q.name = $1 AND a.active = true`, [queueName]);
+  return rows.map((r) => r.agent_id);
+}
 
-// Events broadcast to ALL connected clients (admin + agent desktops)
+// Room joined by every signed-in admin / supervisor socket. F-1b: agents no longer join it
+// (they get only their own call events — see liveEventRouter.js).
+export const SUBSCRIBERS = ROOMS.STAFF;
+export { ROOMS };
+
+// Live events routed by liveEventRouter.js (F-1b): staff get all (caller numbers full or masked),
+// agents only their own. Adding one here fails liveEventRouter.test.js until it is reviewed.
 const BROADCAST_EVENTS = [
   'esl:status',
   'agent:status',
@@ -28,15 +46,6 @@ const BROADCAST_EVENTS = [
   'agent:no-answer',
 ];
 
-// Events also emitted to the specific agent's room so the Agent Desktop
-// can subscribe to its own events without client-side filtering noise.
-const AGENT_TARGETED_EVENTS = {
-  'agent:status':   (p) => p.agentId,
-  'agent:state':    (p) => p.agentId,
-  'agent:offering': (p) => p.agentId,
-  'agent:no-answer':(p) => p.agentId,
-  'call:bridged':   (p) => p.agentId,
-};
 
 // F-1a: socket sign-in helpers.
 const nextAuth = (socket) => { socket.authSeq = (socket.authSeq || 0) + 1; return socket.authSeq; };
@@ -45,6 +54,7 @@ function leaveLiveRooms(socket) {
   if (socket.agentId) socket.leave(`agent:${socket.agentId}`);
   socket.leave('supervisors');
   socket.leave(SUBSCRIBERS);
+  socket.leave(ROOMS.AGENTS); socket.leave(ROOMS.FULL); socket.leave(ROOMS.MASKED);   // F-1b rooms
   for (const room of [...(socket.rooms || [])]) if (room !== socket.id) socket.leave(room);
   socket.agentId = undefined;
   socket.userId = undefined;
@@ -115,7 +125,7 @@ export function initSocket(httpServer, corsOrigin) {
       }
       const agentId = result.agent.agentId;
       socket.join(`agent:${agentId}`);
-      socket.join(SUBSCRIBERS);
+      socket.join(ROOMS.AGENTS);   // F-1b: colleague presence only — never `subscribers`
       socket.agentId = agentId;
       socket.emit('agent:authenticated', ...withReqId(rid, { agentId }));
       console.log(`[socket] agent ${agentId} joined room agent:${agentId}`);
@@ -157,6 +167,8 @@ export function initSocket(httpServer, corsOrigin) {
       }
       socket.join('supervisors');
       socket.join(SUBSCRIBERS);
+      // F-1b D1: full caller numbers only for admins and view_caller_id (live from the database).
+      socket.join(canSeeCallerId(result.user) ? ROOMS.FULL : ROOMS.MASKED);
       socket.isSupervisor = true;
       socket.userId = result.user.id;
       socket.emit('supervisor:authenticated', ...withReqId(rid, { role: result.user.role }));
@@ -186,24 +198,18 @@ export function initSocket(httpServer, corsOrigin) {
     io.to('supervisors').emit('prequeue:remove', payload);
   });
 
-  // ── Broadcast all normalized CC events to every connected client ──────────
-  BROADCAST_EVENTS.forEach((eventName) => {
-    ccEvents.on(eventName, (payload) => {
-      // Only authenticated sockets (agents, admins, supervisors) receive call and
-      // agent events — payloads carry caller numbers. Unauthenticated sockets get
-      // esl:status only.
-      io.to(SUBSCRIBERS).emit(eventName, payload);
-
-      // Also emit agent-specific events to the agent's private room
-      const getAgentId = AGENT_TARGETED_EVENTS[eventName];
-      if (getAgentId) {
-        const agentId = getAgentId(payload);
-        if (agentId) {
-          io.to(`agent:${agentId}`).emit(eventName, payload);
-        }
-      }
-    });
+  // ── Live call events: F-1b isolation (liveEventRouter.js) ─────────────────
+  // Staff get every event (caller numbers full or masked by permission); agents get only
+  // their own call events, content-free queue:changed and slim colleague:status.
+  router = createLiveEventRouter({
+    emit: (room, event, payload) => io.to(room).emit(event, payload),
+    agentsInQueue,
   });
+  BROADCAST_EVENTS.forEach((eventName) => {
+    ccEvents.on(eventName, (payload) => router.route(eventName, payload));
+  });
+  tierEvents.removeAllListeners('changed');
+  tierEvents.on('changed', (queue) => router.tiersChanged(queue));
 
   return io;
 }

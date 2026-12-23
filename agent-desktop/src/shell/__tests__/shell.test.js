@@ -89,7 +89,7 @@ describe('StatusSelector', () => {
     render(createElement(StatusSelector, props()));
     act(() => q('button[aria-haspopup="menu"]').click());
     const items = [...host.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim());
-    expect(items).toEqual(['Available', 'Lunch30m', 'Training', 'Log out of queues']);
+    expect(items).toEqual(['Available', 'Lunch30m', 'Training', 'Sign out']);   // F-1b: was "Log out of queues"
     expect(host.textContent).not.toMatch(/Busy|After Call Work/);
     expect(q('[role="menuitem"]').disabled).toBe(true); // "Available" item: already Available
   });
@@ -116,14 +116,28 @@ describe('StatusSelector', () => {
     expect(p.onStatusChange).not.toHaveBeenCalled();
   });
 
-  it('Log out posts Logged Out', async () => {
+  it('Sign out posts Logged Out', async () => {
     setStatus.mockResolvedValue({ status: 'Logged Out' });
     const p = props();
     render(createElement(StatusSelector, p));
     act(() => q('button[aria-haspopup="menu"]').click());
-    await act(async () => button('Log out of queues').click());
+    await act(async () => button('Sign out').click());
     expect(setStatus).toHaveBeenCalledWith('Logged Out', undefined);
     expect(p.onStatusChange).toHaveBeenCalledWith('Logged Out');
+  });
+
+  it('F-1b D2: Sign out is disabled with the reason during a call; On Break stays allowed', async () => {
+    setStatus.mockResolvedValue({ status: 'On Break' });
+    const p = props({ signOutBlockedReason: 'Finish the call first' });
+    render(createElement(StatusSelector, p));
+    act(() => q('button[aria-haspopup="menu"]').click());
+    const so = button('Sign out');
+    expect(so.disabled).toBe(true);
+    expect(document.getElementById(so.getAttribute('aria-describedby')).textContent).toBe('Finish the call first');
+    act(() => so.click());
+    expect(setStatus).not.toHaveBeenCalled();
+    await act(async () => button('Lunch').click());
+    expect(setStatus).toHaveBeenCalledWith('On Break', 'LUNCH');
   });
 });
 
@@ -154,5 +168,21 @@ describe('AppShell', () => {
     expect(onNavigate).toHaveBeenCalledWith('calls');
     act(() => q('button[aria-label="Sign out of Agent Desktop"]').click());
     expect(onLogout).toHaveBeenCalled();
+  });
+});
+
+describe('AppShell — F-1b D2 sign-out guard', () => {
+  it('the header Sign out is disabled and says why during a call', () => {
+    const onLogout = vi.fn();
+    render(createElement(AppShell, {
+      agent: { full_name: 'A', agent_id: 'a1' }, queueNames: [], lamps: [],
+      theme: { isDark: false, toggle: vi.fn() }, onLogout, nav: [], activeView: 'dashboard', onNavigate: vi.fn(),
+      statusSelector: null, signOutBlockedReason: 'Finish the call first',
+    }));
+    const b = q('button[aria-label^="Sign out of Agent Desktop"]');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.getAttribute('aria-label')).toBe('Sign out of Agent Desktop. Finish the call first');
+    act(() => b.click());
+    expect(onLogout).not.toHaveBeenCalled();
   });
 });

@@ -4,8 +4,11 @@ import * as reports     from '../controllers/reportsController.js';
 import * as agentReport from '../controllers/agentReportController.js';
 import * as history     from '../controllers/historyController.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { maskCallerReplies } from '../services/callerMask.js';
 
 const router = Router();
+// F-1b D1: caller numbers in every reply are masked on the server without view_caller_id.
+router.use(maskCallerReplies());
 
 // Requires either admin role or the 'view_reports' permission.
 // requireAuth (applied globally in server.js) already validates the JWT.

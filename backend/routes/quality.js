@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import * as quality from '../controllers/qualityController.js';
+import { maskCallerReplies } from '../services/callerMask.js';
 
 // QM1 quality scoring (portal). Mounted after the global requireAuth, so agent
 // tokens are refused (403) before any handler runs. Role, permissions and queues are
@@ -8,6 +9,8 @@ import * as quality from '../controllers/qualityController.js';
 // and evaluations answer 404, like recordings.
 
 const router = Router();
+// F-1b D1: caller numbers in every reply are masked on the server without view_caller_id.
+router.use(maskCallerReplies());
 
 router.get('/forms',                      asyncHandler(quality.listForms));
 router.post('/forms',                     asyncHandler(quality.createForm));

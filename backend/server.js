@@ -172,7 +172,7 @@ attachWrapupRestore(ccEvents);
 // ── Browser-phone presence + PHONE_OFFLINE (CP3-D) ─────────────────────────────
 // Uses the relay lifecycle events and the existing ESL agent-state events. New
 // Socket.IO events are sent through the existing getIO() — socketService.js is
-// unchanged: 'agent:phone' to the agent's room and all authenticated clients,
+// unchanged: 'agent:phone' to the agent's room and staff (F-1b: no longer to other agents),
 // 'agent:webrtc-changed' to the agent's room only.
 const PHONE_AGENT_SQL =
   `SELECT agent_id, agent_type, webrtc_enabled, active, contact, status, state FROM agents`;

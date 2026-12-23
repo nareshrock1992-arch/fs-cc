@@ -112,18 +112,22 @@ describe('SEC-3 live events only to authenticated sockets', () => {
   }
   beforeEach(() => { ccEvents.removeAllListeners(); ioState.emitted = []; initSocket({}, '*'); });
 
-  it('call events go to the subscribers room, never to everyone', () => {
+  it('caller events go to staff rooms only (full + masked copy), never to everyone or to agents (F-1b)', () => {
     ccEvents.emit('call:enqueued', { callerNumber: '0501234567' });
-    expect(ioState.emitted).toEqual([{ to: SUBSCRIBERS, ev: 'call:enqueued', p: { callerNumber: '0501234567' } }]);
+    expect(ioState.emitted).toEqual([
+      { to: 'staff:full', ev: 'call:enqueued', p: { callerNumber: '0501234567' } },
+      { to: 'staff:masked', ev: 'call:enqueued', p: { callerNumber: '•••• 4567' } },
+    ]);
   });
   it('unauthenticated socket gets esl:status only and joins no room', () => {
     const s = connect();
     expect(s.sent).toEqual([{ ev: 'esl:status', p: { connected: true } }]);
     expect(s.rooms.size).toBe(0);
   });
-  it('agent and supervisor authentication join subscribers; bad tokens do not', async () => {
+  it('agents join only their own room + agents (never subscribers); supervisors join subscribers; bad tokens join nothing', async () => {
     const a = connect(); await a.handlers['agent:authenticate']({ token: jwt.sign({ role: 'agent', agentId: '1000' }, 'test-secret') });
-    expect([...a.rooms]).toEqual(['agent:1000', SUBSCRIBERS]);
+    expect([...a.rooms]).toEqual(['agent:1000', 'agents']);
+    expect(a.rooms.has(SUBSCRIBERS)).toBe(false);
     const v = connect(); await v.handlers['supervisor:authenticate']({ token: jwt.sign({ id: 2, role: 'supervisor' }, 'test-secret') });
     expect(v.rooms.has(SUBSCRIBERS)).toBe(true);
     const x = connect(); await x.handlers['agent:authenticate']({ token: 'forged' });

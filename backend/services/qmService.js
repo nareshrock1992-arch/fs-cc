@@ -1,4 +1,5 @@
 import { query } from '../db/pool.js';
+import { maskNumber } from './callerMask.js';
 import { config } from '../config/index.js';
 import { writeAudit } from './auditService.js';
 import { withTransaction } from './scheduleService.js';
@@ -886,32 +887,12 @@ export async function deskList(agentId, q = {}, db = query) {
     average30d: { score: round1(avg[0]?.avg), count: Number(avg[0]?.n ?? 0) } };
 }
 
-// ITU-T E.164 two-digit country codes; 1 and 7 are one digit, every other code is three digits.
-const CC2 = new Set(['20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49',
-  '51', '52', '53', '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86',
-  '90', '91', '92', '93', '94', '95', '98']);
-
 /**
- * Caller number for the Agent Desk, masked on the server (mockup: "+91 98•• ••• 412"):
- * keep the country code (only when the number starts with +), the first 2 and the last 3
- * digits. Short numbers (< 6 digits after the country code) are masked fully. null stays null.
+ * Caller number for the Agent Desk, masked on the server. F-1b D1: the one platform rule
+ * (services/callerMask.js) — last four digits, "•••• 4567". null stays null.
  */
 export function maskCallerNumber(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  const str = String(raw).trim();
-  let digits = str.replace(/\D/g, '');
-  if (!digits) return '•••';
-  let cc = '';
-  if (str.startsWith('+')) {
-    const len = digits[0] === '1' || digits[0] === '7' ? 1 : CC2.has(digits.slice(0, 2)) ? 2 : 3;
-    cc = `+${digits.slice(0, len)} `;
-    digits = digits.slice(len);
-  }
-  if (digits.length < 6) return `${cc}${'•'.repeat(Math.max(digits.length, 3))}`;
-  const hidden = digits.length - 5;
-  const first = digits.slice(0, 2) + '•'.repeat(Math.min(2, hidden));
-  const middle = hidden > 2 ? ` ${'•'.repeat(hidden - 2)}` : '';
-  return `${cc}${first}${middle} ${digits.slice(-3)}`;
+  return maskNumber(raw);
 }
 
 async function deskRow(run, agentId, id, lock = false) {

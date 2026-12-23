@@ -65,7 +65,7 @@ describe('socket sign-in reads the database (D3)', () => {
   it('supervisor: live role, socket.userId stored; deleted or reset user refused', async () => {
     const ok = connect();
     await ok.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'admin' }) });   // token says admin
-    expect(ok.rooms()).toEqual(['supervisors', SUBSCRIBERS]);
+    expect(ok.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:masked']);
     expect(ok.socket.userId).toBe(2);
     expect(ok.sent.at(-1)).toEqual({ ev: 'supervisor:authenticated', p: { role: 'supervisor' } });   // database says supervisor
 
@@ -85,7 +85,7 @@ describe('socket sign-in reads the database (D3)', () => {
   it('agent: deactivated, deleted or PIN-reset agent refused; active agent joins its room', async () => {
     const ok = connect();
     await ok.handlers['agent:authenticate']({ token: tok({ agentId: 'a1', role: 'agent' }) });
-    expect(ok.rooms()).toEqual(['agent:a1', SUBSCRIBERS]);
+    expect(ok.rooms()).toEqual(['agent:a1', 'agents']);
     expect(ok.socket.agentId).toBe('a1');
 
     people.agents.a1.active = false;
@@ -106,7 +106,7 @@ describe('revokeSockets', () => {
     expect(sup.socket.rooms.has(sup.socket.id)).toBe(true);   // own socket room kept (Socket.IO internal)
     expect(sup.sent.at(-1)).toEqual({ ev: 'client:revoked', p: { reason: 'permissions_changed' } });
     expect(sup.socket.userId).toBeUndefined();
-    expect(adm.rooms()).toEqual(['supervisors', SUBSCRIBERS]);
+    expect(adm.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:full']);
   });
 
   it('agent sockets by agentId; after revoke the re-sign-in is checked again (refused when deactivated)', async () => {
@@ -123,7 +123,7 @@ describe('revokeSockets', () => {
     const s = connect(); await s.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'supervisor' }) });
     revokeSockets({ userId: 2 }, 'queues_changed');
     await s.handlers['supervisor:authenticate']({ token: tok({ id: 2, role: 'supervisor' }) });
-    expect(s.rooms()).toEqual(['supervisors', SUBSCRIBERS]);
+    expect(s.rooms()).toEqual(['supervisors', SUBSCRIBERS, 'staff:masked']);
   });
 
   it('no target, or nobody connected → 0, no error', () => {

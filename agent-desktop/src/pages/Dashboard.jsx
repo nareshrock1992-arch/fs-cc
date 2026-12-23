@@ -221,6 +221,8 @@ export default function Dashboard({ auth, theme }) {
     };
 
     const onEslStatus   = ({ connected }) => setEslConn(connected);
+    // F-1b: the server sends a content-free queue:changed { queue } for queues this agent
+    // serves (no caller data, never call:enqueued). Refresh the cards; the 3 s poll stays.
     const onQueueUpdate = () => fetchQueues();
     // Display-only: an offered (ringing) call is cleared when its channel hangs up or
     // the caller abandons; then the existing poll re-syncs.
@@ -282,6 +284,9 @@ export default function Dashboard({ auth, theme }) {
         ...(status != null && { status }),
         ...(state  != null && { state  }),
       });
+      // F-1b: back to Waiting / Idle means no call is ringing here any more (another agent took
+      // it, the caller left, or the ring ended) — clear a ringing card that missed its end event.
+      if (state === 'Waiting' || state === 'Idle') setCallState(prev => (prev?.phase === 'ringing' ? null : prev));
     };
 
     socket.on('connect',         onConnect);
@@ -298,7 +303,7 @@ export default function Dashboard({ auth, theme }) {
     socket.on('agent:no-answer', onAgentNoAnswer);
     socket.on('agent:status',    onAgentStatus);
     socket.on('agent:state',     onAgentState);
-    socket.on('call:enqueued',   onQueueUpdate);
+    socket.on('queue:changed',   onQueueUpdate);
     socket.on('call:abandoned',  onAbandoned);
     // CP3-D phone presence (browser phone connectivity, separate from agent status).
     const onAgentPhone = ({ agentId: evtAgent, phone } = {}) => {
@@ -322,7 +327,7 @@ export default function Dashboard({ auth, theme }) {
       socket.off('agent:no-answer', onAgentNoAnswer);
       socket.off('agent:status',    onAgentStatus);
       socket.off('agent:state',     onAgentState);
-      socket.off('call:enqueued',   onQueueUpdate);
+      socket.off('queue:changed',   onQueueUpdate);
       socket.off('call:abandoned',  onAbandoned);
       socket.off('agent:phone',          onAgentPhone);
       socket.off('agent:webrtc-changed', onWebrtcChanged);
@@ -385,9 +390,13 @@ export default function Dashboard({ auth, theme }) {
   }, [finishEndedSession]);
   useEffect(() => () => clearTimeout(retry.current), []);
 
+  // F-1b D2: ask the server FIRST. During a call it refuses (409 call_in_progress) and the
+  // phone and the call stay up. Other failures (offline, ended session) sign out as before.
   async function handleLogout() {
+    try { await api.setStatus('Logged Out'); } catch (err) {
+      if (err?.code === 'call_in_progress') { setToast(err.message); return; }
+    }
     await stopSoftphone();
-    try { await api.setStatus('Logged Out'); } catch {}
     logout();
   }
 

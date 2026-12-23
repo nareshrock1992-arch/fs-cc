@@ -3,9 +3,12 @@ import * as calls from '../controllers/callsController.js';
 import { forceHangup } from '../controllers/callControlController.js';
 import * as monitor from '../controllers/monitorController.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { requireSupervisor } from '../middleware/auth.js';
+import { requireSupervisor, requirePermission } from '../middleware/auth.js';
+import { maskCallerReplies } from '../services/callerMask.js';
 
 const router = Router();
+// F-1b D1: caller numbers in every reply are masked on the server without view_caller_id.
+router.use(maskCallerReplies());
 
 // Active calls (waiting in queue + bridged to agent)
 router.get('/live', asyncHandler(calls.listLiveCalls));
@@ -26,7 +29,7 @@ router.post('/:callUuid/monitor',    requireSupervisor, asyncHandler(monitor.sta
 router.put('/:callUuid/monitor',     requireSupervisor, asyncHandler(monitor.setMonitorMode));
 router.delete('/:callUuid/monitor',  requireSupervisor, asyncHandler(monitor.stopMonitor));
 
-// Recent ended calls
-router.get('/recent', asyncHandler(calls.listRecentCalls));
+// Recent ended calls. F-1b: reports permission (was: any login); numbers masked by server.js.
+router.get('/recent', requirePermission('view_reports'), asyncHandler(calls.listRecentCalls));
 
 export default router;

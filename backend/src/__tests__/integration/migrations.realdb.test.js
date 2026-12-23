@@ -3,7 +3,7 @@
  * points at a DISPOSABLE database (scripts/test-all.sh suite "cc-db" creates one on the
  * dev socket, port 5433). Skipped in normal unit runs.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 const REAL = process.env.FSCC_REAL_DB === '1';
 const d = REAL ? describe : describe.skip;
@@ -273,6 +273,27 @@ d('fs-cc migrations on a real database', () => {
     ]);
   });
 
+  // ── F-1b ──────────────────────────────────────────────────────────────────
+  it('F-1b 028 grants view_caller_id once to existing supervisors only; the runner never re-applies it', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sql = fs.readFileSync(path.resolve(import.meta.dirname, '../../../db/migrations/028_grant_view_caller_id.sql'), 'utf8');
+    const mk = async (u, role, perms) => (await q(
+      `INSERT INTO users (username, password_hash, role, permissions) VALUES ($1, 'x', $2, $3)
+       ON CONFLICT (username) DO UPDATE SET role = $2, permissions = $3 RETURNING id`, [u, role, perms]))[0].id;
+    const s1 = await mk('f1b_sup_plain', 'supervisor', ['view_reports']);
+    const s2 = await mk('f1b_sup_has', 'supervisor', ['view_caller_id']);
+    const ad = await mk('f1b_adm', 'admin', []);
+    await pool.query(sql); await pool.query(sql);   // even a manual second run adds nothing twice
+    const perms = async (id) => (await q(`SELECT permissions FROM users WHERE id = $1`, [id]))[0].permissions;
+    expect(await perms(s1)).toEqual(['view_reports', 'view_caller_id']);
+    expect(await perms(s2)).toEqual(['view_caller_id']);
+    expect(await perms(ad)).toEqual([]);
+    const applied = await q(`SELECT 1 FROM schema_migrations WHERE version LIKE '028_%'`);
+    expect(applied.length).toBe(1);   // recorded once by the runner → never applied again
+    await q(`DELETE FROM users WHERE username = ANY($1)`, [['f1b_sup_plain', 'f1b_sup_has', 'f1b_adm']]);
+  });
+
   it('F-1a P4: two parallel demotions of the last two admins → exactly one succeeds (row locks)', async () => {
     const { UPDATE_USER_SQL, DELETE_USER_SQL } = await import('../../../controllers/usersController.js');
     const saved = await q(`SELECT id FROM users WHERE role = 'admin'`);
@@ -329,6 +350,68 @@ d('fs-cc migrations on a real database', () => {
       expect((await checkStaff(jwt.verify(res.body.token, JWT_SECRET))).ok).toBe(true);
     } finally {
       await q(`DELETE FROM users WHERE id = $1`, [id]);
+    }
+  });
+  // ── F-1b P6: time-bounded queue queries ────────────────────────────────────
+  // The "old" query is the real new query with ONLY the F-1b bound removed (text inverse),
+  // so this test always compares the code as it is. Same seeded data, same answers.
+  it('F-1b P6: bounded queue-card / dashboard queries give the same answers; stuck rows no longer make a ghost wait', async () => {
+    const actual = await vi.importActual('../../../db/pool.js');
+    const seen = [];
+    vi.resetModules();
+    vi.doMock('../../../db/pool.js', () => ({ ...actual, query: async (sql, p) => { seen.push([sql, p]); return actual.query(sql, p); } }));
+    const stats = await import('../../../controllers/statsController.js');
+    const desk = await import('../../../controllers/agentDeskController.js');
+    const Q = 'p6_q@test'; const A = 'p6_agent';
+    const run = async (fn, req) => { const out = {}; await fn(req, { json: (b) => { out.body = b; }, status() { return this; } }); return out.body; };
+    const unbound = (sql) => sql
+      .replace(/\n\s+AND \(\(c\.start_time >= \$\d AND c\.start_time < \$\d\)\n\s+OR \(c\.end_time IS NULL AND \(c\.start_time > now\(\) - interval '6 hours'\n\s+OR c\.queue_enter_time >= now\(\) - interval '6 hours'\)\)\)/, '')
+      .replace(/\n\s+AND c\.queue_enter_time >= now\(\) - interval '6 hours'\), 0\) AS longest_wait_seconds/, '), 0) AS longest_wait_seconds')
+      .replace(/LEFT JOIN calls c ON c\.queue_name = q\.name AND c\.start_time >= \$1 AND c\.start_time < \$2/, 'LEFT JOIN calls c ON c.queue_name = q.name');
+    const strip = (rows) => rows.map(({ longest_wait_seconds, ...r }) => r);
+    try {
+      await q(`INSERT INTO queues (name, display_name, strategy, max_wait_time, max_queue_size, sla_seconds)
+               VALUES ($1, 'P6', 'longest-idle-agent', 0, 10, 20) ON CONFLICT (name) DO NOTHING`, [Q]);
+      const [{ id: aid }] = await q(`INSERT INTO agents (agent_id, full_name, avaya_extension, contact) VALUES ($1, 'P6', '9', 'user/9')
+               ON CONFLICT (agent_id) DO UPDATE SET full_name = 'P6' RETURNING id`, [A]);
+      await q(`INSERT INTO agent_tiers (agent_id, queue_id) SELECT $1, id FROM queues WHERE name = $2 ON CONFLICT DO NOTHING`, [aid, Q]);
+      const ins = (sql) => q(`INSERT INTO calls (call_uuid, vdn, queue_name, start_time, end_time, queue_enter_time, disposition, abandoned, agent_id, wait_seconds)
+                              VALUES (gen_random_uuid()::text, 'v', $1, ${sql})`, [Q]);
+      await ins(`now() - interval '2 minutes', now() - interval '1 minute', now() - interval '2 minutes', 'answered', false, 'x', 12`);
+      await ins(`now() - interval '3 minutes', now() - interval '2 minutes', now() - interval '3 minutes', 'abandoned', true, NULL, 40`);
+      await ins(`now() - interval '1 minute', NULL, now() - interval '1 minute', 'waiting', false, NULL, NULL`);           // waiting now
+      await ins(`now() - interval '30 seconds', NULL, now() - interval '30 seconds', 'answered', false, 'x', 5`);         // talking now
+      await ins(`now() - interval '3 days', now() - interval '3 days', now() - interval '3 days', 'answered', false, 'x', 9`); // history
+      for (const [fn, req] of [[stats.getQueueStats, {}], [desk.agentQueues, { agentId: A }]]) {
+        seen.length = 0;
+        const now = (await run(fn, req)).filter((r) => (r.queue_name || r.name) === Q);
+        const [sql, params] = seen.find(([x]) => /longest_wait_seconds/.test(x));
+        const old = (await actual.query(unbound(sql), params)).rows.filter((r) => (r.queue_name || r.name) === Q);
+        expect(unbound(sql)).not.toBe(sql);
+        expect(now).toEqual(old);
+        expect(now[0].offered_today).toBeGreaterThanOrEqual(4);
+        expect(now[0].waiting).toBe(1);
+      }
+      seen.length = 0;
+      const dash = (await run(stats.getDashboardStats, {})).queueDistribution.filter((r) => r.queue_name === Q);
+      expect(dash[0].offered_today).toBeGreaterThanOrEqual(4);
+      const [dsql, dparams] = seen.find(([x]) => /abandoned_agent_today/.test(x) && /LEFT JOIN calls c/.test(x));
+      expect(unbound(dsql)).not.toBe(dsql);
+      expect(dash).toEqual((await actual.query(unbound(dsql), dparams)).rows.filter((r) => r.queue_name === Q));
+      // A stuck open row from 2 days ago: the old query reported a ~48 h "longest wait"; the new one ignores it.
+      await ins(`now() - interval '2 days', NULL, now() - interval '2 days', 'waiting', false, NULL, NULL`);
+      seen.length = 0;
+      const after = (await run(stats.getQueueStats, {})).filter((r) => r.queue_name === Q);
+      const [s2, p2] = seen.find(([x]) => /longest_wait_seconds/.test(x));
+      const oldAfter = (await actual.query(unbound(s2), p2)).rows.filter((r) => r.queue_name === Q);
+      expect(oldAfter[0].longest_wait_seconds).toBeGreaterThan(40 * 3600);
+      expect(after[0].longest_wait_seconds).toBeLessThan(600);
+      expect(strip(after)).toEqual(strip(oldAfter));
+    } finally {
+      vi.doUnmock('../../../db/pool.js');
+      await q(`DELETE FROM calls WHERE queue_name = $1`, [Q]);
+      await q(`DELETE FROM agents WHERE agent_id = $1`, [A]);
+      await q(`DELETE FROM queues WHERE name = $1`, [Q]);
     }
   });
 });

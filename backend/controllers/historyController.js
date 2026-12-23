@@ -3,6 +3,7 @@ import { parsePagination, applyDateRange } from '../utils/queryHelpers.js';
 import { recordingSummary } from '../services/recordingService.js';
 import { callHistoryQuality, EVALUATE_PERMISSION } from '../services/qmService.js';
 import { hasPermission } from '../middleware/auth.js';
+import { canSeeCallerId } from '../services/callerMask.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Supervisor / Admin history APIs.
@@ -83,7 +84,10 @@ export async function supervisorCallHistory(req, res) {
   if (req.query.search && String(req.query.search).trim() !== '') {
     params.push(`%${String(req.query.search).trim()}%`);
     const p = `$${params.length}`;
-    conds.push(`(c.ani ILIKE ${p} OR c.dnis ILIKE ${p} OR c.call_uuid ILIKE ${p})`);
+    // F-1b D1: searching by caller number needs view_caller_id (else digits could be probed one by one).
+    conds.push(canSeeCallerId(req.user)
+      ? `(c.ani ILIKE ${p} OR c.dnis ILIKE ${p} OR c.call_uuid ILIKE ${p})`
+      : `(c.dnis ILIKE ${p} OR c.call_uuid ILIKE ${p})`);
   }
 
   // M5: may this user play the call's recording? Admins: every queue; supervisors:

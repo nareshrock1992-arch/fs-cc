@@ -223,7 +223,7 @@ d('QM1 quality scoring on a real database', () => {
     expect((await qm.deskNewCount('qmt_a2')).count).toBe(1);
     await expectErr(qm.deskDetail('qmt_a2', ids.e1), 404);
     const det = await qm.deskDetail('qmt_a1', ids.e3);
-    expect(det).toMatchObject({ score: 80, status: 'submitted', canAcknowledge: true, canDispute: true, ani: '+1 55•• 001' });  // masked on the desk
+    expect(det).toMatchObject({ score: 80, status: 'submitted', canAcknowledge: true, canDispute: true, ani: '•••• 0001' });  // masked on the desk (F-1b D1: last four digits)
     expect(det.sections[1].questions.map((x) => x.value)).toEqual([3, 5, 'yes']);
     expect(JSON.stringify(det)).not.toMatch(/rel_path|object_key|recording/);
     const ack = await qm.deskAcknowledge('qmt_a1', ids.e3);

@@ -163,7 +163,7 @@ export const ROUTES = {
   'POST /api/calls/:callUuid/monitor':                 'SUPERVISOR',
   'PUT /api/calls/:callUuid/monitor':                  'SUPERVISOR',
   'DELETE /api/calls/:callUuid/monitor':               'SUPERVISOR',
-  'GET /api/calls/recent':                             'STAFF',   // F-1b: becomes PERM_view_reports
+  'GET /api/calls/recent':                             'PERM_view_reports',   // F-1b (was STAFF: any login)
 
   // ── /api/stats ──
   'GET /api/stats/dashboard':                          'STAFF',
