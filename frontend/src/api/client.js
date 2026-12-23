@@ -1,5 +1,6 @@
 import axios from 'axios';
-import { getToken, clearToken } from '../hooks/useAuth.js';
+import { getToken } from '../hooks/useAuth.js';
+import { endSession } from '../lib/session.js';
 
 // VITE_API_URL is baked in at build time:
 //   Dev  (npm run dev):  /api      — Vite proxy forwards /api/* → cc-backend:4000
@@ -19,14 +20,20 @@ api.interceptors.request.use(cfg => {
   return cfg;
 });
 
-// Clear token + redirect to /login on 401
+// 401 on an authenticated call = the session has ended (F-1a P2: user removed, demoted,
+// password reset, token expired; older servers send no `code`). lib/session.js clears the
+// token once, remembers the page and shows one message on the login page. The sign-in
+// request itself uses plain axios below, so a wrong password never lands here.
 api.interceptors.response.use(
   r => r,
   err => {
-    if (err.response?.status === 401) {
-      clearToken();
-      // Redirect to login within the same sub-path prefix (BASE_URL = /cc/ in prod, / in dev)
-      window.location.href = (import.meta.env.BASE_URL || '/') + 'login';
+    const sent = err.config?.headers?.Authorization;
+    const now = getToken();
+    // A request sent with an older token while a new one was stored (own password reset
+    // returns a fresh token): that 401 is stale, the session is fine.
+    const stale = Boolean(sent && now && sent !== `Bearer ${now}`);
+    if (err.response?.status === 401 && !stale) {
+      endSession({ withNotice: Boolean(err.config?.headers?.Authorization) });
     }
     return Promise.reject(err);
   }

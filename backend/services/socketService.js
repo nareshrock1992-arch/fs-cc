@@ -2,6 +2,8 @@ import { Server } from 'socket.io';
 import jwt         from 'jsonwebtoken';
 import { ccEvents, isConnected } from './eslService.js';
 import { config } from '../config/index.js';
+import { checkStaff, checkAgent } from './principalService.js';
+import { registerIO, revokeSockets } from './socketRegistry.js';
 
 let io = null;
 
@@ -36,6 +38,25 @@ const AGENT_TARGETED_EVENTS = {
   'call:bridged':   (p) => p.agentId,
 };
 
+// F-1a: socket sign-in helpers.
+const nextAuth = (socket) => { socket.authSeq = (socket.authSeq || 0) + 1; return socket.authSeq; };
+/** Leave every live-event room (agent:<id>, supervisors, subscribers, …) and forget who signed in. */
+function leaveLiveRooms(socket) {
+  if (socket.agentId) socket.leave(`agent:${socket.agentId}`);
+  socket.leave('supervisors');
+  socket.leave(SUBSCRIBERS);
+  for (const room of [...(socket.rooms || [])]) if (room !== socket.id) socket.leave(room);
+  socket.agentId = undefined;
+  socket.userId = undefined;
+  socket.isSupervisor = false;
+}
+const cleanReqId = (v) => ((typeof v === 'string' && v.length <= 64) || (Number.isSafeInteger(v)) ? v : undefined);
+/** Emit arguments: the payload plus reqId when the client sent one; no payload at all when both are empty (old replies). */
+function withReqId(reqId, payload) {
+  if (reqId === undefined) return payload === undefined ? [] : [payload];
+  return [{ ...(payload || {}), reqId }];
+}
+
 export function initSocket(httpServer, corsOrigin) {
   io = new Server(httpServer, {
     cors: {
@@ -44,6 +65,7 @@ export function initSocket(httpServer, corsOrigin) {
     },
     path: process.env.SOCKET_PATH || '/socket.io',
   });
+  registerIO(io);
 
   io.on('connection', (socket) => {
     console.log(`[socket] client connected: ${socket.id}`);
@@ -61,19 +83,42 @@ export function initSocket(httpServer, corsOrigin) {
     // Agent Desktop clients authenticate after connecting by sending their JWT.
     // On success the socket joins room agent:{agentId} and agent-specific events
     // are also emitted there, so the Agent Desktop only needs to listen to its room.
-    socket.on('agent:authenticate', ({ token } = {}) => {
+    // F-1a D3: the database decides (deleted, deactivated or PIN-reset agents are refused).
+    // Replies echo the client's optional reqId. A refusal is '*:auth-failed'
+    // {code:'session_revoked'}; a database error is '*:auth-error' {code:'auth_unavailable'}
+    // (try again — the session has not ended). Only the newest sign-in attempt counts:
+    // a newer authenticate, client:deauthenticate or revokeSockets discards an answer
+    // still waiting for the database.
+    socket.on('agent:authenticate', async ({ token, reqId } = {}) => {
       if (!token) return;
+      const rid = cleanReqId(reqId);
+      let decoded;
       try {
-        const decoded = jwt.verify(token, config.jwt.secret);
-        if (decoded.role !== 'agent') return;
-        socket.join(`agent:${decoded.agentId}`);
-        socket.join(SUBSCRIBERS);
-        socket.agentId = decoded.agentId;
-        socket.emit('agent:authenticated', { agentId: decoded.agentId });
-        console.log(`[socket] agent ${decoded.agentId} joined room agent:${decoded.agentId}`);
+        decoded = jwt.verify(token, config.jwt.secret);
       } catch {
-        socket.emit('agent:auth-failed');
+        return socket.emit('agent:auth-failed', ...withReqId(rid));
       }
+      if (decoded.role !== 'agent') return;
+      const seq = nextAuth(socket);
+      socket.agentId = decoded.agentId;   // so a revoke during the check finds this socket
+      let result;
+      try {
+        result = await checkAgent(decoded);
+      } catch {
+        if (socket.authSeq !== seq) return;
+        return socket.emit('agent:auth-error', ...withReqId(rid, { code: 'auth_unavailable' }));
+      }
+      if (socket.authSeq !== seq) return;   // superseded while waiting: discard
+      if (!result.ok) {
+        leaveLiveRooms(socket);
+        return socket.emit('agent:auth-failed', ...withReqId(rid, { code: 'session_revoked' }));
+      }
+      const agentId = result.agent.agentId;
+      socket.join(`agent:${agentId}`);
+      socket.join(SUBSCRIBERS);
+      socket.agentId = agentId;
+      socket.emit('agent:authenticated', ...withReqId(rid, { agentId }));
+      console.log(`[socket] agent ${agentId} joined room agent:${agentId}`);
     });
 
     // ── Supervisor / admin authentication (pre-queue monitor) ──────────────────
@@ -83,31 +128,46 @@ export function initSocket(httpServer, corsOrigin) {
     // agent path) and joins the private `supervisors` room; pre-queue events are
     // emitted ONLY to that room. Admin and supervisor are the roles that already
     // access Live Operations. This is additive — it changes no existing event.
-    socket.on('supervisor:authenticate', ({ token } = {}) => {
-      if (!token) return socket.emit('supervisor:auth-failed');
+    // F-1a D3: the role is read from the database, not from the token (same reply rules as above).
+    socket.on('supervisor:authenticate', async ({ token, reqId } = {}) => {
+      const rid = cleanReqId(reqId);
+      if (!token) return socket.emit('supervisor:auth-failed', ...withReqId(rid));
+      let decoded;
       try {
-        const decoded = jwt.verify(token, config.jwt.secret);
-        if (decoded.role !== 'admin' && decoded.role !== 'supervisor') {
-          return socket.emit('supervisor:auth-failed');
-        }
-        socket.join('supervisors');
-        socket.join(SUBSCRIBERS);
-        socket.isSupervisor = true;
-        socket.emit('supervisor:authenticated', { role: decoded.role });
-        console.log(`[socket] supervisor (${decoded.role}) joined room supervisors`);
+        decoded = jwt.verify(token, config.jwt.secret);
       } catch {
-        socket.emit('supervisor:auth-failed');
+        return socket.emit('supervisor:auth-failed', ...withReqId(rid));
       }
+      if (decoded.role !== 'admin' && decoded.role !== 'supervisor') {
+        return socket.emit('supervisor:auth-failed', ...withReqId(rid));
+      }
+      const seq = nextAuth(socket);
+      socket.userId = decoded.id;   // so a revoke during the check finds this socket
+      let result;
+      try {
+        result = await checkStaff(decoded);
+      } catch {
+        if (socket.authSeq !== seq) return;
+        return socket.emit('supervisor:auth-error', ...withReqId(rid, { code: 'auth_unavailable' }));
+      }
+      if (socket.authSeq !== seq) return;   // superseded while waiting: discard
+      if (!result.ok) {
+        leaveLiveRooms(socket);
+        return socket.emit('supervisor:auth-failed', ...withReqId(rid, { code: 'session_revoked' }));
+      }
+      socket.join('supervisors');
+      socket.join(SUBSCRIBERS);
+      socket.isSupervisor = true;
+      socket.userId = result.user.id;
+      socket.emit('supervisor:authenticated', ...withReqId(rid, { role: result.user.role }));
+      console.log(`[socket] supervisor (${result.user.role}) joined room supervisors`);
     });
 
     // SEC-5: on logout the client asks to leave every live-event room, so the
     // open connection stops receiving caller data until someone signs in again.
     socket.on('client:deauthenticate', () => {
-      if (socket.agentId) socket.leave(`agent:${socket.agentId}`);
-      socket.leave('supervisors');
-      socket.leave(SUBSCRIBERS);
-      socket.agentId = undefined;
-      socket.isSupervisor = false;
+      nextAuth(socket);   // a sign-in still waiting for the database no longer counts
+      leaveLiveRooms(socket);
       socket.emit('client:deauthenticated');
     });
 
@@ -147,6 +207,9 @@ export function initSocket(httpServer, corsOrigin) {
 
   return io;
 }
+
+// F-1a D3: revokeSockets lives in socketRegistry.js (no Socket.IO / ESL imports for callers).
+export { revokeSockets };
 
 export function getIO() {
   if (!io) throw new Error('Socket.IO not initialized yet');

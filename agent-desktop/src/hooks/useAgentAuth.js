@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
+import {
+  markSessionEnded, onSessionEnded, isSessionEnded, resetSessionEnded, SESSION_ENDED_MESSAGE,
+} from '../api/session.js';
 
 const TOKEN_KEY = 'agent_token';
 const INFO_KEY  = 'agent_info';
@@ -11,11 +14,7 @@ function readStored() {
 
     // Check expiry (JWT exp is in seconds)
     const payload = JSON.parse(atob(token.split('.')[1]));
-    if (payload.exp * 1000 < Date.now()) {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(INFO_KEY);
-      return { token: null, agent: null };
-    }
+    if (payload.exp * 1000 < Date.now()) return { token: null, agent: null, expired: true };
 
     return { token, agent };
   } catch {
@@ -23,19 +22,54 @@ function readStored() {
   }
 }
 
+function clearStored() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(INFO_KEY);
+}
+
+function initialAuth() {
+  const stored = readStored();
+  // Page opened with an expired token: no phone is running yet — clear it and say why.
+  if (stored.expired) {
+    clearStored();
+    return { token: null, agent: null, notice: SESSION_ENDED_MESSAGE };
+  }
+  return { token: stored.token, agent: stored.agent, notice: null };
+}
+
+/**
+ * Desk session. F-1a (D3): when the server ends the session (401 / socket
+ * 'agent:auth-failed' / token expiry) `sessionEnded` becomes true but the session is
+ * NOT cleared here — the desk first lets a call in progress finish, then calls
+ * finishEndedSession(), which clears it and shows the sign-in page with the message.
+ */
 export function useAgentAuth() {
-  const [{ token, agent }, setAuth] = useState(readStored);
+  const [{ token, agent, notice }, setAuth] = useState(initialAuth);
+  const [sessionEnded, setSessionEnded] = useState(isSessionEnded);
+
+  useEffect(() => onSessionEnded(() => setSessionEnded(true)), []);
 
   const login = useCallback((newToken, newAgent) => {
+    resetSessionEnded();
+    setSessionEnded(false);
     localStorage.setItem(TOKEN_KEY, newToken);
     localStorage.setItem(INFO_KEY, JSON.stringify(newAgent));
-    setAuth({ token: newToken, agent: newAgent });
+    setAuth({ token: newToken, agent: newAgent, notice: null });
   }, []);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(INFO_KEY);
-    setAuth({ token: null, agent: null });
+    clearStored();
+    resetSessionEnded();
+    setSessionEnded(false);
+    setAuth({ token: null, agent: null, notice: null });
+  }, []);
+
+  // The ended session is over on the desk too (no call left): clear it, sign-in page + message.
+  const finishEndedSession = useCallback(() => {
+    clearStored();
+    resetSessionEnded();
+    setSessionEnded(false);
+    setAuth({ token: null, agent: null, notice: SESSION_ENDED_MESSAGE });
   }, []);
 
   // Update agent info (e.g. after status change comes back from server)
@@ -47,21 +81,27 @@ export function useAgentAuth() {
     });
   }, []);
 
-  // Re-check expiry once per minute
+  // Re-check expiry once per minute. An expired token ends the session through the
+  // same path as a 401, so a browser phone in a call is not left behind or cut.
   useEffect(() => {
+    if (!token) return undefined;
     const id = setInterval(() => {
       const stored = readStored();
-      if (!stored.token) setAuth({ token: null, agent: null });
+      if (stored.expired) markSessionEnded('session_expired');
+      else if (!stored.token) markSessionEnded('session_ended');
     }, 60_000);
     return () => clearInterval(id);
-  }, []);
+  }, [token]);
 
   return {
     token,
     agent,
     isAuthenticated: !!token && !!agent,
+    sessionEnded,
+    notice,
     login,
     logout,
+    finishEndedSession,
     updateAgent,
   };
 }

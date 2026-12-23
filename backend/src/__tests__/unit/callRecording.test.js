@@ -388,6 +388,9 @@ describe('access matrix and the play / download API', () => {
     clock = 1_000_000;
     tickets = rs.createRecordingTicketStore({ now: () => clock });
     db = accessDb({ base, recs });
+    // F-1a D3: requireAuth reads the signed-in user from the database (db/pool query) on
+    // every request — answer it from the same users as the recordings access checks.
+    query.mockImplementation((sql, p) => db(sql, p));
     const deps = { db, tickets: () => tickets, audit, baseDir: () => base };
     const app = express();
     app.use(express.json());
@@ -455,7 +458,10 @@ describe('access matrix and the play / download API', () => {
     expect(t.status).toBe(200);
     expect((await req(t.json.url, { headers: { range: 'bytes=0-3' } })).status).toBe(206);
     expect((await ticket(USERS[3])).status).toBe(404);
-    expect((await ticket({ id: 99, username: 'gone', role: 'admin' })).status).toBe(404);   // deleted user
+    // deleted user: since F-1a (D3) refused by requireAuth before the handler (was 404 from the handler)
+    const gone = await ticket({ id: 99, username: 'gone', role: 'admin' });
+    expect(gone.status).toBe(401);
+    expect(gone.json.code).toBe('session_revoked');
     const agent = await ticket({ role: 'agent', agentId: 'agent_1001' });
     expect(agent.status).toBe(403);
     expect(agent.json.error).toMatch(/Agent tokens/);

@@ -3,6 +3,7 @@ import { cc, isConnected } from '../services/eslService.js';
 import { config } from '../config/index.js';
 import * as agentSession from '../services/agentSessionService.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
+import { revokeSockets } from '../services/socketRegistry.js';
 import { modeAllowsWebrtc, effectiveWebrtc } from '../utils/telephony.js';
 import { getPhonePresence, phoneStatusOf } from '../services/phonePresenceService.js';
 
@@ -125,6 +126,30 @@ export function validateAgentConfig({
 // Agents CRUD
 // ─────────────────────────────────────────────────────────────────────────────
 
+// P7 (F-1a): agent fields recorded old → new in AGENT_UPDATED. Never pin_hash or
+// sessions_valid_after; status/state are runtime (own events); webrtc_enabled has
+// AGENT_WEBRTC_CHANGED.
+export const AGENT_AUDIT_FIELDS = [
+  'full_name', 'avaya_extension', 'agent_type', 'contact', 'fs_agent_type', 'ring_timeout',
+  'max_no_answer', 'wrap_up_time', 'reject_delay_time', 'busy_delay_time', 'no_answer_delay_time', 'active',
+];
+export function agentChanges(before, after) {
+  if (!before || !after) return null;
+  const oldValue = {}; const newValue = {};
+  for (const f of AGENT_AUDIT_FIELDS) {
+    const a = before[f] ?? null; const b = after[f] ?? null;
+    if (JSON.stringify(a) !== JSON.stringify(b)) { oldValue[f] = a; newValue[f] = b; }
+  }
+  return Object.keys(newValue).length ? { oldValue, newValue } : null;
+}
+
+/** Agent row as the API returns it: pin_hash only as "a PIN exists", no session cut-off. */
+export function publicAgent(row) {
+  if (!row) return row;
+  const { sessions_valid_after: _cut, ...rest } = row;
+  return { ...rest, pin_hash: row.pin_hash != null };
+}
+
 // Returns all agents with their assigned queues in a `queues` array
 export async function listAgents(req, res) {
   const { rows } = await query(`
@@ -182,7 +207,7 @@ export async function getAgent(req, res) {
   if (!rows[0]) return res.status(404).json({ error: 'Agent not found' });
   // Never return the bcrypt PIN hash. Same shape as listAgents: pin_hash is a
   // boolean "an Agent Desktop PIN exists" flag.
-  res.json({ ...rows[0], pin_hash: rows[0].pin_hash != null });
+  res.json(publicAgent(rows[0]));
 }
 
 export async function getAgentHistory(req, res) {
@@ -260,17 +285,24 @@ export async function createAgent(req, res) {
   const webrtcErr = validateWebrtcSetting({ webrtcEnabled, agentType: resolvedType, mode: config.telephony?.mode });
   if (webrtcErr) return res.status(400).json({ error: webrtcErr });
 
-  const { rows } = await query(
-    `INSERT INTO agents
-       (agent_id, full_name, avaya_extension, agent_type, fs_agent_type, contact,
-        max_no_answer, wrap_up_time, reject_delay_time, busy_delay_time,
-        no_answer_delay_time, ring_timeout, webrtc_enabled)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-     RETURNING *`,
-    [agentId, fullName, avayaExtension, resolvedType, fsAgentType, builtContact,
-     maxNoAnswer, wrapUpTime, rejectDelayTime, busyDelayTime,
-     noAnswerDelayTime, (ringTimeout === '' ? null : ringTimeout), webrtcEnabled === true]
-  );
+  let rows;
+  try {
+    ({ rows } = await query(
+      `INSERT INTO agents
+         (agent_id, full_name, avaya_extension, agent_type, fs_agent_type, contact,
+          max_no_answer, wrap_up_time, reject_delay_time, busy_delay_time,
+          no_answer_delay_time, ring_timeout, webrtc_enabled)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING *`,
+      [agentId, fullName, avayaExtension, resolvedType, fsAgentType, builtContact,
+       maxNoAnswer, wrapUpTime, rejectDelayTime, busyDelayTime,
+       noAnswerDelayTime, (ringTimeout === '' ? null : ringTimeout), webrtcEnabled === true]
+    ));
+  } catch (err) {
+    // agent_id is unique (also case-insensitively, migration 009). Nothing was sent to FreeSWITCH.
+    if (err?.code === '23505') return res.status(409).json({ error: 'An agent with that ID already exists' });
+    throw err;
+  }
 
   try {
     // fs_agent_type is honored at agent-add time (mod_callcenter sets type on add).
@@ -286,7 +318,7 @@ export async function createAgent(req, res) {
 
   await writeAudit({ ...staffActor(req), action: 'AGENT_CREATED', entityType: 'agent', entityId: agentId,
     newValue: { full_name: rows[0]?.full_name, contact: rows[0]?.contact } });
-  res.status(201).json(rows[0]);
+  res.status(201).json(publicAgent(rows[0]));
 }
 
 export async function updateAgent(req, res) {
@@ -348,7 +380,8 @@ export async function updateAgent(req, res) {
 
   const normRingTimeout = ringTimeout === '' ? null : ringTimeout;
   const { rows } = await query(
-    `UPDATE agents SET
+    `WITH prev AS (SELECT * FROM agents WHERE agent_id = $1)
+     UPDATE agents SET
        full_name            = COALESCE($2, full_name),
        avaya_extension      = COALESCE($3, avaya_extension),
        agent_type           = COALESCE($4, agent_type),
@@ -366,7 +399,7 @@ export async function updateAgent(req, res) {
        ring_timeout         = CASE WHEN $14::bool THEN $13 ELSE ring_timeout END,
        webrtc_enabled       = COALESCE($15::bool, webrtc_enabled)
      WHERE agent_id = $1
-     RETURNING *`,
+     RETURNING agents.*, (SELECT row_to_json(prev) FROM prev) AS previous_values`,
     [agentId, fullName, avayaExtension,
      agentType || null, builtContact || null,
      maxNoAnswer, wrapUpTime, rejectDelayTime, busyDelayTime, active,
@@ -375,6 +408,8 @@ export async function updateAgent(req, res) {
      webrtcValue]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Agent not found' });
+  const { previous_values: previous, ...updated } = rows[0];
+  rows[0] = updated;
 
   if (webrtcValue !== null && webrtcBefore !== null && webrtcValue !== webrtcBefore) {
     const { actor, actorRole } = staffActor(req);
@@ -413,20 +448,58 @@ export async function updateAgent(req, res) {
     console.error('[agents] FreeSWITCH sync failed on update:', err.message);
   }
 
-  res.json(rows[0]);
+  // P7: what changed, old → new (never the PIN hash; the browser-phone flag has its own event).
+  const changes = agentChanges(previous, updated);
+  if (changes) {
+    await writeAudit({ ...staffActor(req), action: 'AGENT_UPDATED', entityType: 'agent', entityId: agentId,
+      oldValue: changes.oldValue, newValue: changes.newValue });
+    // D3: the agent's live connection re-checks at once (deactivated → refused). Calls are not touched.
+    revokeSockets({ agentId }, updated.active === false ? 'account_deactivated' : 'account_changed');
+  }
+  // F-1a (owner 2026-12-23): a deactivated agent is set Logged Out so no new call is offered.
+  if (previous?.active !== false && updated.active === false) {
+    await logOutRemovedAgent(agentId, 'deactivated');
+    updated.status = 'Logged Out';
+  }
+
+  res.json(publicAgent(rows[0]));
 }
 
 export async function deleteAgent(req, res) {
   const { agentId } = req.params;
   const { rowCount } = await query(`DELETE FROM agents WHERE agent_id = $1`, [agentId]);
   if (!rowCount) return res.status(404).json({ error: 'Agent not found' });
+  // F-1a (owner 2026-12-23, no new call after delete): `agent del` removes the agent and its
+  // tiers from mod_callcenter, so nothing new is offered; a bridged call continues. Do NOT send
+  // `agent set status` here: its agent-status-change echo upserts the agents row
+  // (eslService upsertAgentStatus) and would bring the deleted agent back.
   try {
     await cc.agentDel(agentId);
   } catch (err) {
     console.error('[agents] FreeSWITCH sync failed on delete:', err.message);
   }
   await writeAudit({ ...staffActor(req), action: 'AGENT_DELETED', entityType: 'agent', entityId: agentId });
+  revokeSockets({ agentId }, 'account_removed');
   res.status(204).end();
+}
+
+/**
+ * F-1a (owner decision 2026-12-23): an agent who may no longer sign in is set Logged Out in
+ * mod_callcenter with the same command a supervisor uses, so no NEW call is offered.
+ * `agent set status` does not touch a bridged call: a call in progress continues.
+ * The browser phone is NOT closed here (that would cut a live browser call); phone presence
+ * closes it after the current call (permissionChanged → pendingClose).
+ */
+async function logOutRemovedAgent(agentId, reason) {
+  try { await cc.agentSetStatus(agentId, 'Logged Out'); }
+  catch (err) { console.error(`[agents] FreeSWITCH Logged Out failed (${reason}):`, err.message); }
+  try {
+    await query(`UPDATE agents SET status = 'Logged Out', break_code = NULL, break_started_at = NULL WHERE agent_id = $1`, [agentId]);
+    await query(`INSERT INTO agent_state_log (agent_id, status, reason) VALUES ($1,'Logged Out',$2)`, [agentId, reason]);
+    await agentSession.handleStatusTransition(agentId, 'Logged Out', reason);
+  } catch (err) {
+    console.error(`[agents] Logged Out bookkeeping failed (${reason}):`, err.message);
+  }
 }
 
 const VALID_STATUSES = ['Available', 'On Break', 'Logged Out'];
@@ -470,7 +543,10 @@ export async function setAgentState(req, res) {
   if (!VALID_STATES.includes(state)) {
     return res.status(400).json({ error: `state must be one of: ${VALID_STATES.join(', ')}` });
   }
+  const { rows: before } = await query(`SELECT state FROM agents WHERE agent_id = $1`, [agentId]);
   try { await cc.agentSetState(agentId, state); } catch (e) { /* ESL offline */ }
   await query(`UPDATE agents SET state = $2 WHERE agent_id = $1`, [agentId, state]);
+  await writeAudit({ ...staffActor(req), action: 'AGENT_STATE_SET', entityType: 'agent', entityId: agentId,
+    oldValue: before?.[0] ? { state: before[0].state } : null, newValue: { state } });
   res.json({ agentId, state });
 }

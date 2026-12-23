@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import { query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
+import { revokeSockets } from '../services/socketRegistry.js';
+import { signStaffToken } from './authController.js';
 
 const SAFE_COLS = `id, username, role, permissions, monitor_extension, monitor_gateway, created_at`;
 
@@ -9,6 +11,8 @@ const SAFE_COLS = `id, username, role, permissions, monitor_extension, monitor_g
 const MONITOR_EXT_RE = /^[0-9]{2,15}$/;
 const MONITOR_GW_NUMBER_RE = /^\+?[0-9]{2,15}$/;
 const GATEWAY_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+const DUPLICATE_USERNAME = 'A user with that username already exists';
 
 const VALID_PERMISSIONS = ['view_reports', 'change_agent_state', 'manage_break_codes', 'manage_dispositions', 'view_caller_id', 'view_activity_log', 'manage_business_hours', 'evaluate_calls'];
 
@@ -21,6 +25,12 @@ export async function listUsers(_req, res) {
   res.json(rows);
 }
 
+// Server-side password minimum (F-1a). Applies to new passwords only (create, reset);
+// existing users keep signing in with what they have.
+export const PASSWORD_MIN = 10;
+const PASSWORD_ERROR = `Password must be at least ${PASSWORD_MIN} characters`;
+const passwordTooShort = (p) => typeof p !== 'string' || p.length < PASSWORD_MIN;
+
 export async function createUser(req, res) {
   const { username, password, role = 'supervisor' } = req.body || {};
   if (!username?.trim() || !password) {
@@ -29,15 +39,40 @@ export async function createUser(req, res) {
   if (!['admin', 'supervisor'].includes(role)) {
     return res.status(400).json({ error: 'role must be admin or supervisor' });
   }
+  if (passwordTooShort(password)) return res.status(400).json({ error: PASSWORD_ERROR });
   const hash = await bcrypt.hash(password, 10);
-  const { rows } = await query(
-    `INSERT INTO users (username, password_hash, role) VALUES ($1,$2,$3)
-     RETURNING ${SAFE_COLS}`,
-    [username.trim().toLowerCase(), hash, role]
-  );
+  let rows;
+  try {
+    ({ rows } = await query(
+      `INSERT INTO users (username, password_hash, role) VALUES ($1,$2,$3)
+       RETURNING ${SAFE_COLS}`,
+      [username.trim().toLowerCase(), hash, role]
+    ));
+  } catch (err) {
+    if (err?.code === '23505') return res.status(409).json({ error: DUPLICATE_USERNAME });
+    throw err;
+  }
   await auditUser(req, 'USER_CREATED', rows[0], null, { username: rows[0].username, role: rows[0].role });
   res.status(201).json(rows[0]);
 }
+
+// F-1a P4: the last admin can be neither demoted nor deleted. The guard is inside the
+// same statement as the change: the CTE locks every admin row (FOR UPDATE, fixed order),
+// so of two parallel requests the second waits, re-reads the admins and is refused.
+export const LAST_ADMIN_ERROR = 'Cannot remove the last admin';
+export const UPDATE_USER_SQL =
+  `WITH admins AS (SELECT id FROM users WHERE role='admin' ORDER BY id FOR UPDATE),
+        prev AS (SELECT username, role FROM users WHERE id=$3)
+   UPDATE users SET username=$1, role=$2 WHERE id=$3
+      AND (role <> 'admin' OR $2::text = 'admin' OR (SELECT count(*) FROM admins) > 1)
+   RETURNING ${SAFE_COLS}, (SELECT username FROM prev) AS previous_username, (SELECT role FROM prev) AS previous_role`;
+export const DELETE_USER_SQL =
+  `WITH admins AS (SELECT id FROM users WHERE role='admin' ORDER BY id FOR UPDATE)
+   DELETE FROM users WHERE id=$1
+      AND (role <> 'admin' OR (SELECT count(*) FROM admins) > 1)
+   RETURNING id, username, role`;
+
+const isUniqueViolation = (err) => err?.code === '23505';
 
 export async function updateUser(req, res) {
   const id = parseInt(req.params.id);
@@ -46,33 +81,43 @@ export async function updateUser(req, res) {
   if (!['admin', 'supervisor'].includes(role)) {
     return res.status(400).json({ error: 'role must be admin or supervisor' });
   }
-  // One statement: read the previous name/role (for the activity log) and update.
-  const { rows } = await query(
-    `WITH prev AS (SELECT username, role FROM users WHERE id=$3)
-     UPDATE users SET username=$1, role=$2 WHERE id=$3
-     RETURNING ${SAFE_COLS}, (SELECT username FROM prev) AS previous_username, (SELECT role FROM prev) AS previous_role`,
-    [username.trim().toLowerCase(), role, id]
-  );
-  if (!rows[0]) return res.status(404).json({ error: 'User not found' });
+  // One statement: last-admin guard, read the previous name/role (for the activity log) and update.
+  let rows;
+  try {
+    ({ rows } = await query(UPDATE_USER_SQL, [username.trim().toLowerCase(), role, id]));
+  } catch (err) {
+    if (isUniqueViolation(err)) return res.status(409).json({ error: DUPLICATE_USERNAME });
+    throw err;
+  }
+  if (!rows[0]) {
+    // Nothing changed: either no such user, or the guard refused the last admin.
+    const { rows: t } = await query(`SELECT role FROM users WHERE id=$1`, [id]);
+    if (t[0]?.role === 'admin') return res.status(400).json({ error: LAST_ADMIN_ERROR });
+    return res.status(404).json({ error: 'User not found' });
+  }
   const { previous_username, previous_role, ...user } = rows[0];
   await auditUser(req, 'USER_UPDATED', user,
     previous_username ? { username: previous_username, role: previous_role } : null,
     { username: user.username, role: user.role });
+  // D3: a changed role applies to the next request already; live connections re-check now
+  // (only when something really changed — a no-op save leaves the connection alone).
+  if (previous_username !== user.username || previous_role !== user.role) {
+    revokeSockets({ userId: user.id }, 'account_changed');
+  }
   res.json(user);
 }
 
 export async function deleteUser(req, res) {
   const id = parseInt(req.params.id);
-  // Prevent deleting the last admin
-  const { rows: admins } = await query(
-    `SELECT id FROM users WHERE role='admin' AND id <> $1`, [id]
-  );
-  const { rows: target } = await query(`SELECT username, role FROM users WHERE id=$1`, [id]);
-  if (target[0]?.role === 'admin' && admins.length === 0) {
-    return res.status(400).json({ error: 'Cannot delete the last admin account' });
+  // One statement: the last-admin guard and the delete (see DELETE_USER_SQL).
+  const { rows } = await query(DELETE_USER_SQL, [id]);
+  if (!rows[0]) {
+    const { rows: t } = await query(`SELECT role FROM users WHERE id=$1`, [id]);
+    if (t[0]?.role === 'admin') return res.status(400).json({ error: LAST_ADMIN_ERROR });
+    return res.status(204).end();   // unknown user: 204 as before
   }
-  await query(`DELETE FROM users WHERE id=$1`, [id]);
-  if (target[0]) await auditUser(req, 'USER_DELETED', target[0], { username: target[0].username, role: target[0].role }, null);
+  await auditUser(req, 'USER_DELETED', rows[0], { username: rows[0].username, role: rows[0].role }, null);
+  revokeSockets({ userId: rows[0].id }, 'account_removed');
   res.status(204).end();
 }
 
@@ -96,22 +141,37 @@ export async function updatePermissions(req, res) {
   if (!rows[0]) return res.status(404).json({ error: 'User not found' });
   const { previous_permissions: prev, ...user } = rows[0];
   await auditUser(req, 'USER_PERMISSIONS_SET', user, { permissions: prev ?? [] }, { permissions: user.permissions });
+  const same = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort());
+  if (!same(prev, user.permissions)) revokeSockets({ userId: user.id }, 'permissions_changed');
   res.json(user);
 }
+
+// D3: a password reset ends ALL of the user's older sessions (tokens issued before
+// sessions_valid_after are refused, middleware/auth.js) — also when an admin resets their
+// own password, so a session opened with a stolen password does not survive. The cut-off
+// is taken from the Node clock in whole seconds, the same clock and unit as the token's
+// iat, so a sign-in in the same second as the reset still works. An own reset answers
+// with a fresh token { ok, token } so the admin stays signed in.
+export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export async function resetPassword(req, res) {
   const id = parseInt(req.params.id);
   const { password } = req.body || {};
-  if (!password || password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters' });
-  }
+  if (passwordTooShort(password)) return res.status(400).json({ error: PASSWORD_ERROR });
   const hash = await bcrypt.hash(password, 10);
+  const cutoff = nowSeconds();
   const { rows } = await query(
-    `UPDATE users SET password_hash=$1 WHERE id=$2 RETURNING ${SAFE_COLS}`,
-    [hash, id]
+    `UPDATE users SET password_hash=$1, sessions_valid_after = to_timestamp($3::bigint)
+      WHERE id=$2 RETURNING ${SAFE_COLS}`,
+    [hash, id, cutoff]
   );
   if (!rows[0]) return res.status(404).json({ error: 'User not found' });
   await auditUser(req, 'USER_PASSWORD_RESET', rows[0], null, null);   // the fact only, never the password
+  revokeSockets({ userId: id }, 'password_reset');
+  if (Number(req.user?.id) === id) {
+    // Own reset: a new token issued at the cut-off (iat = cutoff is not "before" it).
+    return res.json({ ok: true, token: signStaffToken(rows[0], { iat: cutoff }) });
+  }
   res.json({ ok: true });
 }
 

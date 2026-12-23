@@ -3,6 +3,7 @@ import { config } from '../config/index.js';
 import { businessToday, businessDayRange, shiftDate, toBusinessDateStr } from '../utils/timezone.js';
 import { answered, abandoned, agentMissedExists, slaPct } from '../services/metricsSql.js';
 import { toCsv } from '../utils/csv.js';
+import { writeAudit, staffActor } from '../services/auditService.js';
 
 // Threshold for per-queue SLA in reports: the queue's service level target (20 s if the queue row is gone).
 const SLA_THRESHOLD_BY_QUEUE = 'COALESCE((SELECT sla_seconds FROM queues WHERE name = c.queue_name LIMIT 1), 20)';
@@ -18,6 +19,7 @@ function dateRange(req) {
   return {
     from: businessDayRange(fromStr).fromUTC,
     to:   businessDayRange(toStr).toUTC,
+    fromDay: fromStr, toDay: toStr,   // business dates as asked (activity log)
   };
 }
 
@@ -309,9 +311,15 @@ export async function callVolumeByDay(req, res) {
 }
 
 // GET /api/reports/export?type=queue-performance|agent-performance|call-volume&format=csv|json
+/** P7: one REPORT_EXPORTED activity entry (best-effort, like every audit write). */
+export function auditExport(req, { type, format = 'csv', from, to, rows }) {
+  return writeAudit({ ...staffActor(req), action: 'REPORT_EXPORTED', entityType: 'report', entityId: type,
+    newValue: { type, format, from, to, rows } });
+}
+
 export async function exportReport(req, res) {
   const { type = 'queue-performance', format = 'csv' } = req.query;
-  const { from, to } = dateRange(req);
+  const { from, to, fromDay, toDay } = dateRange(req);
 
   let rows = [], columns = [];
 
@@ -440,6 +448,9 @@ export async function exportReport(req, res) {
   const toStr    = to.toISOString().slice(0, 10);
   const filename = `${type}-${fromStr}-${toStr}`;
 
+  // P7 (F-1a): who exported what (type, period, row count). Never the data itself.
+  await auditExport(req, { type, format: format === 'json' ? 'json' : 'csv', from: fromDay, to: toDay, rows: rows.length });
+
   if (format === 'json') {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}.json"`);
@@ -467,7 +478,7 @@ export async function exportReport(req, res) {
 //   offset      int          pagination offset (default 0)
 // ─────────────────────────────────────────────────────────────────────────────
 export async function getCDRReport(req, res) {
-  const { from, to } = dateRange(req);
+  const { from, to, fromDay, toDay } = dateRange(req);
   const queueFilter  = req.query.queue       || null;
   const agentFilter  = req.query.agent       || null;
   const dispFilter   = req.query.disposition || null;   // answered|abandoned_queue|abandoned_agent
@@ -639,6 +650,11 @@ export async function getCDRReport(req, res) {
     [...params, limit, offset]
   );
 
+  // P7 (F-1a): the CDR CSV is built in the browser from this list. A request marked
+  // export=1 (the portal's export fetch) is logged as REPORT_EXPORTED; plain views are not.
+  if (req.query.export === '1') {
+    await auditExport(req, { type: 'cdr', from: fromDay, to: toDay, rows: rows.length });
+  }
   res.json(rows);
 }
 

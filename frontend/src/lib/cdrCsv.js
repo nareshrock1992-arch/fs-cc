@@ -43,7 +43,8 @@ export function buildCdrCsv(rows, cats = [], { tz } = {}) {
  * @returns {Promise<{ rows: object[], truncated: boolean }>}
  */
 export async function fetchForExport(fetchCdr, { from, to, ...filters }) {
-  const rows = await fetchCdr({ ...filters, from, to, limit: EXPORT_LIMIT, offset: 0 });
+  // export: '1' marks this as an export for the activity log (F-1a P7); the overflow probe below is not logged.
+  const rows = await fetchCdr({ ...filters, from, to, limit: EXPORT_LIMIT, offset: 0, export: '1' });
   let truncated = false;
   if (rows.length >= EXPORT_LIMIT) {
     const more = await fetchCdr({ ...filters, from, to, limit: 1, offset: EXPORT_LIMIT });

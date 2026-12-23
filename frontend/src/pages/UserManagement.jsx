@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, Key, ShieldCheck, User, Search, Settings2, Users } from 'lucide-react';
 import KpiCard from '../components/KpiCard.jsx';
 import { Users as UsersApi, Queues as QueuesApi } from '../api/client.js';
-import { useAuth } from '../hooks/useAuth.js';
+import { useAuth, setToken } from '../hooks/useAuth.js';
 import Panel  from '../components/Panel.jsx';
 import Modal  from '../components/Modal.jsx';
 import { FormField, inputClass, buttonPrimary, buttonSecondary, buttonDanger } from '../components/form.jsx';
 import SupervisorQueuesField, { sameIds } from '../components/SupervisorQueuesField.jsx';
 import { formatDate, useBusinessZone } from '../lib/format.js';
+
+// F-1a: same rule as the server (the server decides; this only saves a round trip).
+import { MIN_PASSWORD, PASSWORD_HINT, PASSWORD_SHORT } from '../lib/password.js';
+const ONLY_ADMIN = 'This is the only admin';
 
 const EMPTY_CREATE = { username: '', password: '', role: 'supervisor' };
 const EMPTY_EDIT   = { username: '', role: 'supervisor', monitor_extension: '', monitor_where: 'local', monitor_gateway: '' };
@@ -91,6 +95,7 @@ export default function UserManagement() {
   const zone = useBusinessZone();   // "Created" is a business-calendar date
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(null);
+  const [notice,  setNotice]  = useState('');   // one-line success note above the table
   const [search,  setSearch]  = useState('');
 
   // ── Modal states ──────────────────────────────────────────────────────────
@@ -136,6 +141,12 @@ export default function UserManagement() {
 
   useEffect(() => { load(); }, [load]);
 
+  // F-1a P4: the last admin can be neither demoted nor deleted (the server refuses it too).
+  const adminCount  = users.filter(u => u.role === 'admin').length;
+  const isOnlyAdmin = (u) => u?.role === 'admin' && adminCount === 1;
+  const deleteBlockedReason = (u) =>
+    isOnlyAdmin(u) ? ONLY_ADMIN : u.id === me?.id ? 'You cannot delete your own account' : '';
+
   const filtered = users.filter(u =>
     !search.trim() ||
     u.username.toLowerCase().includes(search.trim().toLowerCase()) ||
@@ -167,11 +178,13 @@ export default function UserManagement() {
     setSelected(user);
     setNewPassword('');
     setFormErr('');
+    setNotice('');
     setResetOpen(true);
   }
 
   function openDelete(user) {
     setSelected(user);
+    setFormErr('');
     setDeleteOpen(true);
   }
 
@@ -207,7 +220,7 @@ export default function UserManagement() {
     e.preventDefault();
     setFormErr('');
     if (!createForm.username.trim()) return setFormErr('Username is required');
-    if (createForm.password.length < 6) return setFormErr('Password must be at least 6 characters');
+    if (createForm.password.length < MIN_PASSWORD) return setFormErr(PASSWORD_SHORT);
     setSaving(true);
     try {
       await UsersApi.create(createForm);
@@ -257,12 +270,17 @@ export default function UserManagement() {
   async function handleReset(e) {
     e.preventDefault();
     setFormErr('');
-    if (newPassword.length < 6) return setFormErr('Password must be at least 6 characters');
+    if (newPassword.length < MIN_PASSWORD) return setFormErr(PASSWORD_SHORT);
     setSaving(true);
     try {
-      await UsersApi.resetPassword(selected.id, newPassword);
+      const res = await UsersApi.resetPassword(selected.id, newPassword);
+      // F-1a P2: resetting your OWN password ends all your other sessions; the server sends a
+      // fresh token for this one, so the admin stays signed in here.
+      const own = selected.id === me?.id;
+      if (own && res?.token) setToken(res.token);
       setResetOpen(false);
       setNewPassword('');
+      setNotice(own ? 'Password changed. Your other sessions have been signed out.' : `Password reset for ${selected.username}.`);
     } catch (err) {
       setFormErr(err.response?.data?.error || err.message);
     } finally {
@@ -271,13 +289,14 @@ export default function UserManagement() {
   }
 
   async function handleDelete() {
+    setFormErr('');
     setSaving(true);
     try {
       await UsersApi.remove(selected.id);
       setDeleteOpen(false);
       load();
     } catch (err) {
-      setError(err.response?.data?.error || err.message);
+      setFormErr(err.response?.data?.error || err.message);   // e.g. "Cannot remove the last admin"
     } finally {
       setSaving(false);
     }
@@ -321,6 +340,9 @@ export default function UserManagement() {
              title="Accounts">
 
 
+        {notice && (
+          <p role="status" className="mx-6 mt-4 text-sm text-lamp-available">{notice}</p>
+        )}
         {error && (
           <div className="mx-6 mt-4 px-4 py-3 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
             {error}
@@ -412,16 +434,24 @@ export default function UserManagement() {
                       >
                         <Key size={14} />
                       </button>
-                      <button
-                        onClick={() => openDelete(u)}
-                        title="Delete"
-                        disabled={u.id === me?.id}
-                        className="p-1.5 rounded-lg text-ink-faint hover:text-red-600 hover:bg-red-50
-                          dark:hover:bg-red-500/10 dark:hover:text-red-400 transition-colors
-                          disabled:opacity-30 disabled:pointer-events-none"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      {/* The wrapper carries the reason: a disabled button shows no tooltip. */}
+                      {/* Blocked: aria-disabled, not disabled, so keyboard users can still reach the
+                          button and hear / see why (a disabled button cannot take focus). */}
+                      <span title={deleteBlockedReason(u) || undefined} className="inline-flex">
+                        <button
+                          onClick={() => { if (!deleteBlockedReason(u)) openDelete(u); }}
+                          title={deleteBlockedReason(u) ? undefined : 'Delete'}
+                          aria-label={deleteBlockedReason(u) ? `Delete — not possible: ${deleteBlockedReason(u)}` : 'Delete'}
+                          aria-disabled={deleteBlockedReason(u) ? 'true' : undefined}
+                          aria-describedby={deleteBlockedReason(u) ? `del-why-${u.id}` : undefined}
+                          className={`p-1.5 rounded-lg text-ink-faint transition-colors ${deleteBlockedReason(u)
+                            ? 'opacity-30 cursor-not-allowed'
+                            : 'hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 dark:hover:text-red-400'}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                        {deleteBlockedReason(u) && <span id={`del-why-${u.id}`} className="sr-only">{deleteBlockedReason(u)}</span>}
+                      </span>
                     </div>
                   </td>
                 </tr>
@@ -460,7 +490,7 @@ export default function UserManagement() {
             onChange={e => setCreateForm(f => ({ ...f, username: e.target.value }))}
           />
         </FormField>
-        <FormField label="Password" hint="Minimum 6 characters">
+        <FormField label="Password" hint={PASSWORD_HINT}>
           <input
             type="password"
             className={inputClass}
@@ -510,10 +540,12 @@ export default function UserManagement() {
             onChange={e => setEditForm(f => ({ ...f, username: e.target.value }))}
           />
         </FormField>
-        <FormField label="Role">
+        <FormField label="Role"
+          hint={isOnlyAdmin(selected) ? `${ONLY_ADMIN}. Make another user an admin first to change this role.` : undefined}>
           <select
             className={inputClass}
             value={editForm.role}
+            disabled={isOnlyAdmin(selected)}
             onChange={e => setEditForm(f => ({ ...f, role: e.target.value }))}
           >
             <option value="supervisor">Supervisor</option>
@@ -587,7 +619,7 @@ export default function UserManagement() {
             {formErr}
           </div>
         )}
-        <FormField label="New Password" hint="Minimum 6 characters">
+        <FormField label="New Password" hint={PASSWORD_HINT}>
           <input
             type="password"
             className={inputClass}
@@ -613,6 +645,11 @@ export default function UserManagement() {
           </>
         }
       >
+        {formErr && (
+          <div role="alert" className="mb-4 px-3 py-2 rounded-lg bg-lamp-alert/10 border border-lamp-alert/25 text-sm text-lamp-alert">
+            {formErr}
+          </div>
+        )}
         <p className="text-sm text-ink dark:text-ink-dim">
           Are you sure you want to delete{' '}
           <span className="font-semibold text-ink capitalize">{selected?.username}</span>?
@@ -642,7 +679,7 @@ export default function UserManagement() {
         )}
         <p className="text-xs text-ink-dim dark:text-ink-faint mb-4">
           Grant or revoke feature access for this supervisor account.
-          Changes take effect on their next login.
+          Access changes right away, also for a supervisor who is signed in. Their menu shows the change after they sign in again.
         </p>
         <div className="space-y-5">
           {/* Group permissions by their group label */}

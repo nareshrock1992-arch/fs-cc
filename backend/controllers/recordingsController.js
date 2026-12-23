@@ -1,6 +1,8 @@
 import { pipeline } from 'node:stream';
 import { pool, query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
+import { revokeSockets } from '../services/socketRegistry.js';
+import { issuedBeforeCutoff } from '../services/principalService.js';
 import {
   isCallUuid, loadRecordingFor, parseRange,
   getRecordingTickets, recordingSummary, getRecordingDir,
@@ -48,7 +50,7 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets, bas
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
     if (unavailableFor(storage(), rec)) return storageUnavailable(res);
     const kind = download ? 'download' : 'stream';
-    const t = tickets().issue({ callUuid, userId: rec.user.id, kind, durationSec: rec.duration_s });
+    const t = tickets().issue({ callUuid, userId: rec.user.id, kind, durationSec: rec.duration_s, sessionIat: req.user?.iat ?? null });
     res.set('Cache-Control', 'no-store');
     res.json({ url: `/api/recordings/${encodeURIComponent(callUuid.toLowerCase())}/${kind}?t=${encodeURIComponent(t)}` });
   };
@@ -66,6 +68,8 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
     if (!entry) return notFound(res);
     const rec = await loadRecordingFor(entry.userId, callUuid, { db, adminOnly: kind === 'download' });
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
+    // F-1a D3: a ticket from a session that ended (password reset after it was issued) no longer plays.
+    if (issuedBeforeCutoff(entry.sessionIat, rec.user.sessions_valid_after)) return notFound(res);
     const store = storage();
     if (unavailableFor(store, rec)) return storageUnavailable(res);
     // Opened once through the storage (path guard, no symlinks followed for local files);
@@ -242,7 +246,7 @@ export function makeGetUserQueues({ db = query } = {}) {
 }
 
 /** PUT /api/users/:id/queues { queueIds } — supervisors only (admins see every queue). */
-export function makePutUserQueues({ connect = () => pool.connect(), db = query, audit = writeAudit } = {}) {
+export function makePutUserQueues({ connect = () => pool.connect(), db = query, audit = writeAudit, revoke = revokeSockets } = {}) {
   return async function putUserQueues(req, res) {
     const id = userIdOf(req);
     if (!id) return res.status(404).json({ error: 'User not found' });
@@ -287,6 +291,7 @@ export function makePutUserQueues({ connect = () => pool.connect(), db = query, 
     if (JSON.stringify(names(before)) !== JSON.stringify(names(after))) {
       await audit({ ...staffActor(req), action: 'SUPERVISOR_QUEUES', entityType: 'user', entityId: u[0].username,
         oldValue: { queues: names(before) }, newValue: { queues: names(after) } });
+      revoke({ userId: id }, 'queues_changed');   // F-1a D3: live connection re-checks at once
     }
     res.json({ queueIds: after.map((r) => Number(r.id)).sort((a, b) => a - b) });
   };

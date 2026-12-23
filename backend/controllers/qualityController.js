@@ -1,5 +1,6 @@
 import * as qm from '../services/qmService.js';
 import { toCsv } from '../utils/csv.js';
+import { writeAudit } from '../services/auditService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // QM1 quality scoring — portal API (/api/quality, staff JWT; agent tokens are refused
@@ -57,6 +58,10 @@ export const exportReport = handler(async (u, req, res) => {
   const view = typeof name === 'string' && Object.hasOwn(qm.REPORT_VIEWS, name) ? qm.REPORT_VIEWS[name] : null;
   if (!view) throw new qm.QmError(400, 'view: agents, queues, weeks or questions', 'INVALID');
   const rep = await qm.qualityReport(u, req.query || {});
+  // P7 (F-1a): who exported what (view, period, row count). Never scores or comments.
+  await writeAudit({ actor: u.username, actorRole: u.role, action: 'REPORT_EXPORTED', entityType: 'report',
+    entityId: `quality-${name}`, newValue: { type: `quality-${name}`, format: 'csv', from: rep.range?.from ?? null,
+      to: rep.range?.to ?? null, rows: Array.isArray(rep[view.key]) ? rep[view.key].length : 0 } });
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="quality-${name}-${rep.range.from}-${rep.range.to}.csv"`);
   res.send(toCsv(view.columns, rep[view.key]));

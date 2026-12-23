@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Radio, Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react';
+import { Radio, Eye, EyeOff, LogIn, AlertCircle, Info } from 'lucide-react';
 import { Auth } from '../api/client.js';
 import { setToken } from '../hooks/useAuth.js';
+import { peekSessionNotice, clearSessionNotice, takeReturnPath } from '../lib/session.js';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -12,10 +13,14 @@ export default function Login() {
   const [showPw,   setShowPw]   = useState(false);
   const [error,    setError]    = useState('');
   const [loading,  setLoading]  = useState(false);
+  // F-1a P2: "Your session has ended" — shown once after the server ended the session.
+  const [notice,   setNotice]   = useState(() => peekSessionNotice());
+  useEffect(() => { clearSessionNotice(); }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setNotice('');
     if (!username.trim() || !password) {
       setError('Please enter your username and password.');
       return;
@@ -24,7 +29,7 @@ export default function Login() {
     try {
       const { token } = await Auth.login(username.trim().toLowerCase(), password);
       setToken(token);
-      navigate('/', { replace: true });
+      navigate(takeReturnPath(), { replace: true });   // back to the page the session ended on
     } catch (err) {
       const msg = err.response?.data?.error || err.message || 'Login failed.';
       setError(msg);
@@ -51,6 +56,14 @@ export default function Login() {
         {/* Card */}
         <div className="bg-panel-surface border border-panel-border rounded-2xl shadow-card-dark p-7">
           <p className="text-sm font-semibold text-ink-dim mb-5">Sign in to your account</p>
+
+          {/* Session ended (polite: it is information, not an error the user made) */}
+          {notice && !error && (
+            <div role="status" aria-live="polite" className="mb-5 flex items-start gap-2.5 rounded-lg bg-info/10 border border-info/25 px-3.5 py-3">
+              <Info size={15} className="text-info shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-sm text-ink leading-snug">{notice}</p>
+            </div>
+          )}
 
           {/* Error */}
           {error && (

@@ -90,3 +90,71 @@ describe('Activity log sentences (plain words, not field names)', () => {
     expect(describeActivity({})).toBe('Change');
   });
 });
+
+describe('F-1a P7 — new activity events in plain words, never secrets', () => {
+  it('portal sign-in and failed sign-in', () => {
+    expect(describeActivity({ action: 'SIGN_IN', entity_type: 'user', entity_id: 'zz-sup', new_value: { ip: '10.0.0.5' } }))
+      .toBe('Signed in from 10.0.0.5');
+    expect(describeActivity({ action: 'SIGN_IN', entity_id: 'zz-sup' })).toBe('Signed in');
+    expect(describeActivity({ action: 'SIGN_IN_FAILED', new_value: { username: 'zz-sup', reason: 'wrong_password', password: 'hunter2' } }))
+      .toBe('Sign-in failed for "zz-sup" (wrong password)');
+  });
+  it('agent desk sign-in and failed sign-in', () => {
+    expect(describeActivity({ action: 'AGENT_SIGN_IN', entity_id: 'zz1001@default' }))
+      .toBe('Agent zz1001@default signed in to the agent desk');
+    expect(describeActivity({ action: 'AGENT_SIGN_IN_FAILED', entity_id: 'zz1001@default', new_value: { reason: 'inactive', pin: '1234' } }))
+      .toBe('Agent desk sign-in failed for zz1001@default (inactive)');
+  });
+  it('report export with type, range and row count', () => {
+    expect(describeActivity({ action: 'REPORT_EXPORTED', entity_type: 'report',
+      new_value: { type: 'cdr', from: '2026-12-01T00:00:00Z', to: '2026-12-21', rows: 42 } }))
+      .toBe('Exported a report (call details (CDR)), 2026-12-01 to 2026-12-21, 42 rows');
+    expect(describeActivity({ action: 'REPORT_EXPORTED', new_value: { type: 'agent_daily', row_count: 1 } }))
+      .toBe('Exported a report (agent daily), 1 row');
+    expect(describeActivity({ action: 'REPORT_EXPORTED' })).toBe('Exported a report');
+  });
+  it('queue configuration applied to FreeSWITCH, with a failure shown', () => {
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED', entity_type: 'queue', result: 'ok' }))
+      .toBe('Applied queue configuration to FreeSWITCH');
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED', result: 'failed: reload refused' }))
+      .toBe('Could not apply queue configuration to FreeSWITCH (reload refused)');
+  });
+  it('config applied: reads the backend shape (result inside new_value)', () => {
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED', entity_type: 'queue', new_value: { result: 'ok', reloaded: true } }))
+      .toBe('Applied queue configuration to FreeSWITCH');
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED', entity_type: 'queue',
+      new_value: { result: 'failed', reloaded: false, reason: 'reload error', queues_not_live: ['sales@default'] } }))
+      .toBe('Could not apply queue configuration to FreeSWITCH (reload error) — queues not live: sales@default');
+    // Reloaded, but one queue did not come up: partly applied, not a failure sentence.
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED',
+      new_value: { result: 'failed', reloaded: true, queues_not_live: ['sales@default'] } }))
+      .toBe('Applied queue configuration to FreeSWITCH — some queues not live: sales@default');
+    // A bare 'error' reads as a server error.
+    expect(describeActivity({ action: 'QUEUE_CONFIG_APPLIED', new_value: { result: 'failed', reason: 'error' } }))
+      .toBe('Could not apply queue configuration to FreeSWITCH (server error)');
+  });
+  it('report exports use the type names the server writes', () => {
+    expect(describeActivity({ action: 'REPORT_EXPORTED', new_value: { type: 'quality-agents', rows: 3 } }))
+      .toBe('Exported a report (quality scores by agent), 3 rows');
+    expect(describeActivity({ action: 'REPORT_EXPORTED', new_value: { type: 'queue-performance' } }))
+      .toBe('Exported a report (queue performance)');
+  });
+  it('agent changed: only real changes, PIN and password never shown', () => {
+    const s = describeActivity({ action: 'AGENT_UPDATED', entity_id: 'zz1001@default',
+      old_value: { full_name: 'ZZ Test', pin: '1111', pin_hash: 'x', password: 'a', contact: '1001' },
+      new_value: { full_name: 'ZZ Test Two', pin: '2222', pin_hash: 'y', password: 'b', contact: '1001' } });
+    expect(s).toBe('Agent zz1001@default changed (full name: ZZ Test → ZZ Test Two)');
+    expect(s).not.toMatch(/1111|2222|pin|password/i);
+  });
+  it('agent state set, with what it was', () => {
+    expect(describeActivity({ action: 'AGENT_STATE_SET', entity_id: 'zz1001@default',
+      old_value: { state: 'Idle' }, new_value: { state: 'Waiting' } }))
+      .toBe('Agent zz1001@default state set to "Waiting" (was "Idle")');
+  });
+  it('the events that existed before keep their sentences', () => {
+    expect(describeActivity({ action: 'AGENT_CREATED', entity_id: 'zz1001@default' })).toBe('Agent zz1001@default added');
+    expect(describeActivity({ action: 'AGENT_DELETED', entity_id: 'zz1001@default' })).toBe('Agent zz1001@default removed');
+    expect(describeActivity({ action: 'AGENT_PIN_SET', entity_id: 'zz1001@default', new_value: { pin: '9999' } }))
+      .toBe('Agent zz1001@default: sign-in PIN changed');
+  });
+});

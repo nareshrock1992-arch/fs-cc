@@ -1,4 +1,7 @@
+import { isSessionEnded, markSessionEnded, sessionEndedError } from './session.js';
+
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const LOGIN_PATH = '/agent-desk/login';
 
 function authHeaders() {
   const token = localStorage.getItem('agent_token');
@@ -6,13 +9,27 @@ function authHeaders() {
 }
 
 async function request(method, path, body) {
+  const isLogin = path === LOGIN_PATH;
+  // F-1a (D3): once the session has ended, desk requests are not sent any more —
+  // no 401 loops from the polls. Only the sign-in request goes out.
+  if (!isLogin && isSessionEnded()) throw sessionEndedError();
+  const headers = { 'Content-Type': 'application/json', ...authHeaders() };
   const res = await fetch(`${API_BASE}${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   const data = await res.json().catch(() => ({ error: res.statusText }));
+  // F-1a (D3): a 401 on an authenticated desk call (never the sign-in itself) means
+  // the server ended this session: revoked, deactivated, PIN reset or expired. Older
+  // backends answer {error:'Invalid or expired token'} without a code — same meaning.
+  // A late answer for a token that is no longer the current one (the agent already
+  // signed in again) does not end the new session.
+  if (res.status === 401 && !isLogin && headers.Authorization) {
+    if (headers.Authorization === authHeaders().Authorization) markSessionEnded(data.code || 'session_expired');
+    throw sessionEndedError();
+  }
   if (!res.ok) {
     // Same message as before; status and server error code are attached so callers
     // can tell e.g. "browser phone not allowed" (403) from "too many requests" (429).

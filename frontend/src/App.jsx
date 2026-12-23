@@ -1,7 +1,8 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 // PERF-1: pages are loaded on demand (code splitting); Login and Layout stay in the main bundle.
 import { useAuth } from './hooks/useAuth.js';
+import { noteSessionEnded } from './lib/session.js';
 // UI Phase 1B: who may open which page lives in one table (lib/can.js ROUTE_ACCESS).
 import RequireAccess from './components/RequireAccess.jsx';
 
@@ -34,7 +35,11 @@ const EvaluationDetail = lazy(() => import('./pages/quality/EvaluationDetail.jsx
 const QualityReport = lazy(() => import('./pages/quality/QualityReport.jsx'));
 
 function ProtectedRoute({ children }) {
-  const { isAuth } = useAuth();
+  const { isAuth, expired } = useAuth();
+  const location = useLocation();
+  // F-1a P2: an expired sign-in found on page load gets the same "session ended" message
+  // and return-to-page as a 401 from the server.
+  if (expired) noteSessionEnded(location.pathname + location.search);
   return isAuth ? children : <Navigate to="/login" replace />;
 }
 

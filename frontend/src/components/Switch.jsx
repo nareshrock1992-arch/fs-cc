@@ -4,12 +4,12 @@ import { useId } from 'react';
  * Switch — an on/off control (role="switch"), keyboard accessible (Space / Enter via <button>).
  * `label` = visible text next to it (clicking it toggles too); `ariaLabel` when the text is elsewhere.
  */
-export default function Switch({ checked, onChange, label, ariaLabel, disabled = false }) {
+export default function Switch({ checked, onChange, label, ariaLabel, describedBy, disabled = false }) {
   const id = useId();
   const on = Boolean(checked);
   return (
     <span className="inline-flex items-center gap-2">
-      <button type="button" role="switch" id={id} aria-checked={on} aria-label={ariaLabel || label}
+      <button type="button" role="switch" id={id} aria-checked={on} aria-label={ariaLabel || label} aria-describedby={describedBy}
         disabled={disabled} onClick={() => onChange(!on)}
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors
           focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50 disabled:cursor-not-allowed

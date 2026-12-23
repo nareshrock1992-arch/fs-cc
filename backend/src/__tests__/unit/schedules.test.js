@@ -17,6 +17,13 @@ vi.mock('../../../services/auditService.js', () => ({
 }));
 vi.mock('../../../services/eslService.js', () => ({ checkQueueDrift: vi.fn(), eslApi: vi.fn(), eslBgapi: vi.fn(), cc: {} }));
 vi.mock('../../../utils/queueXml.js', () => ({ writeAndReloadXml: vi.fn(), generateCallcenterXml: vi.fn() }));
+// F-1a D3: requireAuth re-reads the user from the database on every request. These route
+// tests are about the permission guards, so the identity check accepts the token's user
+// (revocation itself is covered in f1aAccessAudit.test.js / routeAccessMatrix.test.js).
+vi.mock('../../../services/principalService.js', () => ({
+  checkStaff: async (d) => ({ ok: true, user: { id: d.id, username: d.username, role: d.role, permissions: d.permissions ?? [], iat: d.iat, exp: d.exp } }),
+  checkAgent: async (d) => ({ ok: true, agent: { agentId: d.agentId, fullName: d.fullName } }),
+}));
 
 import express from 'express';
 import jwt from 'jsonwebtoken';

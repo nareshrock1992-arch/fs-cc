@@ -21,11 +21,13 @@ const perms = (arr) => list((arr || []).map((p) => PERMISSION_WORDS[p] || p));
 
 // Bookkeeping columns that change on every save and mean nothing to an admin.
 const IGNORED_FIELDS = new Set(['id', 'created_at', 'updated_at', 'updated_by', 'created_by']);
+// Never shown, even if a server ever sent one (PINs, passwords, hashes, tokens).
+const SECRET_FIELD = /(^|_)(pin|password|passwd|secret|token|hash)(_|$)/i;
 
 function diffFields(oldV, newV) {
   if (!oldV || !newV) return '';
   const changes = Object.keys(newV)
-    .filter((k) => !IGNORED_FIELDS.has(k) && JSON.stringify(oldV[k]) !== JSON.stringify(newV[k]))
+    .filter((k) => !IGNORED_FIELDS.has(k) && !SECRET_FIELD.test(k) && JSON.stringify(oldV[k]) !== JSON.stringify(newV[k]))
     .map((k) => `${k.replace(/_/g, ' ')}: ${oldV[k] ?? '—'} → ${newV[k] ?? '—'}`);
   return changes.length ? ` (${changes.join('; ')})` : '';
 }
@@ -51,7 +53,7 @@ const shown = (fmt, v) => (v == null ? '—' : fmt(v));
 /** "call distribution: Ring All → Top Down (by tier); service level target: 20 s → 30 s" */
 function queueDiff(oldV = {}, newV = {}) {
   // Known fields in the page's words first, then any other setting (FreeSWITCH options) by its name.
-  const keys = [...Object.keys(QUEUE_FIELD_WORDS), ...Object.keys(newV).filter((k) => !(k in QUEUE_FIELD_WORDS) && !IGNORED_FIELDS.has(k))];
+  const keys = [...Object.keys(QUEUE_FIELD_WORDS), ...Object.keys(newV).filter((k) => !(k in QUEUE_FIELD_WORDS) && !IGNORED_FIELDS.has(k) && !SECRET_FIELD.test(k))];
   const plain = [(k) => k.replace(/_/g, ' '), (v) => (typeof v === 'boolean' ? onOff(v) : v)];
   const parts = keys
     .filter((k) => k in newV && JSON.stringify(oldV[k]) !== JSON.stringify(newV[k]))
@@ -67,7 +69,59 @@ const queueName = (r) => {
 };
 const tier = (v) => (v ? `level ${v.level ?? '—'}, position ${v.position ?? '—'}` : '');
 
+// F-1a P7: sign-in, export and FreeSWITCH-apply events.
+const words = (v) => String(v).replace(/[_-]+/g, ' ').trim();
+const fromIp = (r) => (r.new_value?.ip || r.ip ? ` from ${r.new_value?.ip || r.ip}` : '');
+const because = (r) => {
+  const why = r.new_value?.reason || (r.result && r.result !== 'failed' ? r.result : '');
+  return why ? ` (${words(why)})` : '';
+};
+// 'error' alone says nothing to an admin: show it as "server error".
+const reasonWords = (s) => (/^error$/i.test(String(s).trim()) ? 'server error' : words(s));
+function configApplied(r) {
+  const res = r.new_value?.result || r.result;
+  if (!res || /^(ok|success|applied)$/i.test(res)) return 'Applied queue configuration to FreeSWITCH';
+  const notLive = Array.isArray(r.new_value?.queues_not_live) ? r.new_value.queues_not_live : [];
+  // Older rows kept the reason in `result` itself ("failed: reload refused").
+  const reason = r.new_value?.reason || String(res).replace(/^failed:?\s*/i, '');
+  // Written and reloaded, only some queues not live = partly applied.
+  if (r.new_value?.reloaded === true && !r.new_value?.reason && notLive.length) {
+    return `Applied queue configuration to FreeSWITCH — some queues not live: ${notLive.join(', ')}`;
+  }
+  const why = reason ? ` (${reasonWords(reason)})` : '';
+  const nl = notLive.length ? ` — queues not live: ${notLive.join(', ')}` : '';
+  return `Could not apply queue configuration to FreeSWITCH${why}${nl}`;
+}
+// Keyed by the report types the server writes (reportsController / qualityController).
+const REPORT_WORDS = {
+  'queue-performance': 'queue performance', 'agent-performance': 'agent performance',
+  'call-volume': 'call volume', cdr: 'call details (CDR)',
+  'call-history': 'call history', 'break-history': 'break history',
+  'ivr-paths': 'IVR paths', 'call-reasons': 'call reasons',
+  'quality-agents': 'quality scores by agent', 'quality-queues': 'quality scores by queue',
+  'quality-weeks': 'quality scores by week', 'quality-questions': 'weakest quality questions',
+};
+const day = (v) => String(v).slice(0, 10);
+function exported(r) {
+  const v = r.new_value || {};
+  const type = v.type || v.report || r.entity_id;
+  const what = type ? ` (${REPORT_WORDS[type] || words(type)})` : '';
+  const range = v.from && v.to ? `, ${day(v.from)} to ${day(v.to)}` : v.from ? `, from ${day(v.from)}` : '';
+  const n = v.rows ?? v.row_count;
+  const rows = n != null ? `, ${n} ${Number(n) === 1 ? 'row' : 'rows'}` : '';
+  return `Exported a report${what}${range}${rows}`;
+}
+const signInName = (r) => r.new_value?.username || r.new_value?.agent_id || r.entity_id;
+
 const SENTENCES = {
+  SIGN_IN:              (r) => `Signed in${fromIp(r)}`,
+  SIGN_IN_FAILED:       (r) => `Sign-in failed${signInName(r) ? ` for ${q(signInName(r))}` : ''}${because(r)}${fromIp(r)}`,
+  AGENT_SIGN_IN:        (r) => `Agent ${signInName(r)} signed in to the agent desk${fromIp(r)}`,
+  AGENT_SIGN_IN_FAILED: (r) => `Agent desk sign-in failed${signInName(r) ? ` for ${signInName(r)}` : ''}${because(r)}${fromIp(r)}`,
+  REPORT_EXPORTED:      exported,
+  QUEUE_CONFIG_APPLIED: configApplied,
+  AGENT_UPDATED:        (r) => `Agent ${r.entity_id} changed${diffFields(r.old_value, r.new_value)}`,
+  AGENT_STATE_SET:      (r) => `Agent ${r.entity_id} state set to ${q(r.new_value?.state)}${r.old_value?.state ? ` (was ${q(r.old_value.state)})` : ''}`,
   AGENT_CREATED:        (r) => `Agent ${r.entity_id} added`,
   AGENT_DELETED:        (r) => `Agent ${r.entity_id} removed`,
   AGENT_STATUS_SET:     (r) => `Agent ${r.entity_id} set to ${r.new_value?.status}${r.old_value?.status ? ` (was ${r.old_value.status})` : ''}`,

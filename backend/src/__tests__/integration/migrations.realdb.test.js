@@ -259,4 +259,76 @@ d('fs-cc migrations on a real database', () => {
     const rows = await q(`SELECT queue_sla_threshold FROM queue_history WHERE queue_name = 'ops4_q@test'`);
     expect(rows[0].queue_sla_threshold).toBe(25);
   });
+  // ── F-1a ──────────────────────────────────────────────────────────────────
+  it('F-1a 027 sessions_valid_after: nullable timestamptz on users and agents; re-running is harmless', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const sql = fs.readFileSync(path.resolve(import.meta.dirname, '../../../db/migrations/027_sessions_valid_after.sql'), 'utf8');
+    await pool.query(sql); await pool.query(sql);
+    const cols = await q(`SELECT table_name, data_type, is_nullable, column_default FROM information_schema.columns
+                           WHERE column_name = 'sessions_valid_after' ORDER BY table_name`);
+    expect(cols).toEqual([
+      { table_name: 'agents', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
+      { table_name: 'users', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
+    ]);
+  });
+
+  it('F-1a P4: two parallel demotions of the last two admins → exactly one succeeds (row locks)', async () => {
+    const { UPDATE_USER_SQL, DELETE_USER_SQL } = await import('../../../controllers/usersController.js');
+    const saved = await q(`SELECT id FROM users WHERE role = 'admin'`);
+    await q(`UPDATE users SET role = 'supervisor' WHERE role = 'admin'`);
+    const [a, b] = await Promise.all(['f1a_adm_a', 'f1a_adm_b'].map(async (u) => (await q(
+      `INSERT INTO users (username, password_hash, role) VALUES ($1, 'x', 'admin')
+       ON CONFLICT (username) DO UPDATE SET role = 'admin' RETURNING id`, [u]))[0].id));
+    const c1 = await pool.connect(); const c2 = await pool.connect();
+    try {
+      await c1.query('BEGIN'); await c2.query('BEGIN');
+      const r1 = await c1.query(UPDATE_USER_SQL, ['f1a_adm_a', 'supervisor', a]);
+      expect(r1.rowCount).toBe(1);
+      let settled = false;
+      const p2 = c2.query(UPDATE_USER_SQL, ['f1a_adm_b', 'supervisor', b]).finally(() => { settled = true; });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(settled).toBe(false);                 // waits for the first statement's locks
+      await c1.query('COMMIT');
+      expect((await p2).rowCount).toBe(0);         // re-counted after the wait: B is the last admin
+      await c2.query('COMMIT');
+      expect(await q(`SELECT username FROM users WHERE role = 'admin'`)).toEqual([{ username: 'f1a_adm_b' }]);
+      // delete is guarded the same way
+      expect((await pool.query(DELETE_USER_SQL, [b])).rowCount).toBe(0);
+      // and with a second admin it works
+      await q(`UPDATE users SET role = 'admin' WHERE id = $1`, [a]);
+      expect((await pool.query(UPDATE_USER_SQL, ['f1a_adm_a', 'supervisor', a])).rowCount).toBe(1);
+    } finally {
+      await c1.query('ROLLBACK').catch(() => {}); await c2.query('ROLLBACK').catch(() => {});
+      c1.release(); c2.release();
+      await q(`DELETE FROM users WHERE username IN ('f1a_adm_a', 'f1a_adm_b')`);
+      await q(`UPDATE users SET role = 'admin' WHERE id = ANY($1::int[])`, [saved.map((r) => r.id)]);
+    }
+  });
+
+  it('F-1a D3: password reset writes a whole-second cut-off; an own reset ends older sessions and returns a working token', async () => {
+    const users = await import('../../../controllers/usersController.js');
+    const { checkStaff } = await import('../../../services/principalService.js');
+    const id = (await q(`INSERT INTO users (username, password_hash, role) VALUES ('f1a_reset', 'x', 'supervisor') RETURNING id`))[0].id;
+    try {
+      const res = { status() { return this; }, json(b) { this.body = b; return this; } };
+      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, user: { id: 1, username: 'admin', role: 'admin', iat: 1 } }, res);
+      expect(res.body).toEqual({ ok: true });
+      const [{ cut }] = await q(`SELECT extract(epoch FROM sessions_valid_after)::numeric AS cut FROM users WHERE id = $1`, [id]);
+      expect(Number(cut) % 1).toBe(0);
+      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut) - 5 })).ok).toBe(false);
+      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut) })).ok).toBe(true);
+      // own reset: every older session ends; the fresh token in the answer is accepted
+      const iat = Math.floor(Date.now() / 1000) - 100;
+      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, user: { id, username: 'f1a_reset', role: 'supervisor', iat } }, res);
+      const [{ own }] = await q(`SELECT extract(epoch FROM sessions_valid_after)::bigint AS own FROM users WHERE id = $1`, [id]);
+      expect(Number(own)).toBeGreaterThan(iat);
+      expect((await checkStaff({ id, role: 'supervisor', iat })).ok).toBe(false);
+      const jwt = (await import('jsonwebtoken')).default;
+      const { JWT_SECRET } = await import('../../../middleware/auth.js');
+      expect((await checkStaff(jwt.verify(res.body.token, JWT_SECRET))).ok).toBe(true);
+    } finally {
+      await q(`DELETE FROM users WHERE id = $1`, [id]);
+    }
+  });
 });
