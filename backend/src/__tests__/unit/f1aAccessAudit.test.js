@@ -471,7 +471,7 @@ describe('P7 activity log', () => {
 
   it('AGENT_STATE_SET (admin) with old → new state; AGENT_STATUS_SET unchanged', async () => {
     h.impl = (sql) => (/^SELECT state FROM agents/.test(sql) ? { rows: [{ state: 'Waiting' }] }
-      : /^SELECT status FROM agents/.test(sql) ? { rows: [{ status: 'Available' }] } : { rows: [] });
+      : /^SELECT status, active FROM agents/.test(sql) ? { rows: [{ status: 'Available', active: true }] } : { rows: [] });
     await agents.setAgentState({ params: { agentId: 'a1' }, body: { state: 'Receiving' }, user: admin }, res());
     expect(audits()[0]).toEqual({ actor: 'admin', actorRole: 'admin', action: 'AGENT_STATE_SET', entityType: 'agent', entityId: 'a1',
       oldValue: { state: 'Waiting' }, newValue: { state: 'Receiving' } });

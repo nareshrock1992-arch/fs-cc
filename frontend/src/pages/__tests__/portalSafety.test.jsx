@@ -146,6 +146,19 @@ describe('B2 — agent state changes are confirmed first', () => {
       expect(Agents.setStatus).toHaveBeenCalledWith('a1', 'Logged Out');
     });
 
+    it('a refused change shows the server\'s words, not the raw HTTP error (switched-off agent, 409)', async () => {
+      const err = Object.assign(new Error('Request failed with status code 409'),
+        { response: { status: 409, data: { error: 'This agent is switched off. Switch the agent on in Edit Agent first.', code: 'agent_switched_off' } } });
+      Agents.setStatus.mockRejectedValueOnce(err);
+      await mount(LiveOperations);
+      await choose(host.querySelector('select[aria-label="Set state for Ann Lee"]'), 'On Break');
+      await click(byText('Set to On break', dialog()));
+      await flush();
+      const msg = host.querySelector('[data-testid="action-error"]')?.textContent || '';
+      expect(msg).toContain('Status change failed: This agent is switched off. Switch the agent on in Edit Agent first.');
+      expect(msg).not.toContain('status code 409');
+    });
+
     it('drawer: Esc closes the dialog only (the drawer stays), and nothing is sent', async () => {
       await mount(LiveOperations);
       await click(host.querySelector('button[aria-label="Details of Ann Lee"]'));
@@ -186,6 +199,26 @@ describe('B2 — agent state changes are confirmed first', () => {
     await click(byText('Set to On break', dialog()));
     expect(Agents.setStatus).toHaveBeenCalledTimes(1);
     expect(Agents.setStatus).toHaveBeenCalledWith('a1', 'On Break');
+  });
+
+  it('Live Agents page: a refused change shows the server\'s words and the next refresh does not clear it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    Agents.setStatus.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 409'),
+      { response: { status: 409, data: { error: 'This agent is switched off. Switch the agent on in Edit Agent first.' } } }));
+    await mount(LiveAgents);
+    await choose(host.querySelector('tbody select'), 'Available');
+    await click(byText('Set to Available', dialog()));
+    await flush();
+    const msg = () => host.querySelector('[data-testid="action-error"]')?.textContent || '';
+    expect(msg()).toContain('Status change failed: This agent is switched off. Switch the agent on in Edit Agent first.');
+    expect(msg()).not.toContain('status code 409');
+    expect(host.querySelector('[data-testid="action-error"]').getAttribute('role')).toBe('alert');
+    // The debounced refresh (400 ms) and the 6 s poll both succeed: the message stays.
+    await act(async () => { vi.advanceTimersByTime(7000); }); await flush();
+    expect(msg()).toContain('This agent is switched off');
+    await click(host.querySelector('button[aria-label="Dismiss this message"]'));
+    expect(msg()).toBe('');
+    vi.useRealTimers();
   });
 
   it('Live Agents page: Cancel sends nothing; Confirm sends the same call once', async () => {

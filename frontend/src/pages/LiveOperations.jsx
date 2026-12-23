@@ -888,7 +888,7 @@ Use this only when the call is stuck. Everyone on the call is disconnected.`)) r
   const setStatus = useCallback(async (agentId, status) => {
     setActionError(null);
     try { await AgentsApi.setStatus(agentId, status); }
-    catch (err) { setActionError(`Status change failed: ${err.message}`); }
+    catch (err) { setActionError(`Status change failed: ${err.response?.data?.error || err.message}`); }
     finally { scheduleRefresh(); }
   }, [scheduleRefresh]);
   // Choosing a state in a row or the drawer only asks; the change is sent after Confirm.
