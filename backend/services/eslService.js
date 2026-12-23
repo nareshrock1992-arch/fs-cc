@@ -692,7 +692,60 @@ async function reaperCycle() {
   }
 }
 
-async function syncActiveCalls() {
+// mod_callcenter member state of a caller who hung up ('Abandoned'); the position
+// announcer likewise only counts state 'Waiting'.
+const isAbandonedMember = (m) => String(m?.state || '').toLowerCase() === 'abandoned';
+
+// A caller who hung up stays in FreeSWITCH's member list (state Abandoned) until the
+// queue's discard-abandoned-after time (per queue; default 60 s). That call is over, so
+// the start-up sync records it as abandoned, never as waiting:
+//   - no row yet (the caller came and left while the backend was down) → a finished
+//     abandoned row;
+//   - an open row (the hang-up was missed while the backend was down) → closed as
+//     abandoned, and its open agent offer marked missed, like member-queue-end does;
+//   - a finished row → left exactly as it is. (Lab 2026-12-23: call 4d7f63cb was turned
+//     back into 'waiting' by a backend restart inside that window.)
+// Returns true when a row was written.
+async function recordCallerWhoLeft(m, queueName) {
+  const ccUuid = (m.uuid || '').slice(0, 64);
+  if (!ccUuid) return false;
+  const joinedEpoch  = parseInt(m.joined_epoch)    || 0;
+  const leftEpoch    = parseInt(m.abandoned_epoch) || 0;
+  const queueEnterTs = joinedEpoch ? new Date(joinedEpoch * 1000).toISOString() : null;
+  // Both epochs come from FreeSWITCH's clock, so the wait is right even when that
+  // clock is not in step with the backend's.
+  const waitSec = joinedEpoch && leftEpoch >= joinedEpoch ? leftEpoch - joinedEpoch : null;
+  const { rows } = await query(
+    `INSERT INTO calls
+       (call_uuid, ani, dnis, vdn, queue_name, queue_enter_time,
+        end_time, wait_seconds, abandoned, disposition)
+     VALUES ($1,$2,'',$3,$4,$5, now(), $6, true, 'abandoned')
+     ON CONFLICT (call_uuid) DO UPDATE SET
+       end_time     = now(),
+       wait_seconds = CASE
+         WHEN calls.wait_seconds IS NOT NULL THEN calls.wait_seconds
+         WHEN calls.agent_answer_time IS NOT NULL AND calls.queue_enter_time IS NOT NULL
+           THEN GREATEST(EXTRACT(EPOCH FROM (calls.agent_answer_time - calls.queue_enter_time))::INT, 0)
+         ELSE COALESCE($6, GREATEST(EXTRACT(EPOCH FROM (now() - calls.queue_enter_time))::INT, 0))
+       END,
+       talk_seconds = CASE WHEN calls.agent_answer_time IS NOT NULL AND calls.talk_seconds IS NULL
+                           THEN EXTRACT(EPOCH FROM (now() - calls.agent_answer_time))::INT
+                           ELSE calls.talk_seconds END,
+       abandoned    = CASE WHEN calls.agent_answer_time IS NULL THEN true ELSE calls.abandoned END,
+       disposition  = CASE WHEN calls.agent_answer_time IS NULL AND calls.disposition = 'waiting'
+                           THEN 'abandoned' ELSE calls.disposition END
+     WHERE calls.end_time IS NULL
+     RETURNING call_uuid`,
+    [ccUuid, (m.cid_number || '').slice(0, 64), (m.session_uuid || '').slice(0, 64) || null,
+     queueName, queueEnterTs, waitSec]
+  );
+  if (!rows[0]) return false;
+  await finaliseAgentHistoryMissed(ccUuid);
+  return true;
+}
+
+// Runs on every ESL (re)connect from the start-up sequence below; exported for tests.
+export async function syncActiveCalls() {
   console.log('[esl] ► syncActiveCalls: importing in-progress calls …');
 
   // ── Step 1: Find what FreeSWITCH considers active ──────────────────────────
@@ -715,8 +768,15 @@ async function syncActiveCalls() {
 
   // ── Step 3: Upsert active members into the calls table ────────────────────
   let imported = 0;
+  let recordedLeft = 0;
   for (const [queueName, members] of Object.entries(membersByQueue)) {
     for (const m of members) {
+      // A caller who already left is not an in-progress call (see recordCallerWhoLeft).
+      if (isAbandonedMember(m)) {
+        try { if (await recordCallerWhoLeft(m, queueName)) recordedLeft++; }
+        catch (err) { console.error('[esl] syncActiveCalls caller who left:', err.message); }
+        continue;
+      }
       const ccUuid   = (m.uuid             || '').slice(0, 64);
       const chanUuid = (m.session_uuid || m.uuid || '').slice(0, 64);
       if (!ccUuid) continue;
@@ -736,7 +796,7 @@ async function syncActiveCalls() {
       const agentId      = m.serving_agent || null;
 
       try {
-        await query(
+        const res = await query(
           `INSERT INTO calls
              (call_uuid, ani, dnis, vdn, queue_name, agent_id,
               queue_enter_time, agent_answer_time, disposition)
@@ -748,15 +808,18 @@ async function syncActiveCalls() {
              -- authoritative value set by bridge-agent-start with sync data.
              agent_answer_time = COALESCE(calls.agent_answer_time, $8),
              -- Never downgrade an already-answered call back to 'waiting'.
-             disposition       = CASE WHEN calls.disposition = 'answered' THEN 'answered' ELSE $9 END`,
+             disposition       = CASE WHEN calls.disposition = 'answered' THEN 'answered' ELSE $9 END
+           -- A call that has ended keeps its outcome, whatever FreeSWITCH still lists.
+           WHERE calls.end_time IS NULL`,
           [ccUuid, (m.cid_number || '').slice(0, 64), '', chanUuid, queueName, agentId,
            queueEnterTs, answerTs, answerTs ? 'answered' : 'waiting']
         );
-        imported++;
+        if (res?.rowCount) imported++;   // 0 when the row had already ended (left as is)
       } catch (err) { console.error(`[esl] syncActiveCalls upsert:`, err.message); }
     }
   }
-  console.log(`[esl] ✓ imported ${imported} active calls`);
+  console.log(`[esl] ✓ imported ${imported} active calls` +
+    (recordedLeft ? `; recorded ${recordedLeft} caller(s) who already left as abandoned` : ''));
 }
 
 async function syncAgentStates() {
