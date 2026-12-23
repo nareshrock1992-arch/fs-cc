@@ -167,7 +167,7 @@ export default function LiveAgents() {
   // ── Supervisor action: force status (reuses existing RBAC-guarded endpoint) ──
   const setStatus = useCallback(async (agentId, status) => {
     try { await AgentsApi.setStatus(agentId, status); }
-    catch (err) { setError(`Status change failed: ${err.message}`); }
+    catch (err) { setError(`Status change failed: ${err.response?.data?.error || err.message}`); }
     finally { scheduleRefresh(); } // let the existing socket events + refresh propagate truth
   }, [scheduleRefresh]);
   // Choosing a state only asks; the change is sent after Confirm.
