@@ -2,6 +2,18 @@
 
 One visual language for every admin page. Source of truth: `frontend/src/index.css` (CSS variables + component classes) and `frontend/tailwind.config.js` (token names). Light and dark themes switch by changing the variables only.
 
+## 0. FS Platform look (permanent direction, owner 2026-12-25)
+The FS Platform UI prototype is the permanent visual direction for FS-CC and FS-ENRS screens. Full reference:
+`FS-ENGINEERING/FS_PLATFORM_UI_DESIGN_REFERENCE.md` (shared engineering docs, outside this repo); frozen prototype and
+screenshot in `FS-ENGINEERING/references/fs-platform-ui-prototype/`. This file's tokens and components remain the way to
+build it in fs-cc (brand `#2563EB` already matches).
+- Same shell in both products: top bar (FS Platform logo, global search, tenant selector, user menu, theme), collapsible
+  left menu with module groups, cards on a grey page; 1 px hairlines, 6 px radius, no glow or heavy shadows.
+- Ownership unchanged: FS-CC owns queues, agents, supervisor controls, campaigns, the agent desktop and softphone;
+  FS-ENRS owns PBX, gateways, trunks, routes, dialplan, IVR and Emergency. No feature moves between products.
+- Future: one entry URL, single sign-on and shared navigation/tenant context — direction only, not approved to build.
+- Major change to an accepted screen: mockup first, owner approval, then build. Never copy prototype sample data.
+
 ## 1. Colour tokens — never hard-code greys
 | Use | Class | Do NOT use |
 |---|---|---|
