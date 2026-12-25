@@ -23,6 +23,11 @@ const eslService = { _reaperTimer: null };
 let conn         = null;
 let connected    = false;
 let reconnecting = false;  // guard: prevents duplicate retry loops
+// False from each (re)connect until the start-up sync has closed the calls that ended while the
+// backend could not see FreeSWITCH (with their unseen times unknown). Until then the 30 s reaper
+// leaves calls alone: mod_callcenter may not answer yet, and what it would close are those calls.
+let startupSynced = false;
+let startupGen    = 0;     // the connection whose start-up may set startupSynced
 
 export function isConnected() { return connected; }
 
@@ -106,6 +111,8 @@ function connectESLNow() {
   console.log(`[ESL] Connecting to FreeSWITCH at ${FS_ESL_HOST}:${FS_ESL_PORT} …`);
   conn = new esl.Connection(FS_ESL_HOST, FS_ESL_PORT, FS_ESL_PASSWORD, async () => {
     connected = true;
+    startupSynced = false;
+    const gen = ++startupGen;
     _reconnectAttempts = 0;  // reset counter on successful connect
     console.log(`[ESL] Connected to FreeSWITCH at ${FS_ESL_HOST}:${FS_ESL_PORT}`);
     ccEvents.emit('esl:status', { connected: true });
@@ -123,7 +130,7 @@ function connectESLNow() {
     // Short pause to let the ESL handshake settle, then wait for
     // mod_callcenter to be ready before pushing DB state.
     await delay(500);
-    runStartupSequence().catch(e =>
+    runStartupSequence(gen).catch(e =>
       console.error('[ESL] Startup sequence error:', e.message)
     );
   });
@@ -132,6 +139,7 @@ function connectESLNow() {
   // Without this retry, the reconnect loop dies after the first failed attempt.
   conn.on('error', err => {
     console.error('[ESL] Connection error:', err.message || err);
+    startupSynced = false;
     if (connected) {
       // Treat a mid-session error as a disconnect
       connected = false;
@@ -142,6 +150,7 @@ function connectESLNow() {
   });
 
   conn.on('esl::end', () => {
+    startupSynced = false;
     if (connected) {
       connected = false;
       ccEvents.emit('esl:status', { connected: false });
@@ -614,9 +623,36 @@ async function getActiveFsUuids() {
   return { activeMemberUuids, activeChannelVdns };
 }
 
+// A call that the backend closes without having seen it end (clean-up after a restart, a lost
+// FreeSWITCH connection, or a member list read at start-up) ended at an unknown time while the
+// backend was not watching. "now" would charge the whole outage to the call (lab: a call left
+// open across a 35 h shutdown showed 35 h of wait and agent ring). So the times that depend on
+// the end stay unknown (NULL): the wait of a call nobody answered, the talk of an answered call,
+// the open agent ring. Reports skip unknown times; counts and outcomes are unchanged.
+// The agent's offer is still closed as missed; its earlier, finished rings are kept.
+async function closeOffersEndUnknown(callUuid) {
+  if (!callUuid) return;
+  try {
+    await query(
+      `UPDATE agent_history
+         SET missed   = true,
+             ring_end = COALESCE(ring_end, now())
+       WHERE call_uuid  = $1
+         AND missed     = false
+         AND talk_start IS NULL`,
+      [callUuid]
+    );
+  } catch (err) {
+    console.error('[esl] closeOffersEndUnknown:', err.message);
+  }
+}
+
 // Closed ghost calls — cross references BOTH the CC member UUID and the channel VDN
 // so that bridged (answered) calls are not mistakenly reaped.
-async function closeGhostCallsEnhanced(minAgeSeconds = 10) {
+// endUnknown: the run right after a (re)connect, when calls may have ended at any time while the
+// backend was not watching (see closeOffersEndUnknown). The 30 s run while connected sees a
+// missed hang-up within ~40 s, so "now" stays close enough there. Exported for tests.
+export async function closeGhostCallsEnhanced(minAgeSeconds = 10, { endUnknown = false } = {}) {
   const { activeMemberUuids, activeChannelVdns } = await getActiveFsUuids();
   const memberList  = Array.from(activeMemberUuids);
   const channelList = Array.from(activeChannelVdns);
@@ -628,9 +664,10 @@ async function closeGhostCallsEnhanced(minAgeSeconds = 10) {
        disposition  = CASE WHEN agent_answer_time IS NULL AND disposition = 'waiting'
                            THEN 'abandoned' ELSE disposition END,
        wait_seconds = CASE WHEN queue_enter_time IS NOT NULL AND wait_seconds IS NULL
+                            AND (agent_answer_time IS NOT NULL OR NOT $4::boolean)
                            THEN GREATEST(EXTRACT(EPOCH FROM (COALESCE(agent_answer_time, now()) - queue_enter_time))::INT, 0)
                            ELSE wait_seconds END,
-       talk_seconds = CASE WHEN agent_answer_time IS NOT NULL AND talk_seconds IS NULL
+       talk_seconds = CASE WHEN agent_answer_time IS NOT NULL AND talk_seconds IS NULL AND NOT $4::boolean
                            THEN EXTRACT(EPOCH FROM (now() - agent_answer_time))::INT
                            ELSE talk_seconds END
      WHERE end_time IS NULL
@@ -643,7 +680,8 @@ async function closeGhostCallsEnhanced(minAgeSeconds = 10) {
     [
       memberList.length  > 0 ? memberList  : null,
       channelList.length > 0 ? channelList : null,
-      minAgeSeconds
+      minAgeSeconds,
+      endUnknown === true
     ]
   );
   if (rowCount > 0) {
@@ -656,25 +694,28 @@ async function closeGhostCallsEnhanced(minAgeSeconds = 10) {
   // WHERE missed=false AND talk_start IS NULL guard means answered/bridged rows
   // are never marked missed, and repeat reaper passes are safe (no-op).
   for (const r of rows) {
-    if (!r.agent_answer_time) await finaliseAgentHistoryMissed(r.call_uuid);
+    if (r.agent_answer_time) continue;
+    if (endUnknown) await closeOffersEndUnknown(r.call_uuid);
+    else await finaliseAgentHistoryMissed(r.call_uuid);
   }
 }
 
 // Periodic reaper — runs every 30 s while ESL is connected.
 // Uses FreeSWITCH member list to identify truly active calls.
-// Falls back to a conservative time-based sweep (30 min) when ESL is down.
-async function reaperCycle() {
+// Falls back to a conservative time-based sweep (30 min) when ESL is down. Exported for tests.
+export async function reaperCycle() {
   try {
     if (connected) {
-      await closeGhostCallsEnhanced(10);
+      if (startupSynced) await closeGhostCallsEnhanced(10);   // else: the start-up sync is still to come
     } else {
-      // ESL offline — only close calls that have been waiting >30 min (safe fallback)
+      // ESL offline — only close calls that have been waiting >30 min (safe fallback).
+      // The backend cannot see when they ended, so their wait stays unknown (NULL), not "now".
       const { rows: reaped } = await query(
         `UPDATE calls SET
            end_time     = now(),
            abandoned    = true,
            disposition  = 'abandoned',
-           wait_seconds = EXTRACT(EPOCH FROM (now() - queue_enter_time))::INT
+           wait_seconds = NULL
          WHERE end_time IS NULL
            AND agent_answer_time IS NULL
            AND queue_enter_time < now() - interval '30 minutes'
@@ -682,9 +723,9 @@ async function reaperCycle() {
       );
       // Keep agent_history consistent with the abandonment the reaper just wrote.
       // All these rows have agent_answer_time IS NULL (per the WHERE); the helper
-      // is idempotent and only touches un-answered, not-yet-missed offering rows.
+      // only touches un-answered, not-yet-missed offering rows, and leaves the open ring unknown.
       for (const r of reaped) {
-        await finaliseAgentHistoryMissed(r.call_uuid);
+        await closeOffersEndUnknown(r.call_uuid);
       }
     }
   } catch (err) {
@@ -702,7 +743,8 @@ const isAbandonedMember = (m) => String(m?.state || '').toLowerCase() === 'aband
 //   - no row yet (the caller came and left while the backend was down) → a finished
 //     abandoned row;
 //   - an open row (the hang-up was missed while the backend was down) → closed as
-//     abandoned, and its open agent offer marked missed, like member-queue-end does;
+//     abandoned, and its open agent offer marked missed, like member-queue-end does
+//     (times that depend on the unseen end stay unknown, see closeOffersEndUnknown);
 //   - a finished row → left exactly as it is. (Lab 2026-12-23: call 4d7f63cb was turned
 //     back into 'waiting' by a backend restart inside that window.)
 // Returns true when a row was written.
@@ -722,15 +764,14 @@ async function recordCallerWhoLeft(m, queueName) {
      VALUES ($1,$2,'',$3,$4,$5, now(), $6, true, 'abandoned')
      ON CONFLICT (call_uuid) DO UPDATE SET
        end_time     = now(),
+       -- The caller left while the backend was not watching: the wait comes from FreeSWITCH's
+       -- epochs or stays unknown; an answered call's talk stays unknown (closeOffersEndUnknown).
        wait_seconds = CASE
          WHEN calls.wait_seconds IS NOT NULL THEN calls.wait_seconds
          WHEN calls.agent_answer_time IS NOT NULL AND calls.queue_enter_time IS NOT NULL
            THEN GREATEST(EXTRACT(EPOCH FROM (calls.agent_answer_time - calls.queue_enter_time))::INT, 0)
-         ELSE COALESCE($6, GREATEST(EXTRACT(EPOCH FROM (now() - calls.queue_enter_time))::INT, 0))
+         ELSE $6
        END,
-       talk_seconds = CASE WHEN calls.agent_answer_time IS NOT NULL AND calls.talk_seconds IS NULL
-                           THEN EXTRACT(EPOCH FROM (now() - calls.agent_answer_time))::INT
-                           ELSE calls.talk_seconds END,
        abandoned    = CASE WHEN calls.agent_answer_time IS NULL THEN true ELSE calls.abandoned END,
        disposition  = CASE WHEN calls.agent_answer_time IS NULL AND calls.disposition = 'waiting'
                            THEN 'abandoned' ELSE calls.disposition END
@@ -740,7 +781,7 @@ async function recordCallerWhoLeft(m, queueName) {
      queueName, queueEnterTs, waitSec]
   );
   if (!rows[0]) return false;
-  await finaliseAgentHistoryMissed(ccUuid);
+  await closeOffersEndUnknown(ccUuid);
   return true;
 }
 
@@ -763,8 +804,9 @@ export async function syncActiveCalls() {
 
   // ── Step 2: Close ghost calls (open in DB but not active in FS) ───────────
   // Enhanced version checks BOTH CC member UUIDs and bridged channel UUIDs so
-  // answered calls are never falsely reaped.
-  await closeGhostCallsEnhanced(5);
+  // answered calls are never falsely reaped. These calls ended while the backend was not
+  // watching, so the times that depend on the end stay unknown.
+  await closeGhostCallsEnhanced(5, { endUnknown: true });
 
   // ── Step 3: Upsert active members into the calls table ────────────────────
   let imported = 0;
@@ -839,7 +881,7 @@ async function syncAgentStates() {
 // Startup sequence
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function runStartupSequence() {
+async function runStartupSequence(gen) {
   // ── Step 1: Wait for mod_callcenter to be ready ───────────────────────────
   // This is the fix for "-ERR no reply" on startup.  FreeSWITCH loads modules
   // asynchronously; we must not push config until callcenter responds normally.
@@ -860,6 +902,8 @@ async function runStartupSequence() {
   // ── Step 4: Import active calls that were in progress before this restart ─
   try { await syncActiveCalls(); }
   catch (err) { console.error('[esl] syncActiveCalls failed:', err.message); }
+  // From here the 30 s reaper may close calls again (also after a failed sync, as before).
+  if (gen === startupGen && connected) startupSynced = true;
 
   // ── Step 5: Sync agent state from FS → DB ────────────────────────────────
   try { await syncAgentStates(); }

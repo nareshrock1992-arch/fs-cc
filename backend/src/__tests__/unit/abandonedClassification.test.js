@@ -122,17 +122,18 @@ describe('abandoned classification cases + invariant', () => {
 // ── 3. Ghost-reaper consistency guard (source-level) ──────────────────────────
 describe('ghost-reaper finalizes agent_history', () => {
   const src = fs.readFileSync(path.join(BACKEND, 'services', 'eslService.js'), 'utf8');
-  it('closeGhostCallsEnhanced RETURNs call_uuid and calls finaliseAgentHistoryMissed', () => {
+  it('closeGhostCallsEnhanced RETURNs call_uuid and closes the offers (now-based, or end unknown after a reconnect)', () => {
     const fn = src.slice(src.indexOf('async function closeGhostCallsEnhanced'),
                          src.indexOf('async function reaperCycle'));
     expect(fn).toMatch(/RETURNING\s+call_uuid/i);
     expect(fn).toMatch(/finaliseAgentHistoryMissed/);
+    expect(fn).toMatch(/closeOffersEndUnknown/);
   });
-  it('reaperCycle offline path RETURNs call_uuid and finalizes', () => {
+  it('reaperCycle offline path RETURNs call_uuid and closes the offers with the end unknown', () => {
     const fn = src.slice(src.indexOf('async function reaperCycle'),
-                         src.indexOf('async function syncActiveCalls'));
+                         src.indexOf('const isAbandonedMember'));
     expect(fn).toMatch(/RETURNING\s+call_uuid/i);
-    expect(fn).toMatch(/finaliseAgentHistoryMissed/);
+    expect(fn).toMatch(/closeOffersEndUnknown/);
   });
 });
 
