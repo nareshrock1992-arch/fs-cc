@@ -22,6 +22,7 @@ vi.mock('../../api/client.js', () => ({
     agentActivity: vi.fn(), breakHistory: vi.fn(),
   },
   Agents: { list: vi.fn() },
+  Queues: { list: vi.fn() },
   BreakCodes: { list: vi.fn() },
 }));
 vi.mock('../../api/socket.js', async () => {
@@ -34,7 +35,7 @@ vi.mock('../../api/socket.js', async () => {
   };
 });
 
-const { Stats, Reports, Agents, BreakCodes } = await import('../../api/client.js');
+const { Stats, Reports, Agents, Queues, BreakCodes } = await import('../../api/client.js');
 const { resetBusinessZone } = await import('../../lib/format.js');
 const { saveFile } = await import('../../lib/quality.js');
 const { default: ReportsPage, volumeDayLabel } = await import('../Reports.jsx');
@@ -63,7 +64,7 @@ beforeEach(() => {
   Reports.cdr.mockResolvedValue([]); Reports.callReasons.mockResolvedValue({ categories: [] });
   Reports.agentDaily.mockResolvedValue([]); Reports.agentActivity.mockResolvedValue({ agents: [] });
   Reports.breakHistory.mockResolvedValue({ data: [], total: 0 });
-  Agents.list.mockResolvedValue([]); BreakCodes.list.mockResolvedValue([]);
+  Agents.list.mockResolvedValue([]); Queues.list.mockResolvedValue([]); BreakCodes.list.mockResolvedValue([]);
   host = document.createElement('div'); document.body.appendChild(host);
   root = createRoot(host);
 });
