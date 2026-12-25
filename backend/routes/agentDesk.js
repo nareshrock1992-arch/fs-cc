@@ -5,6 +5,7 @@ import * as desk from '../controllers/agentDeskController.js';
 import * as wrapupDesk from '../controllers/agentWrapupController.js';
 import { agentColleagues } from '../controllers/agentColleaguesController.js';
 import { agentCallerHistory } from '../controllers/agentCallerHistoryController.js';
+import { agentCallContext } from '../controllers/agentCallContextController.js';
 import * as callbacksDesk from '../controllers/agentCallbacksController.js';
 import * as qualityDesk from '../controllers/agentQualityController.js';
 import { createLoginLimiter } from '../middleware/loginLimiter.js';
@@ -30,6 +31,9 @@ router.get('/colleagues',  asyncHandler(agentColleagues));
 // Caller history for the number on the agent's call (M8 part 2; read-only, agent JWT)
 router.get('/caller-history', createAgentRateLimiter({ max: 60, windowMs: 60_000, message: 'Too many caller history requests. Try again shortly.' }),
   asyncHandler(agentCallerHistory));
+// Caller context on ring: queue, IVR choices, wait (M8 S1; read-only; only calls offered to / answered by me)
+router.get('/calls/:callUuid/context', createAgentRateLimiter({ max: 60, windowMs: 60_000, message: 'Too many call context requests. Try again shortly.' }),
+  asyncHandler(agentCallContext));
 // Callbacks (M8 part 3a): own + own-queue callbacks only; preview dialling, no auto-dial
 const callbackLimit = createAgentRateLimiter({ max: 60, windowMs: 60_000, message: 'Too many callback requests. Try again shortly.' });
 router.get('/callbacks',              callbackLimit, asyncHandler(callbacksDesk.agentCallbacks));

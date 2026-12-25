@@ -1,6 +1,7 @@
 import React from 'react';
 import { UserRound, ListOrdered, AlertOctagon } from 'lucide-react';
 import { formatDuration, useElapsed } from './format.js';
+import { CallerContextBlock } from './CallerContext.jsx';
 
 const H2 = 'flex items-center gap-2 text-[0.8125rem] font-semibold text-ink';
 const ROW = 'flex items-baseline justify-between gap-3 text-xs';
@@ -9,8 +10,10 @@ const ROW = 'flex items-baseline justify-between gap-3 text-xs';
  * CustomerPanel — real data only: number, caller name, queue, direction, interaction id.
  * Earlier calls from the number (all agents, outcome + note) are in the Caller history card
  * (M8 part 2, callerHistory/CallerHistoryCard.jsx). No CRM is connected.
+ * M8 S1: queue calls get a caller-context block on top (why they called, wait, repeat
+ * caller) when the Desk passes `callContext` (useCallContext) and `callerHistory`.
  */
-export function CustomerPanel({ interaction }) {
+export function CustomerPanel({ interaction, callContext, callerHistory }) {
   const number = interaction?.number;
   // dialled number: what the caller dialled (queue calls, from FreeSWITCH) or what the agent dialled (outbound)
   const dialled = interaction?.dnis || (interaction?.direction === 'outbound' ? interaction?.number : undefined);
@@ -24,6 +27,7 @@ export function CustomerPanel({ interaction }) {
         <p className="text-xs text-ink-dim">Customer details appear here during a call.</p>
       ) : (
         <>
+          <CallerContextBlock interaction={interaction} context={callContext} history={callerHistory} />
           <dl className="space-y-1.5">
             <div className={ROW}><dt className="text-ink-dim">Number</dt><dd className="font-mono text-ink">{number || '—'}</dd></div>
             <div className={ROW}><dt className="text-ink-dim">Caller name</dt><dd className="text-ink truncate">{interaction.name || '—'}</dd></div>

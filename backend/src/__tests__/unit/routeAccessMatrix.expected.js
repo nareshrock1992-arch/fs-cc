@@ -88,6 +88,7 @@ export const ROUTES = {
   'GET /api/agent-desk/wrapup':                        'AGENT',
   'POST /api/agent-desk/wrapup/ready':                 'AGENT',
   'POST /api/agent-desk/calls/:callUuid/wrapup':       'AGENT',
+  'GET /api/agent-desk/calls/:callUuid/context':       'AGENT',
   'GET /api/agent-desk/call-history':                  'AGENT',
   'GET /api/agent-desk/call-history/:callUuid':        'AGENT',
   'GET /api/agent-desk/evaluations':                   'AGENT',

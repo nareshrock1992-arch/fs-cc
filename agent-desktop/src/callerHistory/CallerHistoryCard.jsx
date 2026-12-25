@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { History, ChevronDown, ChevronRight } from 'lucide-react';
-import { api } from '../api/client.js';
 import { Badge } from '../ui/primitives.jsx';
-import { digits } from '../interactions/correlate.js';
 import { formatClock, formatDuration } from '../workspace/format.js';
+import { useCallerHistory } from './useCallerHistory.js';
 
 const H2 = 'flex items-center gap-2 text-[0.8125rem] font-semibold text-ink';
-const MIN_DIGITS = 3;
 
 /** "1 call" / "4 calls" in the last 30 days. */
 export function countLabel(n) {
@@ -26,25 +24,16 @@ export function notePreview(notes) {
  * Notes are shared only from the agent's own queues or own calls (server decides);
  * otherwise the row says so instead of showing the text.
  */
-export default function CallerHistoryCard({ interaction }) {
+export default function CallerHistoryCard({ interaction, history }) {
   const number = interaction?.number;
-  const key = digits(number);
-  const usable = key.length >= MIN_DIGITS;
-  // A new interaction from the same number refetches, so the call that just ended shows up.
-  const fetchKey = usable ? `${key}|${interaction?.id ?? ''}` : null;
-  const [state, setState] = useState({ key: null, data: null, loading: false, error: false });
+  // `history` = useCallerHistory() result lifted to the Desk (shared with the Customer
+  // panel badge, M8 S1). Without it the card loads the data itself.
+  const own = useCallerHistory(history ? null : interaction);
+  const state = history || own;
+  const usable = state.usable;
   const [openIdx, setOpenIdx] = useState(null);
 
-  useEffect(() => {
-    setOpenIdx(null);
-    if (!fetchKey) { setState({ key: null, data: null, loading: false, error: false }); return undefined; }
-    let live = true;
-    setState({ key: fetchKey, data: null, loading: true, error: false });
-    api.callerHistory(number)
-      .then((r) => live && setState({ key: fetchKey, data: r || { calls_30d: 0, calls: [] }, loading: false, error: false }))
-      .catch(() => live && setState({ key: fetchKey, data: null, loading: false, error: true }));
-    return () => { live = false; };
-  }, [fetchKey]); // eslint-disable-line react-hooks/exhaustive-deps -- number is part of fetchKey
+  useEffect(() => { setOpenIdx(null); }, [state.key]);
 
   if (!interaction) return null;
 

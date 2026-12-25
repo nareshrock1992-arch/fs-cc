@@ -72,6 +72,7 @@ const { stub } = vi.hoisted(() => ({ stub: (rel) => async () => (await import('.
 vi.mock('../../../controllers/activityController.js', stub('controllers/activityController.js'));
 vi.mock('../../../controllers/agentCallbacksController.js', stub('controllers/agentCallbacksController.js'));
 vi.mock('../../../controllers/agentCallerHistoryController.js', stub('controllers/agentCallerHistoryController.js'));
+vi.mock('../../../controllers/agentCallContextController.js', stub('controllers/agentCallContextController.js'));
 vi.mock('../../../controllers/agentColleaguesController.js', stub('controllers/agentColleaguesController.js'));
 vi.mock('../../../controllers/agentDeskController.js', stub('controllers/agentDeskController.js'));
 vi.mock('../../../controllers/agentQualityController.js', stub('controllers/agentQualityController.js'));

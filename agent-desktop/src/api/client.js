@@ -109,6 +109,8 @@ export const api = {
   // ── Call history ──────────────────────────────────────────────────────────
   callHistory:  (params)  => request('GET', `/agent-desk/call-history${qs(params)}`),
   callDetail:   (uuid)    => request('GET', `/agent-desk/call-history/${encodeURIComponent(uuid)}`),
+  // Caller context on ring (M8 S1): { call_uuid, queue, choices: [{ category, value, menu }], queue_enter_time, answered_at, waited_seconds }
+  callContext:  (uuid)    => request('GET', `/agent-desk/calls/${encodeURIComponent(uuid)}/context`),
 
   // ── Wrap-up outcome + notes (M1) ──────────────────────────────────────────
   wrapups:      ()        => request('GET', '/agent-desk/wrapup'),
