@@ -861,6 +861,21 @@ async function upsertAgentStatus(agentId, status, state) {
 //   • CDR classifies the call as abandoned_agent (not abandoned_queue)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Ring time of an agent_history row (one row per call and agent): the earlier rings of this call to
+// this agent, already in ring_seconds, plus the ring that is still open (ring_end IS NULL). A failed
+// ring (bridge-agent-fail) closes its ring, so time after it never counts as ringing.
+// Columns are unqualified: use it only in an UPDATE of agent_history.
+const RING_SO_FAR_SQL = `CASE WHEN ring_end IS NULL
+  THEN COALESCE(ring_seconds, 0) + GREATEST(EXTRACT(EPOCH FROM (now() - ring_start))::INT, 0)
+  ELSE ring_seconds END`;
+
+// Offer rows still being written, by call and agent. FreeSWITCH events are handled in parallel, so
+// when a phone fails at once (not registered, DND, no codec) its bridge-agent-fail can reach the
+// database before the agent-offering row exists, find nothing and leave the ring open. The failed
+// ring waits for that write first. Entries live only while the write runs.
+const offerWrites = new Map();
+const offerKey = (callUuid, agentId) => `${callUuid}\u0000${agentId}`;
+
 async function finaliseAgentHistoryMissed(callUuid) {
   if (!callUuid) return;
   try {
@@ -868,10 +883,7 @@ async function finaliseAgentHistoryMissed(callUuid) {
       `UPDATE agent_history
          SET missed       = true,
              ring_end     = COALESCE(ring_end, now()),
-             ring_seconds = COALESCE(
-               ring_seconds,
-               EXTRACT(EPOCH FROM (now() - ring_start))::INT
-             )
+             ring_seconds = ${RING_SO_FAR_SQL}
        WHERE call_uuid  = $1
          AND missed     = false
          AND talk_start IS NULL`,
@@ -1025,6 +1037,9 @@ async function handleCallcenterEvent(evt) {
           [callUuid, agentId]
         );
 
+        // An answer right behind its offer (uuid-standby agents) waits for the offer's row, so it
+        // updates that row instead of losing the answer to it. Never rejects; undefined when none.
+        await offerWrites.get(offerKey(callUuid, agentId));
         // UPDATE the agent-offering row (preferred path).
         // If no agent-offering row exists (missed ESL event), INSERT one instead.
         // Using CTE to avoid a double INSERT — agent_history has no unique
@@ -1034,8 +1049,7 @@ async function handleCallcenterEvent(evt) {
              UPDATE agent_history
                SET missed       = false,
                    ring_end     = COALESCE(ring_end, now()),
-                   ring_seconds = COALESCE(ring_seconds,
-                     EXTRACT(EPOCH FROM (now() - ring_start))::INT),
+                   ring_seconds = ${RING_SO_FAR_SQL},
                    talk_start   = COALESCE(talk_start, now())
              WHERE call_uuid = $1
                AND agent_id  = $2
@@ -1083,7 +1097,9 @@ async function handleCallcenterEvent(evt) {
       const queueName = evt.getHeader('CC-Queue');
       if (!callUuid || !agentId) break;
       console.log(`[esl] agent-offering ${callUuid} → ${agentId}`);
-      try {
+      const key = offerKey(callUuid, agentId);
+      // Started before the first await, so a bridge-agent-fail that arrives after this event finds it.
+      const write = (async () => { try {
         await query(
           `INSERT INTO agent_history (call_uuid, agent_id, queue_name, ring_start, missed)
            VALUES ($1, $2, $3, now(), false)
@@ -1092,13 +1108,16 @@ async function handleCallcenterEvent(evt) {
                THEN EXCLUDED.ring_start
                ELSE LEAST(agent_history.ring_start, EXCLUDED.ring_start) END,
              ring_end     = CASE WHEN agent_history.missed = true THEN NULL ELSE agent_history.ring_end END,
-             ring_seconds = CASE WHEN agent_history.missed = true THEN NULL ELSE agent_history.ring_seconds END,
+             -- ring_seconds is left as it is: a new ring after a missed one adds to the earlier rings.
              missed       = CASE WHEN agent_history.missed = true THEN false ELSE agent_history.missed END,
              queue_name   = COALESCE(agent_history.queue_name, EXCLUDED.queue_name)
            WHERE agent_history.talk_start IS NULL`,
           [callUuid, agentId, queueName]
         );
-      } catch (err) { console.error('[esl] agent-offering:', err.message); }
+      } catch (err) { console.error('[esl] agent-offering:', err.message); } })();
+      offerWrites.set(key, write);
+      await write;
+      if (offerWrites.get(key) === write) offerWrites.delete(key);
       ccEvents.emit('agent:offering', { callUuid, agentId });
       break;
     }
@@ -1114,7 +1133,7 @@ async function handleCallcenterEvent(evt) {
           `UPDATE agent_history
              SET missed       = true,
                  ring_end     = now(),
-                 ring_seconds = EXTRACT(EPOCH FROM (now() - ring_start))::INT
+                 ring_seconds = ${RING_SO_FAR_SQL}
            WHERE call_uuid = $1 AND agent_id = $2 AND missed = false AND ring_end IS NULL`,
           [callUuid, agentId]
         );
@@ -1132,12 +1151,26 @@ async function handleCallcenterEvent(evt) {
     // F-1b: the call to the agent's phone failed (fast decline, phone not registered, no common
     // codec…). mod_callcenter then puts the agent back to Waiting within a second — too early for
     // the desk to trust (it may be a late Waiting of an earlier ring) — so tell the agent by call
-    // id that this offer is over. Event only: no database change, no FreeSWITCH command.
+    // id that this offer is over. No FreeSWITCH command, no agent status change.
+    // It is also how this FreeSWITCH reports a ring that timed out (NO_ANSWER); it sends no
+    // agent-no-answer. So close the agent's ring here: missed, with the time it rang. Otherwise the
+    // ring would run on until the call ends (caller waiting, or talking to another agent).
     case 'bridge-agent-fail': {
       const callUuid = evt.getHeader('CC-Member-UUID');
       const agentId  = evt.getHeader('CC-Agent');
       if (!callUuid || !agentId) break;
       console.log(`[esl] bridge-agent-fail ${callUuid} → ${agentId} (${evt.getHeader('CC-Hangup-Cause') || 'no cause'})`);
+      try {
+        await offerWrites.get(offerKey(callUuid, agentId));   // never rejects; undefined when none
+        await query(
+          `UPDATE agent_history
+             SET missed       = true,
+                 ring_end     = now(),
+                 ring_seconds = ${RING_SO_FAR_SQL}
+           WHERE call_uuid = $1 AND agent_id = $2 AND talk_start IS NULL AND ring_end IS NULL`,
+          [callUuid, agentId]
+        );
+      } catch (err) { console.error('[esl] bridge-agent-fail:', err.message); }
       ccEvents.emit('agent:no-answer', { callUuid, agentId });
       break;
     }
