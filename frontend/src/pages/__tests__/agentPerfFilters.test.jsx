@@ -206,3 +206,41 @@ describe('Reset filters', () => {
     expect(host.querySelector('input[type="date"]')).toBeNull();
   });
 });
+
+describe('summary cards for one agent', () => {
+  const ROWS = [
+    { agent_id: '1001', full_name: 'ZZ TEST Wednesday', calls_offered: 50, calls_answered: 33, calls_missed: 17,
+      answer_rate: '66.0', total_talk_seconds: 3727, avg_talk_seconds: 116, total_ring_seconds: 900, avg_ring_seconds: 18 },
+    { agent_id: '1003', full_name: 'ZZ TEST Cara', calls_offered: 10, calls_answered: 4, calls_missed: 6,
+      answer_rate: '40.0', total_talk_seconds: 400, avg_talk_seconds: 100, total_ring_seconds: 100, avg_ring_seconds: 10 },
+  ];
+  const card = (label) => {
+    // The summary card: a label <p> whose card also holds the big number (.text-metric).
+    const cardEl = [...host.querySelectorAll('.text-metric')].map(m => m.parentElement)
+      .find(c => [...c.querySelectorAll('p')].some(x => x.textContent.trim() === label));
+    return cardEl.querySelector('.text-metric').textContent;
+  };
+
+  it('an agent with no calls in the period shows zeros, not the team totals', async () => {
+    Reports.agentPerformance.mockResolvedValue(ROWS);
+    await render();
+    expect(card('Calls Offered')).toBe('60');                 // All agents = team total
+    await choose('Agent', '1002');                            // ZZ TEST Ben: no row in this period
+    expect(card('Calls Offered')).toBe('0');
+    expect(card('Calls Answered')).toBe('0');
+    expect(card('Calls Missed')).toBe('0');
+    expect(card('Answer Rate')).toBe('—');
+    expect(card('Avg Talk')).toBe('—');
+    expect(card('Avg Ring')).toBe('—');
+    expect(host.textContent).toContain('No calls for ZZ TEST Ben');   // says why, instead of an empty table
+    expect(host.textContent).not.toContain('Agent Comparison');
+  });
+
+  it('an agent with calls shows only their own numbers', async () => {
+    Reports.agentPerformance.mockResolvedValue(ROWS);
+    await render();
+    await choose('Agent', '1001');
+    expect(card('Calls Offered')).toBe('50');
+    expect(card('Calls Answered')).toBe('33');
+  });
+});
