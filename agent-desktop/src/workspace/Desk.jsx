@@ -20,6 +20,8 @@ import InteractionWorkspace from './InteractionWorkspace.jsx';
 import CallStrip from './CallStrip.jsx';
 import ColleaguesPanel from '../colleagues/ColleaguesPanel.jsx';
 import CallerHistoryCard from '../callerHistory/CallerHistoryCard.jsx';
+import { useCallerHistory } from '../callerHistory/useCallerHistory.js';
+import { useCallContext } from './CallerContext.jsx';
 import CallbacksCard from '../callbacks/CallbacksCard.jsx';
 import ShortcutHelp from '../shortcuts/ShortcutHelp.jsx';
 import { shortcutFor, allowedActions } from '../shortcuts/shortcuts.js';
@@ -173,10 +175,15 @@ export default function Desk({ phone, data, actions, theme, nav }) {
     return startRingAlert({ caller: interaction?.name || interaction?.number, queue: interaction?.queue });
   }, [ringingHere, interaction?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // M8 S1: loaded here (not in the panels) so the aside / inline move at 1280 px never
+  // refetches, and the Customer panel badge shares the Caller history card's one request.
+  const callerHistory = useCallerHistory(result.interaction);
+  const callContext = useCallContext(result.interaction);
+
   const context = (
     <>
-      <CustomerPanel interaction={result.interaction} />
-      <CallerHistoryCard interaction={result.interaction} />
+      <CustomerPanel interaction={result.interaction} callContext={callContext} callerHistory={callerHistory} />
+      <CallerHistoryCard interaction={result.interaction} history={callerHistory} />
       <CallbacksCard interaction={result.interaction} scheduleRequest={scheduleRequest}
         onScheduleRequestHandled={onScheduleRequestHandled}
         onDial={(n) => setDialRequest({ number: n, at: Date.now() })} />
