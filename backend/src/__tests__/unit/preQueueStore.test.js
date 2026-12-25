@@ -124,11 +124,11 @@ describe('publicView — masking & unknown-field safety', () => {
   it('masks the caller id and never leaks the raw ANI', () => {
     store.observe('chanA', { ani: '96650001234', stage: 'play', now: 1000 });
     const v = store.publicView(store.get('chanA'));
-    expect(v.callerMasked).toBe('•••••••••34');
+    expect(v.callerMasked).toBe('•••• 1234');   // F-1b D1: last four digits
     expect(JSON.stringify(v)).not.toContain('96650001234');
   });
   it('short/empty ANI masks safely', () => {
-    expect(store.maskAni('12')).toBe('•••');
+    expect(store.maskAni('12')).toBe('••••');
     expect(store.maskAni(null)).toBeNull();
   });
   it('eligibility / target queue / transfer / flow name are null (not observable)', () => {
@@ -145,7 +145,7 @@ describe('publicView — masking & unknown-field safety', () => {
     const noReveal = store.publicView(store.get('chanA'), { revealAni: false });
     for (const v of [def, noReveal]) {
       expect(v).not.toHaveProperty('caller');          // no raw field at all
-      expect(v.callerMasked).toBe('•••••••••34');
+      expect(v.callerMasked).toBe('•••• 1234');   // F-1b D1: last four digits
       expect(JSON.stringify(v)).not.toContain('96650001234');
     }
   });
@@ -153,7 +153,7 @@ describe('publicView — masking & unknown-field safety', () => {
     store.observe('chanA', { ani: '96650001234', stage: 'play', now: 1000 });
     const v = store.publicView(store.get('chanA'), { revealAni: true });
     expect(v.caller).toBe('96650001234');
-    expect(v.callerMasked).toBe('•••••••••34');
+    expect(v.callerMasked).toBe('•••• 1234');   // F-1b D1: last four digits
   });
   it('revealAni:true with no ANI known does not fabricate a caller field', () => {
     store.observe('chanA', { stage: 'play', now: 1000 }); // seed, no ANI

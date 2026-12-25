@@ -6,6 +6,7 @@ import { QUEUE_OPTIONS, validateQueueOptions } from '../services/queueOptions.js
 import { requestOverflowRefresh } from '../services/overflowFileService.js';
 import { requestTtsSync } from '../services/ttsService.js';
 import { requestRecordingRefresh } from '../services/recordingFileService.js';
+import { tiersChanged } from '../services/liveTiers.js';
 
 // Activity log (M2 follow-up): the queue settings an admin can change, in a fixed order.
 export const QUEUE_AUDIT_FIELDS = ['display_name', 'strategy', 'max_wait_time', 'max_queue_size',
@@ -188,6 +189,7 @@ export async function deleteQueue(req, res) {
   } catch (err) {
     console.error('[queues] FreeSWITCH sync failed on delete:', err.message);
   }
+  tiersChanged(queueName);   // F-1b
   requestRefresh();   // M4b: a deleted queue loses its hours file
   requestOverflowRefresh();
   requestRecordingRefresh();
@@ -240,6 +242,7 @@ export async function addTier(req, res) {
     console.error('[queues] FreeSWITCH sync failed on tier add:', err.message);
   }
 
+  tiersChanged(queueName);   // F-1b: live queue:changed pings follow the new membership
   // DB is saved; fs_synced tells the caller whether FreeSWITCH also updated.
   res.status(201).json({ queueName, agentId, level, position, fs_synced: fsSynced, ...(fsError ? { fs_error: fsError } : {}) });
 }
@@ -315,6 +318,7 @@ export async function removeTier(req, res) {
                          oldValue: { agent_id: agentId, level: removed[0].level, position: removed[0].position } });
     }
   }
+  tiersChanged(queueName);   // F-1b
   try {
     await cc.tierDel(queueName, agentId);
   } catch (err) {

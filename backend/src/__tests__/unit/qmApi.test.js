@@ -354,14 +354,14 @@ describe('form assignment changes (security review: no deadlock)', () => {
 });
 
 describe('agent desk caller number (masked on the server)', () => {
-  it('mockup format: country code + first 2 + last 3 digits', () => {
-    expect(maskCallerNumber('+919812345412')).toBe('+91 98•• ••• 412');
-    expect(maskCallerNumber('+91 98123 45412')).toBe('+91 98•• ••• 412');
-    expect(maskCallerNumber('+14155550123')).toBe('+1 41•• ••• 123');
-    expect(maskCallerNumber('+971501234567')).toBe('+971 50•• •• 567');
-    expect(maskCallerNumber('09812345412')).toBe('09•• •••• 412');
+  it('the one D1 rule: last four digits', () => {
+    // F-1b D1: one rule everywhere — last four digits.
+    expect(maskCallerNumber('+919812345412')).toBe('•••• 5412');
+    expect(maskCallerNumber('+91 98123 45412')).toBe('•••• 5412');
+    expect(maskCallerNumber('+14155550123')).toBe('•••• 0123');
+    expect(maskCallerNumber('09812345412')).toBe('•••• 5412');
     expect(maskCallerNumber('1001')).toBe('••••');
-    expect(maskCallerNumber('anonymous')).toBe('•••');
+    expect(maskCallerNumber('anonymous')).toBe('••••');
     expect(maskCallerNumber(null)).toBeNull();
     expect(maskCallerNumber('')).toBeNull();
   });
@@ -372,7 +372,7 @@ describe('agent desk caller number (masked on the server)', () => {
       form_name: 'F', version: 1, definition: { sections: [] } };
     const r = await call('GET', '/api/agent-desk/evaluations/8', agentTok('agent_1001'));
     expect(r.status).toBe(200);
-    expect(r.body.ani).toBe('+91 98•• ••• 412');
+    expect(r.body.ani).toBe('•••• 5412');
     expect(JSON.stringify(r.body)).not.toContain('9812345412');
     expect(r.body.disputedAt).toBe('2026-12-02T09:30:00.000Z');
     expect(r.body.callerName).toBe('R Kumar');

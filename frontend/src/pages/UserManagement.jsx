@@ -61,8 +61,9 @@ const ALL_PERMISSIONS = [
   {
     key:         'view_caller_id',
     group:       'Operations',
-    label:       'View Full Caller ID',
-    description: 'See the full caller phone number (not masked) in the IVR & Pre-Queue Monitor',
+    label:       'See full caller number',
+    // F-1b D1: one rule everywhere. Without it a supervisor sees the last four digits (•••• 4567).
+    description: 'Shown in Live Operations, Call History, Reports, Callbacks and exports. Without it: •••• 4567.',
   },
 ];
 

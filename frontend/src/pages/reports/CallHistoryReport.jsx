@@ -6,6 +6,7 @@ import EmptyState from '../../components/EmptyState.jsx';
 import LoadingState from '../../components/LoadingState.jsx';
 import RecordingPlayer from '../../components/reports/RecordingPlayer.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
+import { can, PERMISSIONS } from '../../lib/can.js';
 import { canPlay, noRecordingReason } from '../../lib/recording.js';
 import { ScoreBadge, StatusTag } from '../../components/quality/Scoring.jsx';
 import { reasonWord, scoreLabel } from '../../lib/quality.js';
@@ -141,7 +142,10 @@ export default function CallHistoryReport() {
         <input type="date" className="field-input w-auto" value={to} onChange={reset(setTo)} aria-label="To date" />
         <form onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(searchInput.trim()); }} className="relative">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
-          <input className="field-input w-48 pl-8" placeholder="Search number…" aria-label="Search caller or number"
+          {/* F-1b D1: without view_caller_id the server searches the dialled number and call ID only. */}
+          <input className="field-input w-48 pl-8"
+            placeholder={can(user, PERMISSIONS.VIEW_CALLER_ID) ? 'Search number…' : 'Number or call ID…'}
+            aria-label={can(user, PERMISSIONS.VIEW_CALLER_ID) ? 'Search caller or number' : 'Search dialled number or call ID'}
             value={searchInput} onChange={e => setSearchInput(e.target.value)} />
         </form>
         <select className="field-input w-auto" value={scored} onChange={reset(setScored)} aria-label="Score">

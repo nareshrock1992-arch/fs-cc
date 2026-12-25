@@ -15,7 +15,7 @@ import ThemeToggle from '../components/ThemeToggle.jsx';
  * shown from 1280 px; Phase 3 fills it.
  */
 export default function AppShell({
-  agent, queueNames = [], lamps, statusSelector, phoneStatus = null, theme, onLogout,
+  agent, queueNames = [], lamps, statusSelector, phoneStatus = null, theme, onLogout, signOutBlockedReason = null,
   nav, activeView, onNavigate, aside, children,
 }) {
   return (
@@ -50,7 +50,15 @@ export default function AppShell({
         {statusSelector}
 
         <ThemeToggle isDark={theme.isDark} onToggle={theme.toggle} />
-        <IconButton label="Sign out of Agent Desktop" onClick={onLogout}>
+        {/* F-1b D2: no sign-out during a call (the server refuses it too). */}
+        <IconButton
+          label={signOutBlockedReason ? `Sign out of Agent Desktop. ${signOutBlockedReason}` : 'Sign out of Agent Desktop'}
+          // aria-disabled (not disabled): stays reachable by keyboard and screen readers, so the
+          // reason in the label is always heard; the click is ignored.
+          onClick={signOutBlockedReason ? undefined : onLogout}
+          aria-disabled={signOutBlockedReason ? 'true' : undefined}
+          className="aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
+        >
           <LogOut size={16} />
         </IconButton>
       </header>

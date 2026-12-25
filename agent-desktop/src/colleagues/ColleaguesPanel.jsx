@@ -42,14 +42,14 @@ export default function ColleaguesPanel({ phone = null, interaction = null }) {
       clearTimeout(refetchTimer.current);
       refetchTimer.current = setTimeout(load, EVENT_REFETCH_MS);
     };
-    socket.on('agent:status', onAgentEvent);
-    socket.on('agent:state', onAgentEvent);
+    // F-1b: colleagues' presence arrives as slim colleague:status { agentId, status, state };
+    // other agents' call events are never sent to this desk.
+    socket.on('colleague:status', onAgentEvent);
     socket.on('connect', load);
     return () => {
       clearInterval(t);
       clearTimeout(refetchTimer.current);
-      socket.off('agent:status', onAgentEvent);
-      socket.off('agent:state', onAgentEvent);
+      socket.off('colleague:status', onAgentEvent);
       socket.off('connect', load);
     };
   }, [load]);

@@ -1236,6 +1236,19 @@ async function handleCallcenterEvent(evt) {
       break;
     }
 
+    // F-1b: the call to the agent's phone failed (fast decline, phone not registered, no common
+    // codec…). mod_callcenter then puts the agent back to Waiting within a second — too early for
+    // the desk to trust (it may be a late Waiting of an earlier ring) — so tell the agent by call
+    // id that this offer is over. Event only: no database change, no FreeSWITCH command.
+    case 'bridge-agent-fail': {
+      const callUuid = evt.getHeader('CC-Member-UUID');
+      const agentId  = evt.getHeader('CC-Agent');
+      if (!callUuid || !agentId) break;
+      console.log(`[esl] bridge-agent-fail ${callUuid} → ${agentId} (${evt.getHeader('CC-Hangup-Cause') || 'no cause'})`);
+      ccEvents.emit('agent:no-answer', { callUuid, agentId });
+      break;
+    }
+
     // ── Caller leaves the queue (primary end-of-call finalizer) ─────────────
     case 'member-queue-end': {
       const callUuid = evt.getHeader('CC-Member-UUID');

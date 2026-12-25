@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 
 const m = vi.hoisted(() => ({
-  role: 'admin',
+  role: 'admin', permissions: [],
   callHistory: vi.fn(), agents: vi.fn(), ticket: vi.fn(), hold: vi.fn(),
   settingsGet: vi.fn(), settingsSave: vi.fn(),
   users: vi.fn(), userQueues: vi.fn(), setUserQueues: vi.fn(), userUpdate: vi.fn(), queues: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock('../../api/client.js', () => ({
     setMonitorExtension: vi.fn(), create: vi.fn(), remove: vi.fn(), resetPassword: vi.fn(), updatePermissions: vi.fn() },
   Queues: { list: m.queues },
 }));
-vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: m.role, username: m.role } }) }));
+vi.mock('../../hooks/useAuth.js', () => ({ useAuth: () => ({ user: { id: 1, role: m.role, username: m.role, permissions: m.permissions } }) }));
 
 const { default: CallHistoryReport } = await import('../reports/CallHistoryReport.jsx');
 const { default: CallRecording, cleanupText, NOTICE_ON_MOVE_LABEL, storageText } = await import('../CallRecording.jsx');
@@ -63,7 +63,7 @@ const ROWS = [
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   for (const [k, f] of Object.entries(m)) if (typeof f === 'function') f.mockReset?.();
-  m.role = 'admin';
+  m.role = 'admin'; m.permissions = [];
   host = document.createElement('div'); document.body.appendChild(host);
   root = createRoot(host);
   m.agents.mockResolvedValue([]);
@@ -400,5 +400,24 @@ describe('recording helpers', () => {
     expect(sizeText(6.2 * 1024 ** 3)).toBe('6.2 GB');
     expect(clock(252)).toBe('4:12');
     expect(cleanupText({ at: '2026-12-12T02:00:00Z', deleted: 0 })).toContain('nothing to delete');
+  });
+});
+
+describe('F-1b D1 — Call History search wording follows view_caller_id', () => {
+  it('admin and view_caller_id: number search; without it: dialled number or call ID', async () => {
+    const box = () => document.querySelector('input[aria-label^="Search"]');
+    await render(CallHistoryReport);
+    expect(box().getAttribute('placeholder')).toBe('Search number…');
+    act(() => root.unmount()); host.remove();
+    m.role = 'supervisor'; m.permissions = ['view_reports'];
+    host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+    await render(CallHistoryReport);
+    expect(box().getAttribute('placeholder')).toBe('Number or call ID…');
+    act(() => root.unmount()); host.remove();
+    m.permissions = ['view_reports', 'view_caller_id'];
+    host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+    await render(CallHistoryReport);
+    expect(box().getAttribute('placeholder')).toBe('Search number…');
+    m.role = 'admin'; m.permissions = [];
   });
 });

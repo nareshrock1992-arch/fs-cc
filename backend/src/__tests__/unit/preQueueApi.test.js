@@ -51,7 +51,7 @@ describe('GET /calls/prequeue controller', () => {
     const body = res.json.mock.calls[0][0];
     expect(body).toHaveLength(1);
     expect(body[0].id).toBe('01234567');
-    expect(body[0].callerMasked).toBe('•••••••••99');
+    expect(body[0].callerMasked).toBe('•••• 9999');
     expect(body[0].eligibilityReason).toBeNull();
     expect(body[0].targetQueue).toBeNull();
     expect(JSON.stringify(body)).not.toContain('96650009999'); // raw ANI never leaves
@@ -108,7 +108,7 @@ describe('GET /calls/prequeue — full caller ID + name gating', () => {
     const row = res.json.mock.calls[0][0][0];
     expect(row.caller).toBe(RAW);           // full number revealed
     expect(row.callerName).toBe(NAME);      // name revealed
-    expect(row.callerMasked).toBe('•••••••••88'); // masked still present
+    expect(row.callerMasked).toBe('•••• 7788'); // masked still present
   });
 
   it('UNAUTHORIZED supervisor → masked only; NO raw ANI AND NO caller name in any field', async () => {
@@ -117,7 +117,7 @@ describe('GET /calls/prequeue — full caller ID + name gating', () => {
     const body = res.json.mock.calls[0][0];
     expect(body[0].caller).toBeUndefined();            // raw number field omitted
     expect(body[0].callerName).toBeUndefined();        // name field omitted
-    expect(body[0].callerMasked).toBe('•••••••••88');
+    expect(body[0].callerMasked).toBe('•••• 7788');
     expect(JSON.stringify(body)).not.toContain(RAW);   // number not recoverable
     expect(JSON.stringify(body)).not.toContain(NAME);  // name not recoverable
   });
@@ -128,7 +128,7 @@ describe('GET /calls/prequeue — full caller ID + name gating', () => {
     const row = res.json.mock.calls[0][0][0];
     expect(row.caller).toBe(RAW);
     expect(row.callerName).toBe(NAME);
-    expect(row.callerMasked).toBe('•••••••••88');
+    expect(row.callerMasked).toBe('•••• 7788');
   });
 
   it('missing/unauthenticated req.user → fails closed to masked (no raw ANI, no name)', async () => {

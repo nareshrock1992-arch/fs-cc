@@ -203,6 +203,29 @@ export async function agentWebrtcTicket(req, res) {
 // constant (not DB-backed) per the approved design.
 const VALID_STATUSES = ['Available', 'On Break', 'Logged Out'];
 
+// F-1b D2 — states in which mod_callcenter is ringing the agent or has bridged a queue call.
+export const CALL_STATES = ['Receiving', 'In a queue call'];
+
+/** True while the agent has a ringing or connected call (server state only).
+ *  A database error answers false (sign-out allowed, as before F-1b): never lock an agent in. */
+export async function agentHasActiveCall(agentId) {
+  let rows;
+  try {
+    ({ rows } = await query(
+    `SELECT (a.state = ANY($2::text[])) AS ringing_or_queue_call,
+            EXISTS (SELECT 1 FROM calls c
+                     WHERE c.agent_id = a.agent_id AND c.end_time IS NULL
+                       AND c.start_time > now() - interval '6 hours') AS open_call
+       FROM agents a WHERE a.agent_id = $1`,
+    [agentId, CALL_STATES]
+    ));
+  } catch (err) {
+    console.error('[agent-desk] call check failed, sign-out allowed:', err?.message);
+    return false;
+  }
+  return Boolean(rows?.[0]?.ringing_or_queue_call || rows?.[0]?.open_call);
+}
+
 export async function agentSetStatus(req, res) {
   const { status } = req.body || {};
   if (!VALID_STATUSES.includes(status)) {
@@ -241,6 +264,17 @@ export async function agentSetStatus(req, res) {
     return res.status(409).json({
       error: 'Your browser phone is offline. Reconnect the phone before becoming Available.',
       code: 'PHONE_OFFLINE',
+    });
+  }
+
+  // F-1b D2: no sign-out / Logged Out of the agent's own desk during a call. Decided from the
+  // server's call state (never the browser's word): FreeSWITCH's live agent state (ringing or
+  // in a queue call) or an open call row of this agent (closed by the 30 s ghost reaper).
+  // A supervisor can still log the agent out (PUT /api/agents/:id/status, unchanged).
+  if (status === 'Logged Out' && await agentHasActiveCall(req.agentId)) {
+    return res.status(409).json({
+      error: 'Finish the call first. You can sign out when the call has ended. If no call is in progress, ask your supervisor to log you out.',
+      code: 'call_in_progress',
     });
   }
 
@@ -508,10 +542,17 @@ export async function agentQueues(req, res) {
 
         COALESCE(MAX(
           EXTRACT(EPOCH FROM (now() - c.queue_enter_time))::INT
-        ) FILTER (WHERE c.end_time IS NULL AND c.agent_id IS NULL), 0) AS longest_wait_seconds
+        ) FILTER (WHERE c.end_time IS NULL AND c.agent_id IS NULL
+                   AND c.queue_enter_time >= now() - interval '6 hours'), 0) AS longest_wait_seconds   -- F-1b P6: no ghost wait from stuck rows
 
       FROM calls c
+      -- F-1b P6: time-bounded (was every call of the queue ever). Today's rows plus open rows of the
+      -- 6-hour live window: every count is unchanged by construction (equivalence test); only
+      -- longest_wait_seconds now ignores open rows older than 6 h (the stuck-row fix).
       WHERE c.queue_name = q.name
+        AND ((c.start_time >= $2 AND c.start_time < $3)
+             OR (c.end_time IS NULL AND (c.start_time > now() - interval '6 hours'
+                                         OR c.queue_enter_time >= now() - interval '6 hours')))
     ) cs ON true
 
     -- ── LATERAL 2: agent counts for this queue ────────────────────────────

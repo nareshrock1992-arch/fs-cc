@@ -1,3 +1,4 @@
+import { maskNumber } from './callerMask.js';
 // ─────────────────────────────────────────────────────────────────────────────
 // Pre-queue live store (Phase 1A — IVR & Pre-Queue Monitor)
 //
@@ -112,11 +113,9 @@ export function clear() { entries.clear(); }
 // view_reports, change_agent_state, manage_break_codes). Per the Phase-1A
 // security rule, the caller identifier is masked BY DEFAULT everywhere. A future
 // phase may introduce a verified `view_caller_id` permission to reveal it.
+// F-1b D1: one rule everywhere (services/callerMask.js) — last four digits, "•••• 4567".
 export function maskAni(ani) {
-  if (!ani) return null;
-  const s = String(ani);
-  if (s.length <= 3) return '•••';
-  return '•'.repeat(s.length - 2) + s.slice(-2);
+  return ani ? maskNumber(ani) : null;
 }
 
 // Safe short display id derived from the channel UUID (not caller PII).

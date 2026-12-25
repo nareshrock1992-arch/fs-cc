@@ -73,7 +73,8 @@ export async function getDashboardStats(req, res) {
              AND ${agentMissedExists('c', 'ah')}
          )::INT AS abandoned_agent_today
        FROM queues q
-       LEFT JOIN calls c ON c.queue_name = q.name
+       -- F-1b P6 (O-2): every aggregate above is filtered to [$1, $2), so the join is bounded the same way.
+       LEFT JOIN calls c ON c.queue_name = q.name AND c.start_time >= $1 AND c.start_time < $2
        WHERE q.active = true
        GROUP BY q.name, q.display_name
        ORDER BY offered_today DESC`,
@@ -196,10 +197,17 @@ export async function getQueueStats(req, res) {
         -- longest current wait (seconds)
         COALESCE(MAX(
           EXTRACT(EPOCH FROM (now() - c.queue_enter_time))::INT
-        ) FILTER (WHERE c.end_time IS NULL AND c.agent_id IS NULL), 0) AS longest_wait_seconds
+        ) FILTER (WHERE c.end_time IS NULL AND c.agent_id IS NULL
+                   AND c.queue_enter_time >= now() - interval '6 hours'), 0) AS longest_wait_seconds   -- F-1b P6: no ghost wait from stuck rows
 
       FROM calls c
+      -- F-1b P6: time-bounded (was every call of the queue ever). Today's rows plus open rows of the
+      -- 6-hour live window: every count is unchanged by construction (equivalence test); only
+      -- longest_wait_seconds now ignores open rows older than 6 h (the stuck-row fix).
       WHERE c.queue_name = q.name
+        AND ((c.start_time >= $1 AND c.start_time < $2)
+             OR (c.end_time IS NULL AND (c.start_time > now() - interval '6 hours'
+                                         OR c.queue_enter_time >= now() - interval '6 hours')))
     ) cs ON true
 
     -- ── LATERAL 2: available agent count for this queue ────────────────────

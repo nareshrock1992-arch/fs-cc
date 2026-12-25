@@ -50,6 +50,8 @@ const QUEUE_INTERVAL = 3_000;
 const PERF_INTERVAL  = 30_000;
 // How long an offered (ringing) queue call is kept when /calls does not list it yet.
 const OFFER_HOLD_MS  = 120_000;
+// F-1b: a ringing card younger than this is not cleared by a Waiting / Idle that may be late.
+const RING_SETTLE_MS = 1_500;
 
 export default function Dashboard({ auth, theme }) {
   const { agent, logout, updateAgent, sessionEnded = false, finishEndedSession } = auth;
@@ -221,13 +223,24 @@ export default function Dashboard({ auth, theme }) {
     };
 
     const onEslStatus   = ({ connected }) => setEslConn(connected);
+    // F-1b: the server sends a content-free queue:changed { queue } for queues this agent
+    // serves (no caller data, never call:enqueued). Refresh the cards; the 3 s poll stays.
     const onQueueUpdate = () => fetchQueues();
-    // Display-only: an offered (ringing) call is cleared when its channel hangs up or
-    // the caller abandons; then the existing poll re-syncs.
+    // Display-only: an offered (ringing) call is cleared when the caller abandons; then the
+    // existing poll re-syncs. (F-1b: agents no longer get channel:hangup — its channel id never
+    // matched the call id; the end of a call arrives as call:bridge-end / call:abandoned.)
     const clearOffer = (uuid) =>
       setCallState(prev => (uuid && prev?.phase === 'ringing' && prev.callUuid === uuid ? null : prev));
-    const onHangup      = ({ uuid } = {}) => { clearOffer(uuid); fetchCalls(); };
     const onAbandoned   = ({ callUuid } = {}) => { clearOffer(callUuid); fetchQueues(); };
+
+    // F-1b: FreeSWITCH events are handled in parallel on the server, so a Waiting / Idle from
+    // the PREVIOUS ring can arrive just after a NEW offer — before or after the new ring's own
+    // Receiving. Such a Waiting cannot be told apart from a real one, so one that arrives less
+    // than RING_SETTLE_MS after the offer is ignored; a later one clears a ringing card that
+    // missed its end event. A real early end still clears through its own end event
+    // (call:bridge-end, call:abandoned, agent:no-answer) or the OFFER_HOLD_MS fallback.
+    const clearStaleRing = () => setCallState(prev =>
+      (prev?.phase === 'ringing' && Date.now() - (prev.offeredAt || 0) >= RING_SETTLE_MS) ? null : prev);
 
     const onAgentOffering = ({ callUuid, agentId: evtAgent }) => {
       if (evtAgent !== agentId) return;
@@ -282,6 +295,9 @@ export default function Dashboard({ auth, theme }) {
         ...(status != null && { status }),
         ...(state  != null && { state  }),
       });
+      // F-1b: back to Waiting / Idle means no call is ringing here any more (another agent took
+      // it, the caller left, or the ring ended) — clear a ringing card that missed its end event.
+      if (state === 'Waiting' || state === 'Idle') clearStaleRing();
     };
 
     socket.on('connect',         onConnect);
@@ -294,11 +310,10 @@ export default function Dashboard({ auth, theme }) {
     socket.on('agent:offering',  onAgentOffering);
     socket.on('call:bridged',    onCallBridged);
     socket.on('call:bridge-end', onCallEnd);
-    socket.on('channel:hangup',  onHangup);
     socket.on('agent:no-answer', onAgentNoAnswer);
     socket.on('agent:status',    onAgentStatus);
     socket.on('agent:state',     onAgentState);
-    socket.on('call:enqueued',   onQueueUpdate);
+    socket.on('queue:changed',   onQueueUpdate);
     socket.on('call:abandoned',  onAbandoned);
     // CP3-D phone presence (browser phone connectivity, separate from agent status).
     const onAgentPhone = ({ agentId: evtAgent, phone } = {}) => {
@@ -318,11 +333,10 @@ export default function Dashboard({ auth, theme }) {
       socket.off('agent:offering',  onAgentOffering);
       socket.off('call:bridged',    onCallBridged);
       socket.off('call:bridge-end', onCallEnd);
-      socket.off('channel:hangup',  onHangup);
       socket.off('agent:no-answer', onAgentNoAnswer);
       socket.off('agent:status',    onAgentStatus);
       socket.off('agent:state',     onAgentState);
-      socket.off('call:enqueued',   onQueueUpdate);
+      socket.off('queue:changed',   onQueueUpdate);
       socket.off('call:abandoned',  onAbandoned);
       socket.off('agent:phone',          onAgentPhone);
       socket.off('agent:webrtc-changed', onWebrtcChanged);
@@ -385,9 +399,13 @@ export default function Dashboard({ auth, theme }) {
   }, [finishEndedSession]);
   useEffect(() => () => clearTimeout(retry.current), []);
 
+  // F-1b D2: ask the server FIRST. During a call it refuses (409 call_in_progress) and the
+  // phone and the call stay up. Other failures (offline, ended session) sign out as before.
   async function handleLogout() {
+    try { await api.setStatus('Logged Out'); } catch (err) {
+      if (err?.code === 'call_in_progress') { setToast(err.message); return; }
+    }
     await stopSoftphone();
-    try { await api.setStatus('Logged Out'); } catch {}
     logout();
   }
 

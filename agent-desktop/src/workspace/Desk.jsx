@@ -28,9 +28,13 @@ import RingAlertOffer from '../alerts/RingAlertOffer.jsx';
 import { api } from '../api/client.js';
 import { useNewEvaluationCount } from '../quality/useNewEvaluationCount.js';
 import { useMediaQuery } from '../hooks/useMediaQuery.js';
+
 import {
   CustomerPanel, QueueSummary, ActivityStrip, NotReachableBanner,
 } from './ContextPanels.jsx';
+
+/** F-1b D2 — shown on Sign out while a call rings or is live (same words as the server's 409). */
+export const SIGN_OUT_BLOCKED = 'Finish the call first';
 
 // QM1 "My evaluations": its own chunk, loaded only when the agent opens Quality.
 const QualityPage = lazy(() => import('../quality/QualityPage.jsx'));
@@ -56,6 +60,16 @@ export default function Desk({ phone, data, actions, theme, nav }) {
   const usesBrowserPhone = Boolean(webrtcAllowed);
   const presence = phonePresence({ allowed: usesBrowserPhone, engine: phone?.state || null, server: serverPhone });
   const callOnPhone = Boolean(phone?.state?.call && phone.state.call.status !== 'ended');
+  // F-1b D2: a call is ringing or live (browser phone incl. hold / consult / conference, or the
+  // server's view of a desk-phone call) → no sign-out, and a warning before the tab closes.
+  const callBusy = phoneHasLiveCall(phone?.state) || callState?.phase === 'ringing' || callState?.phase === 'talking';
+  const signOutBlockedReason = callBusy ? SIGN_OUT_BLOCKED : null;
+  useEffect(() => {
+    if (!callBusy) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [callBusy]);
   // Context panels (customer, caller history, callbacks, colleagues, queues) mount in
   // exactly one place: the right-hand aside from 1280 px, inline below the call otherwise.
   const wide = useMediaQuery('(min-width: 1280px)');
@@ -178,6 +192,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
       lamps={lamps}
       theme={theme}
       onLogout={onLogout}
+      signOutBlockedReason={signOutBlockedReason}
       nav={railNav}
       activeView={view}
       onNavigate={setView}
@@ -191,6 +206,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
           onStatusChange={onStatusChange}
           onError={setToast}
           availableBlockedReason={blockedReason}
+          signOutBlockedReason={signOutBlockedReason}
           openRequest={statusMenuRequest}
         />
       }

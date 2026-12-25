@@ -90,10 +90,11 @@ describe('ColleaguesPanel', () => {
     expect(host.textContent).toContain('Bea Break');
   });
 
-  it('updates live from agent:state events', async () => {
+  it('updates live from colleague:status events (F-1b: slim presence, not agent:state)', async () => {
     await act(async () => root.render(createElement(ColleaguesPanel, {})));
     await flush();
-    await act(async () => handlers['agent:state']({ agentId: 'amy', state: 'In a queue call' }));
+    expect(handlers['agent:state']).toBeUndefined();
+    await act(async () => handlers['colleague:status']({ agentId: 'amy', state: 'In a queue call' }));
     expect(host.textContent).toContain('Ext 1002 · On call');
   });
 
