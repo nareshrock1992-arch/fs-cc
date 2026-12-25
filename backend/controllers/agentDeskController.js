@@ -454,7 +454,13 @@ export async function agentCallHistoryDetail(req, res) {
         c.wait_seconds, c.talk_seconds, c.abandoned, c.disposition,
         ah.ring_start, ah.ring_end, ah.ring_seconds,
         ah.talk_start, ah.talk_end, ah.talk_seconds AS agent_talk_seconds, ah.missed,
-        EXTRACT(EPOCH FROM (c.end_time - c.start_time))::INT AS total_seconds,
+        -- Unknown ("—") when the backend closed the call without seeing its end (restart, outage):
+        -- it then leaves the talk time (answered) or the wait (not answered) unknown, and end_time
+        -- is the clean-up time.
+        CASE WHEN (c.agent_answer_time IS NOT NULL AND c.talk_seconds IS NULL)
+               OR (c.agent_answer_time IS NULL AND c.queue_enter_time IS NOT NULL AND c.wait_seconds IS NULL)
+             THEN NULL
+             ELSE EXTRACT(EPOCH FROM (c.end_time - c.start_time))::INT END AS total_seconds,
         w.disposition_code AS outcome_code, w.disposition_name AS outcome_name,
         w.notes AS outcome_notes, w.source AS outcome_source, w.updated_at AS outcome_saved_at
        FROM agent_history ah
