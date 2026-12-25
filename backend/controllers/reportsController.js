@@ -23,6 +23,15 @@ function dateRange(req) {
   };
 }
 
+// Agent Performance filters: optional exact queue name (agent_history.queue_name). Empty -> no filter.
+// Always a bound parameter, never interpolated.
+function queueFilter(req, params) {
+  const q = typeof req.query.queue === 'string' ? req.query.queue.trim() : '';
+  if (!q) return '';
+  params.push(q.slice(0, 200));
+  return `AND ah.queue_name = $${params.length}`;
+}
+
 export async function queuePerformance(req, res) {
   const { from, to } = dateRange(req);
   const { rows } = await query(
@@ -72,6 +81,8 @@ export async function queuePerformance(req, res) {
 
 export async function agentPerformance(req, res) {
   const { from, to } = dateRange(req);
+  const perfParams = [from, to];
+  const qFilter = queueFilter(req, perfParams);   // optional ?queue=
 
   // Use agent_history as the source of truth:
   //   - calls_offered  = every row (agent was offered the call)
@@ -124,9 +135,10 @@ export async function agentPerformance(req, res) {
      FROM agent_history ah
      LEFT JOIN agents a ON a.agent_id = ah.agent_id
      WHERE ah.ring_start >= $1 AND ah.ring_start < $2
+       ${qFilter}
      GROUP BY ah.agent_id, a.full_name
      ORDER BY calls_answered DESC, calls_offered DESC`,
-    [from, to]
+    perfParams
   );
   // avg_talk_seconds / total_talk_seconds now come from the query as integer
   // seconds (see SQL above); avg_talk_min / total_talk_min are retained unchanged.
@@ -144,7 +156,7 @@ export async function agentPerformance(req, res) {
 // Business-day buckets use the same `date_trunc('day', <ts> AT TIME ZONE tz)` pattern
 // as callVolumeByDay. Unresolved offerings (missed=false AND talk_start NULL) are
 // preserved exactly (they count in calls_offered, not in answered/missed).
-//   query: from, to (business dates); agent (optional agent_id filter)
+//   query: from, to (business dates); agent (optional agent_id filter); queue (optional exact queue name)
 // ─────────────────────────────────────────────────────────────────────────────
 export async function agentPerformanceDaily(req, res) {
   const { from, to } = dateRange(req);
@@ -154,6 +166,7 @@ export async function agentPerformanceDaily(req, res) {
     params.push(String(req.query.agent).trim());
     agentFilter = `AND ah.agent_id = $${params.length}`;
   }
+  const qFilter = queueFilter(req, params);       // optional ?queue=
 
   const { rows } = await query(
     `SELECT
@@ -184,6 +197,7 @@ export async function agentPerformanceDaily(req, res) {
      LEFT JOIN agents a ON a.agent_id = ah.agent_id
      WHERE ah.ring_start >= $1 AND ah.ring_start < $2
        ${agentFilter}
+       ${qFilter}
      GROUP BY day, ah.agent_id, a.full_name
      ORDER BY day ASC, ah.agent_id ASC`,
     params

@@ -6,7 +6,7 @@ import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line,
   XAxis, YAxis, CartesianGrid, Tooltip,
 } from 'recharts';
-import { Reports, Agents as AgentsApi, Stats } from '../api/client.js';
+import { Reports, Agents as AgentsApi, Queues as QueuesApi, Stats } from '../api/client.js';
 import KpiCard from '../components/KpiCard.jsx';
 import Panel from '../components/Panel.jsx';
 import EmptyState from '../components/EmptyState.jsx';
@@ -44,6 +44,58 @@ function localIsoDate(d) {
 export function addDaysStr(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// ── Period quick picks (business dates; "Custom" uses the From/To boxes) ──────
+export const PERIODS = [
+  { value: 'today',     label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: '7d',        label: 'Last 7 days' },
+  { value: '30d',       label: 'Last 30 days' },
+  { value: 'month',     label: 'This month' },
+  { value: 'custom',    label: 'Custom' },
+];
+export const DEFAULT_PERIOD = '7d';
+// from/to for a quick pick, ending on the business date `today` ('YYYY-MM-DD').
+export function periodRange(period, today) {
+  if (!today) return { from: '', to: '' };
+  switch (period) {
+    case 'today':     return { from: today, to: today };
+    case 'yesterday': { const y = addDaysStr(today, -1); return { from: y, to: y }; }
+    case '30d':       return { from: addDaysStr(today, -29), to: today };
+    case 'month':     return { from: `${today.slice(0, 8)}01`, to: today };
+    default:          return { from: addDaysStr(today, -6), to: today };   // '7d'
+  }
+}
+
+// ── Queue / agent lists that narrow each other ─────────────────────────────────
+const agentQueues = a => (Array.isArray(a?.queues) ? a.queues.map(t => t?.queue).filter(Boolean) : []);
+const possessive = n => (/s$/i.test(n) ? `${n}'` : `${n}'s`);
+// queues: Queues.list() rows ({ name, display_name }); agents: Agents.list() rows (with `queues` tiers).
+// Returns the options each list should show and the choices that still fit ('' = All).
+export function narrowFilters({ queues = [], agents = [], queue = '', agent = '' }) {
+  const label = new Map();
+  for (const q of queues) if (q?.name) label.set(q.name, q.display_name || q.name);
+  for (const a of agents) for (const n of agentQueues(a)) if (!label.has(n)) label.set(n, n);   // queue only seen on a tier
+  const allQueues = [...label].map(([name, lbl]) => ({ name, label: lbl }))
+    .sort((x, y) => x.label.localeCompare(y.label));
+  const agentRow = agents.find(a => a.agent_id === agent) || null;
+  // A choice that no longer fits falls back to "All" (only judged once the lists are known).
+  const queueKnown = !queue || allQueues.length === 0 || label.has(queue);
+  const agentKnown = !agent || agents.length === 0 || agentRow != null;
+  let q = queueKnown ? queue : '';
+  let ag = agentKnown ? agent : '';
+  if (q && ag && agentRow && !agentQueues(agentRow).includes(q)) ag = '';
+  const agentOptions = q ? agents.filter(a => agentQueues(a).includes(q)) : agents;
+  const chosenAgent = ag ? agents.find(a => a.agent_id === ag) : null;
+  const queueOptions = chosenAgent ? allQueues.filter(x => agentQueues(chosenAgent).includes(x.name)) : allQueues;
+  const queueLabel = q ? (label.get(q) || q) : '';
+  const agentName = chosenAgent ? (chosenAgent.full_name || chosenAgent.agent_id) : (ag || '');
+  return {
+    queue: q, agent: ag, agentOptions, queueOptions, queueLabel, agentName,
+    allAgentsText: q ? `All agents in ${queueLabel}` : 'All agents',
+    allQueuesText: chosenAgent ? `All of ${possessive(agentName)} queues` : 'All queues',
+  };
 }
 
 // ── Range-level KPI derivation (from TOTALS, never averages-of-averages) ───────
@@ -136,17 +188,22 @@ const COLS = [
 ];
 
 export default function AgentPerformanceDashboard() {
-  const [from, setFrom]   = useState('');
+  const [period, setPeriod] = useState(DEFAULT_PERIOD);
+  const [from, setFrom]   = useState('');           // Custom period only
   const [to, setTo]       = useState('');
   // The default range is resolved once (business date from the server) and then passed as explicit
   // dates to the whole page, so the top and the Sessions part below always show the same period.
   const [today, setToday] = useState(null);         // business date, null until resolved
   const rangeReady = today != null;
-  // A cleared box falls back to the same default the server uses (to = today, from = to − 6 days).
-  const effTo   = to || today;
-  const effFrom = from || (effTo ? addDaysStr(effTo, -6) : '');
-  const [agent, setAgent] = useState('');           // '' = All agents
+  // Custom: a cleared box falls back to the same default the server uses (to = today, from = to − 6 days).
+  // Quick picks: the range is worked out from the business date.
+  const preset  = periodRange(period, today);
+  const effTo   = period === 'custom' ? (to || today) : preset.to;
+  const effFrom = period === 'custom' ? (from || (effTo ? addDaysStr(effTo, -6) : '')) : preset.from;
+  const [agentSel, setAgent] = useState('');        // '' = All agents
+  const [queueSel, setQueue] = useState('');        // '' = All queues
   const [agents, setAgents] = useState([]);
+  const [queues, setQueues] = useState([]);
   const [rows, setRows]   = useState([]);           // /reports/agent-performance
   const [daily, setDaily] = useState([]);           // /reports/agent-daily
   const [loading, setLoading] = useState(true);
@@ -154,7 +211,34 @@ export default function AgentPerformanceDashboard() {
   const [sortKey, setSortKey] = useState('calls_answered');
   const [sortDir, setSortDir] = useState('desc');
 
-  useEffect(() => { AgentsApi.list().then(setAgents).catch(() => {}); }, []);
+  useEffect(() => { AgentsApi.list().then(r => setAgents(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
+  // Queue names also come from the agents' tiers, so the list still works if this call is refused.
+  useEffect(() => { QueuesApi.list().then(r => setQueues(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
+
+  const lists = useMemo(() => narrowFilters({ queues, agents, queue: queueSel, agent: agentSel }),
+    [queues, agents, queueSel, agentSel]);
+  const { agent, queue } = lists;
+  // Keep the stored choice in step when it no longer fits (e.g. the lists changed).
+  useEffect(() => { if (agentSel !== agent) setAgent(agent); }, [agentSel, agent]);
+  useEffect(() => { if (queueSel !== queue) setQueue(queue); }, [queueSel, queue]);
+
+  function chooseQueue(q) {
+    setQueue(q);
+    // An agent who is not in the new queue no longer fits → All agents.
+    if (q && agent) {
+      const row = agents.find(a => a.agent_id === agent);
+      if (row && !agentQueues(row).includes(q)) setAgent('');
+    }
+  }
+  function choosePeriod(p) {
+    if (p === 'custom') { setFrom(effFrom); setTo(effTo); }   // start from the range on screen
+    setPeriod(p);
+  }
+  const filtersChanged = period !== DEFAULT_PERIOD || queue !== '' || agent !== '';
+  function resetFilters() {
+    setPeriod(DEFAULT_PERIOD); setQueue(''); setAgent('');
+    if (today) { setTo(today); setFrom(addDaysStr(today, -6)); }
+  }
 
   useEffect(() => {
     let off = false;
@@ -170,6 +254,7 @@ export default function AgentPerformanceDashboard() {
     setLoading(true); setError(null);
     try {
       const params = { from: effFrom, to: effTo };
+      if (queue) params.queue = queue;                 // omitted when All queues (unchanged request)
       const [perf, day] = await Promise.all([
         Reports.agentPerformance(params),
         Reports.agentDaily({ ...params, agent: agent || undefined }),
@@ -179,7 +264,7 @@ export default function AgentPerformanceDashboard() {
     } catch (e) {
       setError(e.response?.data?.error || e.message || 'Failed to load agent performance');
     } finally { setLoading(false); }
-  }, [effFrom, effTo, agent, rangeReady]);
+  }, [effFrom, effTo, agent, queue, rangeReady]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -247,29 +332,54 @@ export default function AgentPerformanceDashboard() {
     else { setSortKey(key); setSortDir(key === 'full_name' ? 'asc' : 'desc'); }
   }
 
-  const scope = agent ? (agents.find(a => a.agent_id === agent)?.full_name || agent) : 'All agents';
+  const scope = agent ? (lists.agentName || agent) : 'All agents';
+  const queueScope = queue ? lists.queueLabel : 'All queues';
 
   return (
     <div className="space-y-4">
       {/* ── Filters ─────────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-[0.6875rem] font-semibold text-ink-faint">From</span>
-          <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="field-input w-auto" />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-[0.6875rem] font-semibold text-ink-faint">To</span>
-          <input type="date" value={to} onChange={e => setTo(e.target.value)} className="field-input w-auto" />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-[0.6875rem] font-semibold text-ink-faint">Agent</span>
-          <select value={agent} onChange={e => setAgent(e.target.value)} className="field-input w-auto">
-            <option value="">All agents</option>
-            {agents.map(a => <option key={a.agent_id} value={a.agent_id}>{a.full_name} ({a.agent_id})</option>)}
+        <label className="flex flex-col gap-1 min-w-0 max-w-full">
+          <span className="text-[0.6875rem] font-semibold text-ink-faint">Period</span>
+          <select aria-label="Period" value={period} onChange={e => choosePeriod(e.target.value)} className="field-input w-auto max-w-full">
+            {PERIODS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
         </label>
-        <span className="text-[0.6875rem] text-ink-faint pb-2" data-testid="ap-scope">
-          Scope: <strong className="text-ink-dim">{scope}</strong>
+        {period === 'custom' && (
+          <>
+            <label className="flex flex-col gap-1 min-w-0 max-w-full">
+              <span className="text-[0.6875rem] font-semibold text-ink-faint">From</span>
+              <input type="date" aria-label="From" value={from} onChange={e => setFrom(e.target.value)} className="field-input w-auto max-w-full" />
+            </label>
+            <label className="flex flex-col gap-1 min-w-0 max-w-full">
+              <span className="text-[0.6875rem] font-semibold text-ink-faint">To</span>
+              <input type="date" aria-label="To" value={to} onChange={e => setTo(e.target.value)} className="field-input w-auto max-w-full" />
+            </label>
+          </>
+        )}
+        <label className="flex flex-col gap-1 min-w-0 max-w-full">
+          <span className="text-[0.6875rem] font-semibold text-ink-faint">Queue</span>
+          <select aria-label="Queue" value={queue} onChange={e => chooseQueue(e.target.value)} className="field-input w-auto max-w-full">
+            <option value="">{lists.allQueuesText}</option>
+            {lists.queueOptions.map(q => <option key={q.name} value={q.name}>{q.label}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 min-w-0 max-w-full">
+          <span className="text-[0.6875rem] font-semibold text-ink-faint">Agent</span>
+          <select aria-label="Agent" value={agent} onChange={e => setAgent(e.target.value)} className="field-input w-auto max-w-full">
+            <option value="">{lists.allAgentsText}</option>
+            {lists.agentOptions.map(a => <option key={a.agent_id} value={a.agent_id}>{a.full_name} ({a.agent_id})</option>)}
+          </select>
+        </label>
+        {filtersChanged && (
+          <button type="button" onClick={resetFilters}
+            className="pb-2 text-xs font-medium text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/50 rounded-sm">
+            Reset filters
+          </button>
+        )}
+        <span className="text-[0.6875rem] text-ink-faint pb-2 min-w-0" data-testid="ap-scope">
+          Scope: <strong className="text-ink-dim">{queueScope}</strong>
+          {' · '}<strong className="text-ink-dim">{scope}</strong>
           {rangeReady && ` · ${effFrom} to ${effTo}`}
         </span>
       </div>
