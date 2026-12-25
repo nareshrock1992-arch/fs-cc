@@ -574,13 +574,15 @@ export async function getCDRReport(req, res) {
        ch.talk_seconds,
 
        -- ── Abandoned seconds ────────────────────────────────────────────────
-       -- Only populated when the call was NOT answered.
-       -- Uses queue_enter_time → end_time (full wait time in system).
+       -- Only populated when the call was NOT answered: the caller's wait, queue entry → hang-up.
+       -- Taken from wait_seconds, which holds exactly that when the hang-up was seen, and is unknown
+       -- (NULL, shown "—") when the backend closed the call later without seeing its end (restart,
+       -- FreeSWITCH outage); end_time is then the clean-up time, not the hang-up.
        CASE
          WHEN ch.abandoned = true
               AND ch.queue_enter_time IS NOT NULL
               AND ch.end_time         IS NOT NULL
-           THEN EXTRACT(EPOCH FROM (ch.end_time - ch.queue_enter_time))::INT
+           THEN ch.wait_seconds
          ELSE NULL
        END AS abandoned_seconds,
 
