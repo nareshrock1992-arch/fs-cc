@@ -104,7 +104,11 @@ export function narrowFilters({ queues = [], agents = [], queue = '', agent = ''
 // For "All agents", counts/totals sum exactly; averages are recomputed from
 // totals: answer_rate = Σanswered/Σoffered, avg_talk = Σtotal_talk/Σanswered,
 // avg_ring = Σtotal_ring/Σoffered (per-offered-leg weighted).
-function deriveKpis(rows, singleAgentRow) {
+// An agent who is chosen but has no row (no calls in this period / queue) shows
+// zeros, never the team totals.
+const EMPTY_KPIS = { offered: 0, answered: 0, missed: 0, answer_rate: null, avg_talk: null, total_talk: 0, avg_ring: null };
+function deriveKpis(rows, singleAgentRow, agentChosen = false) {
+  if (agentChosen && !singleAgentRow) return EMPTY_KPIS;
   if (singleAgentRow) {
     const r = singleAgentRow;
     return {
@@ -269,7 +273,7 @@ export default function AgentPerformanceDashboard() {
   useEffect(() => { load(); }, [load]);
 
   const singleAgentRow = agent ? rows.find(r => r.agent_id === agent) || null : null;
-  const kpi = useMemo(() => deriveKpis(rows, singleAgentRow), [rows, singleAgentRow]);
+  const kpi = useMemo(() => deriveKpis(rows, singleAgentRow, Boolean(agent)), [rows, singleAgentRow, agent]);
   const series = useMemo(() => buildDaily(daily, Boolean(agent)), [daily, agent]);
 
   const tableRows = useMemo(() => {
@@ -411,6 +415,9 @@ export default function AgentPerformanceDashboard() {
 
           {rows.length === 0 ? (
             <Panel><EmptyState icon={Users} title="No agent activity" body="No agent legs were recorded for the selected period." /></Panel>
+          ) : agent && !singleAgentRow ? (
+            <Panel><EmptyState icon={Users} title={`No calls for ${lists.agentName || agent}`}
+              body="No calls were offered to this agent for the queue and dates shown above. Choose another period or queue, or Reset filters." /></Panel>
           ) : (
             <>
               {/* ── Comparison table ──────────────────────────────────────────── */}
