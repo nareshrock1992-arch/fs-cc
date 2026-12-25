@@ -128,6 +128,7 @@ describe('admin', () => {
   });
 
   it('supervisor forcing Logged Out also closes the phone session', async () => {
+    query.mockResolvedValueOnce({ rows: [{ status: 'Available', active: true }] });   // the agent exists
     await setAgentStatus({ params: { agentId: 'alice' }, body: { status: 'Logged Out' } }, res());
     expect(presence.agentLoggedOut).toHaveBeenCalledWith('alice');
   });

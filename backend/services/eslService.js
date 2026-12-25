@@ -10,6 +10,7 @@ import { handleOverflowEvent } from './overflowFileService.js';
 import { QUEUE_XML_COLUMNS, RECORDING_TEMPLATE } from './queueOptions.js';
 import { noteCallEnded } from './recordingService.js';
 import { outsideRequestContext } from '../utils/logger.js';
+import { createSwitchedOffGuard } from './switchedOffGuard.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -325,6 +326,9 @@ export const cc = {
   queueListMembers: (name) => eslApi(`callcenter_config queue list members ${name}`).then(parseFsTable),
   queueCount:       (name) => eslApi(`callcenter_config queue count ${name}`)
 };
+
+// Switched-off agents never stay Available or On Break (see switchedOffGuard.js).
+const switchedOffGuard = createSwitchedOffGuard({ setStatus: (agentId, status) => cc.agentSetStatus(agentId, status) });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Hourly stats helper — called when a call is finalized
@@ -1008,6 +1012,9 @@ async function finaliseAgentHistoryMissed(callUuid) {
 // callcenter::info CUSTOM event handler
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Exported for tests only (switchedOffAgent wiring test). */
+export { handleCallcenterEvent as _handleCallcenterEventForTests };
+
 async function handleCallcenterEvent(evt) {
   const subclass = evt.getHeader('Event-Subclass');
   if (subclass !== 'callcenter::info') return;
@@ -1024,6 +1031,9 @@ async function handleCallcenterEvent(evt) {
       const agentId = evt.getHeader('CC-Agent');
       const status  = evt.getHeader('CC-Agent-Status');
       if (!agentId) break;
+      // Owner decision 2026-12-23: a switched-off agent is set Logged Out again; the wrong
+      // status is neither stored nor broadcast (the correction's own Logged Out event follows).
+      if (await switchedOffGuard.onStatusEvent(agentId, status)) break;
       try {
         await upsertAgentStatus(agentId, status, null);
         await query(

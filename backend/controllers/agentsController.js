@@ -511,20 +511,37 @@ export async function setAgentStatus(req, res) {
   if (!VALID_STATUSES.includes(status)) {
     return res.status(400).json({ error: `status must be one of: ${VALID_STATUSES.join(', ')}` });
   }
-  const { rows: before } = await query(`SELECT status FROM agents WHERE agent_id = $1`, [agentId]);
+  const { rows: before } = await query(`SELECT status, active FROM agents WHERE agent_id = $1`, [agentId]);
+  if (!before[0]) return res.status(404).json({ error: 'Agent not found' });
+  // Owner decision 2026-12-23: a switched-off agent can only be Logged Out. Refused before
+  // any FreeSWITCH command or database change.
+  if (before[0].active === false && status !== 'Logged Out') {
+    return res.status(409).json({
+      error: 'This agent is switched off. Switch the agent on in Edit Agent first.',
+      code: 'agent_switched_off',
+    });
+  }
   try { await cc.agentSetStatus(agentId, status); } catch (e) { /* ESL offline */ }
   // Admin-forced status changes carry no break reason. Keep the agent's current
   // break_code / break_started_at consistent: cleared unless forced On Break.
-  await query(
+  // `active OR Logged Out`: if the agent was switched off after the check above (a parallel
+  // save), the database is not set Available; FreeSWITCH is corrected by the event guard.
+  const upd = await query(
     `UPDATE agents
         SET status           = $2,
             break_code       = NULL,
             break_started_at = CASE WHEN $3::bool THEN now() ELSE NULL END
-      WHERE agent_id = $1`,
+      WHERE agent_id = $1 AND (active IS NOT FALSE OR $4::bool)`,
     // $3 is separate on purpose: reusing $2 in "$2 = 'On Break'" made PostgreSQL deduce two
     // types for $2 (varchar column vs text literal) and every call failed with HTTP 500.
-    [agentId, status, status === 'On Break']
+    [agentId, status, status === 'On Break', status === 'Logged Out']
   );
+  if (upd?.rowCount === 0) {
+    return res.status(409).json({
+      error: 'This agent is switched off. Switch the agent on in Edit Agent first.',
+      code: 'agent_switched_off',
+    });
+  }
   await query(
     `INSERT INTO agent_state_log (agent_id, status, reason) VALUES ($1,$2,'manual')`,
     [agentId, status]
