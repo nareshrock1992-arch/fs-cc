@@ -22,16 +22,16 @@ const HEALTH = {
 };
 
 // checked/onCheck (LO-3 Queues tab): tick queues to focus the screen on them. onSelect is optional.
-export function QueuePerformance({ rows, selected, onSelect, hours = {}, checked, onCheck, title = 'Queue performance',
+export function QueuePerformance({ rows, selected, onSelect, hours = {}, checked, onCheck, title = 'Queue performance', fill = false,
   count, action, footer, emptyTitle = 'No queue statistics', emptyBody = 'queue figures appear once the statistics load' }) {
   return (
-    <Panel title={title} eyebrow="Live + today" count={count ?? rows.length} noPad action={action}>
+    <Panel title={title} eyebrow="Live + today" count={count ?? rows.length} noPad action={action} fill={fill}>
       {rows.length === 0 ? (
         <EmptyState compact title={emptyTitle} body={emptyBody} />
       ) : (
-        <div className="overflow-auto">
+        <div className={`overflow-auto ${fill ? 'tall:flex-1 tall:min-h-0' : ''}`}>
           <table className="data-table" style={{ minWidth: 640 }}>
-            <thead>
+            <thead className="sticky top-0 z-10">
               <tr>
                 {onCheck && <th scope="col" className="th w-8"><span className="sr-only">Select</span></th>}
                 {['Queue', 'Waiting', 'Longest', 'Service level', 'Calls / abandoned', 'Agents avail / in', 'Health'].map((h) => (

@@ -6,7 +6,7 @@ const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 
 // Queue scope bar (LO-2): which queues this screen is about. Every figure and list below follows it.
 // queues: [{ name, display }] (configured queues); scope: [] = all queues, else queue names.
-export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDeleteSet, agentsInScope, callsInScope }) {
+export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDeleteSet, agentsInScope, callsInScope, showCount = true }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState('');
   const [setName, setSetName] = useState('');
@@ -37,11 +37,10 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
 
   return (
     <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="scope-bar">
-      <span className="text-xs font-semibold text-ink-dim">Queues</span>
       <button ref={btnRef} type="button" onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={`Queue scope: ${label}`}
-        className="input-sm inline-flex items-center justify-between gap-2 min-w-[13rem] font-medium hover:bg-surface-2">
-        <span>{label}</span><ChevronDown size={14} className="text-ink-faint" aria-hidden="true" />
+        className="input-sm inline-flex items-center gap-1.5 font-medium hover:bg-surface-2">
+        <span className="font-normal text-ink-faint" aria-hidden="true">Queues</span><span>{label}</span><ChevronDown size={14} className="text-ink-faint" aria-hidden="true" />
       </button>
       {scope.length > 0 && (
         <span className="flex items-center gap-1.5 text-xs text-ink-dim min-w-0">
@@ -52,9 +51,11 @@ export default function ScopeBar({ queues, scope, onScope, sets, onSaveSet, onDe
           <button type="button" onClick={() => onScope([])} className="font-medium text-primary hover:underline">Clear</button>
         </span>
       )}
-      <span className="ml-auto text-xs text-ink-faint tabular-nums">
-        {agentsInScope} agent{agentsInScope === 1 ? '' : 's'} · {callsInScope} open call{callsInScope === 1 ? '' : 's'} in scope
-      </span>
+      {/* Short on screen so the command bar stays one line (LO-6a); screen readers hear the full sentence. */}
+      {/* Hidden while the KPIs are collapsed: the one-line summary takes its place in the bar. */}
+      {showCount && <span className="ml-auto text-xs text-ink-faint tabular-nums whitespace-nowrap" title="Agents and open calls in the queues in scope">
+        {agentsInScope} agent{agentsInScope === 1 ? '' : 's'} · {callsInScope} <span className="sr-only">open </span>call{callsInScope === 1 ? '' : 's'}<span className="sr-only"> in scope</span>
+      </span>}
 
       {open && (
         <div ref={popRef} role="dialog" aria-label="Choose queues"

@@ -17,7 +17,7 @@ export function WorkspaceTabs({ tabs, active, onChange }) {
   };
   return (
     <div role="tablist" aria-label="Live operations views" onKeyDown={onKey}
-      className="flex items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
+      className="flex shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
       {tabs.map((t) => {
         const on = t.id === active;
         return (
@@ -39,9 +39,15 @@ export function WorkspaceTabs({ tabs, active, onChange }) {
   );
 }
 
-export function TabPanel({ id, children }) {
+// fill (LO-6a, desktop-size windows only): 'list' = the tab's list panel takes the remaining height and scrolls
+// inside; 'scroll' = the whole tab scrolls as one area. Smaller windows: normal page flow.
+const FILL = {
+  list: 'flex flex-col gap-3 tall:flex-1 tall:min-h-0',
+  scroll: 'space-y-3 tall:flex-1 tall:min-h-0 tall:overflow-auto',
+};
+export function TabPanel({ id, children, fill }) {
   return (
-    <div role="tabpanel" id={`lo-panel-${id}`} aria-labelledby={`lo-tab-${id}`} className="space-y-3">
+    <div role="tabpanel" id={`lo-panel-${id}`} aria-labelledby={`lo-tab-${id}`} className={FILL[fill] || 'space-y-3'}>
       {children}
     </div>
   );
@@ -51,7 +57,7 @@ export function TabPanel({ id, children }) {
 export function TabToolbar({ search, onSearch, placeholder, children, shown, total, onReset, right }) {
   const filtered = shown !== total;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
       {onSearch && (
         <div className="relative">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" aria-hidden="true" />

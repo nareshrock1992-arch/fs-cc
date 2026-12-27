@@ -81,6 +81,7 @@ export function buildQueueRows(queueStats, callRows, agentRows) {
 /**
  * Operational alerts derived from live data only. Severity: critical | warning.
  * Ringing threshold 30 s = agent not answering an offered call.
+ * `target` (LO-6a): the queue or agent an alert is about, so the alerts menu can open it.
  */
 export function buildAlerts({ health, pqFailed, queueRows, agentRows }) {
   const out = [];
@@ -89,17 +90,17 @@ export function buildAlerts({ health, pqFailed, queueRows, agentRows }) {
   if (pqFailed) out.push({ id: 'pq', sev: 'warning', title: 'IVR monitor unavailable', detail: 'Callers in the IVR may not be shown.' });
   for (const q of queueRows) {
     if (q.waiting && q.available === 0) {
-      out.push({ id: `noagent-${q.name}`, sev: 'critical', title: `${q.display}: no agent available`,
+      out.push({ id: `noagent-${q.name}`, sev: 'critical', target: { kind: 'queue', id: q.name }, title: `${q.display}: no agent available`,
         detail: `${q.waiting} caller${q.waiting === 1 ? '' : 's'} waiting, ${q.loggedIn} agent${q.loggedIn === 1 ? '' : 's'} logged in.` });
     }
     if (q.breached) {
-      out.push({ id: `sla-${q.name}`, sev: 'critical', title: `${q.display}: service level breached`,
+      out.push({ id: `sla-${q.name}`, sev: 'critical', target: { kind: 'queue', id: q.name }, title: `${q.display}: service level breached`,
         detail: `${q.breached} caller${q.breached === 1 ? '' : 's'} waiting over ${q.slaSeconds}s.` });
     }
   }
   for (const a of agentRows) {
     if (a.operational_state === 'Ringing' && (a._stateDur ?? 0) >= 30) {
-      out.push({ id: `ring-${a.agent_id}`, sev: 'warning', title: `${a.full_name || a.agent_id} not answering`,
+      out.push({ id: `ring-${a.agent_id}`, sev: 'warning', target: { kind: 'agent', id: a.agent_id }, title: `${a.full_name || a.agent_id} not answering`,
         detail: `Ringing for ${a._stateDur}s.` });
     }
   }
