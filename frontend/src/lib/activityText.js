@@ -111,6 +111,20 @@ function exported(r) {
   const rows = n != null ? `, ${n} ${Number(n) === 1 ? 'row' : 'rows'}` : '';
   return `Exported a report${what}${range}${rows}`;
 }
+const who = (r) => (r.entity_type === 'agent' ? `Agent ${r.entity_id}` : `User ${r.entity_id}`);
+const why = (r) => (r.new_value?.reason ? ` — ${r.new_value.reason}` : '');
+function sessionEnded(r) {
+  const v = r.new_value || {};
+  if (v.end_kind === 'revoked') return `${who(r)}: signed out everywhere (${({ password_reset: 'password changed', pin_reset: 'PIN changed', deactivated: 'switched off' })[v.reason] || 'access changed'})`;
+  const app = v.app === 'desk' ? 'desk ' : v.app === 'portal' ? 'portal ' : '';
+  return `${who(r)}: ${app}session ended${v.on_call ? ' (on a call — the call continued)' : ''}${v.logged_out ? ', set to Logged Out' : ''}${why(r)}${fromIp(r)}`;
+}
+function sessionsEndedAll(r) {
+  const v = r.new_value || {};
+  const n = Number(v.count) || 0;
+  if (v.self) return `${who(r)} signed out ${n} other device${n === 1 ? '' : 's'}${fromIp(r)}`;
+  return `${who(r)}: all sessions ended (${n})${v.logged_out ? ', set to Logged Out' : ''}${why(r)}${fromIp(r)}`;
+}
 const signInName = (r) => r.new_value?.username || r.new_value?.agent_id || r.entity_id;
 
 const SENTENCES = {
@@ -132,6 +146,14 @@ const SENTENCES = {
   USER_DELETED:         (r) => `User ${r.entity_id} removed`,
   USER_PERMISSIONS_SET: (r) => `User ${r.entity_id} may now: ${perms(r.new_value?.permissions)}`,
   USER_PASSWORD_RESET:  (r) => `User ${r.entity_id}: password reset`,
+  // 0d sign-in sessions
+  SIGN_OUT:             (r) => `Signed out${fromIp(r)}`,
+  AGENT_SIGN_OUT:       (r) => `Agent ${r.entity_id} signed out of the agent desk${r.new_value?.logged_out ? ' (set to Logged Out)' : ''}`,
+  SESSION_ENDED:        sessionEnded,
+  SESSIONS_ENDED_ALL:   sessionsEndedAll,
+  SESSION_RENEWED:      (r) => `${r.entity_type === 'agent' ? `Agent ${r.entity_id}` : `User ${r.entity_id}`} signed in again before the time limit`,
+  SESSION_EXPIRED:      (r) => `${r.entity_type === 'agent' ? `Agent ${r.entity_id}` : `User ${r.entity_id}`}: signed out — ${(r.new_value?.reason ?? r.new_value?.end_kind) === 'idle' ? 'idle too long' : 'time limit reached'}`,
+  AGENT_LOGGED_OUT:     (r) => `Agent ${r.entity_id} set to Logged Out (last desk session ended)${r.new_value?.result === 'failed' ? ' — could not log out in the phone system' : ''}`,
   USER_MONITOR_EXTENSION_SET: (r) => r.new_value?.monitor_extension
     ? `User ${r.entity_id}: phone for listening set to ${listenPhone(r.new_value)}${r.old_value?.monitor_extension ? ` (was ${listenPhone(r.old_value)})` : ''}`
     : `User ${r.entity_id}: phone for listening removed`,

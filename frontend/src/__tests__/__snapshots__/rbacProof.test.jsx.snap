@@ -26,6 +26,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -58,6 +59,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/system-health → SystemHealth",
   "/users": "/users → UserManagement",
   "/wallboard": "/wallboard → Wallboard",
@@ -90,6 +92,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/system-health → SystemHealth",
   "/users": "/users → UserManagement",
   "/wallboard": "/wallboard → Wallboard",
@@ -122,6 +125,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/ → Dashboard",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -154,6 +158,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/ → Dashboard",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -186,6 +191,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -218,6 +224,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/ → Dashboard",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -250,6 +257,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/login → Login",
   "/reports/call-history": "/login → Login",
   "/reports/quality": "/login → Login",
+  "/security/sessions": "/login → Login",
   "/system-health": "/login → Login",
   "/users": "/login → Login",
   "/wallboard": "/login → Login",
@@ -282,6 +290,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -314,6 +323,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -346,6 +356,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -378,6 +389,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -410,6 +422,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -442,6 +455,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -474,6 +488,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -506,6 +521,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -538,6 +554,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -570,6 +587,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/reports/break-history → BreakHistory",
   "/reports/call-history": "/reports/call-history → CallHistory",
   "/reports/quality": "/reports/quality → QualityReport",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -602,6 +620,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -634,6 +653,7 @@ exports[`RBAC proof — every route × every kind of user lands where it does on
   "/reports/break-history": "/ → Dashboard",
   "/reports/call-history": "/ → Dashboard",
   "/reports/quality": "/ → Dashboard",
+  "/security/sessions": "/security/sessions → ActiveSessions",
   "/system-health": "/ → Dashboard",
   "/users": "/ → Dashboard",
   "/wallboard": "/wallboard → Wallboard",
@@ -648,6 +668,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -657,8 +678,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -702,6 +726,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Activity Log → /activity-log",
       "Quality forms → /quality-forms",
       "User Management → /users",
+      "Active sessions → /security/sessions",
       "Call recording → /call-recording",
       "System health → /system-health",
     ],
@@ -717,6 +742,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Activity Log",
       "Quality forms",
       "User Management",
+      "Active sessions",
       "Call recording",
       "System health",
     ],
@@ -763,6 +789,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Activity Log → /activity-log",
       "Quality forms → /quality-forms",
       "User Management → /users",
+      "Active sessions → /security/sessions",
       "Call recording → /call-recording",
       "System health → /system-health",
     ],
@@ -778,6 +805,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Activity Log",
       "Quality forms",
       "User Management",
+      "Active sessions",
       "Call recording",
       "System health",
     ],
@@ -874,6 +902,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -883,8 +912,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -936,6 +968,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -945,8 +978,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -968,6 +1004,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -977,8 +1014,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -1011,9 +1051,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Queues → /queues",
       "Callbacks → /callbacks",
       "Break Codes → /break-codes",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Break Codes",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1047,9 +1089,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Queues → /queues",
       "Callbacks → /callbacks",
       "Business hours → /business-hours",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Business hours",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1083,9 +1127,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Queues → /queues",
       "Callbacks → /callbacks",
       "Call Outcomes → /disposition-codes",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Call Outcomes",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1119,9 +1165,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Queues → /queues",
       "Callbacks → /callbacks",
       "Activity Log → /activity-log",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Activity Log",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1144,6 +1192,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -1153,8 +1202,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -1191,6 +1243,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Break History → /reports/break-history",
       "Call History → /reports/call-history",
       "Quality → /reports/quality",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Reports",
@@ -1198,6 +1251,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Break History",
       "Call History",
       "Quality",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1235,6 +1289,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Break History → /reports/break-history",
       "Call History → /reports/call-history",
       "Quality → /reports/quality",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Reports",
@@ -1242,6 +1297,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Break History",
       "Call History",
       "Quality",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1283,6 +1339,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Business hours → /business-hours",
       "Call Outcomes → /disposition-codes",
       "Activity Log → /activity-log",
+      "Active sessions → /security/sessions",
     ],
     "management": [
       "Reports",
@@ -1294,6 +1351,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Business hours",
       "Call Outcomes",
       "Activity Log",
+      "Active sessions",
     ],
     "operations": [
       "Dashboard",
@@ -1316,6 +1374,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -1325,8 +1384,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",
@@ -1348,6 +1410,7 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
   "sidebar": {
     "headings": [
       "Operations",
+      "Management",
     ],
     "links": [
       "Dashboard → /",
@@ -1357,8 +1420,11 @@ exports[`RBAC proof — sidebar items, Management heading and account menu per u
       "Agents → /agents",
       "Queues → /queues",
       "Callbacks → /callbacks",
+      "Active sessions → /security/sessions",
     ],
-    "management": [],
+    "management": [
+      "Active sessions",
+    ],
     "operations": [
       "Dashboard",
       "Live Operations",

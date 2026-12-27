@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, PhoneCall, Users, Layers,
-  Activity, BarChart3, Radio, ShieldCheck, Coffee, History, Headphones, Gauge, X, ClipboardCheck, ScrollText, Tv,
+  Activity, BarChart3, Radio, ShieldCheck, MonitorSmartphone, Coffee, History, Headphones, Gauge, X, ClipboardCheck, ScrollText, Tv,
   PhoneForwarded, Clock, HeartPulse, FileAudio, ListChecks, Star,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth.js';
@@ -20,7 +20,7 @@ const BASE_NAV = [
   { to: '/queues',         label: 'Queues',          icon: Layers },
 ];
 
-const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/call-recording', '/system-health', '/reports/quality', '/quality-forms'];
+const MANAGEMENT_PATHS = ['/reports', '/agent-performance', '/reports/break-history', '/reports/call-history', '/break-codes', '/business-hours', '/disposition-codes', '/activity-log', '/users', '/security/sessions', '/call-recording', '/system-health', '/reports/quality', '/quality-forms'];
 
 const REPORTS_ITEM       = { to: '/reports',                label: 'Reports',         icon: BarChart3 };
 const AGENT_PERF_ITEM    = { to: '/agent-performance',      label: 'Agent Performance', icon: Gauge };
@@ -31,6 +31,7 @@ const HOURS_ITEM         = { to: '/business-hours',        label: 'Business hour
 const OUTCOMES_ITEM     = { to: '/disposition-codes',      label: 'Call Outcomes',   icon: ClipboardCheck };
 const ACTIVITY_ITEM      = { to: '/activity-log',           label: 'Activity Log',    icon: ScrollText };
 const USERS_ITEM         = { to: '/users',                  label: 'User Management', icon: ShieldCheck };
+const SESSIONS_ITEM      = { to: '/security/sessions',      label: 'Active sessions', icon: MonitorSmartphone };
 const HEALTH_ITEM        = { to: '/system-health',          label: 'System health',   icon: HeartPulse };
 const RECORDING_ITEM     = { to: '/call-recording',         label: 'Call recording',  icon: FileAudio };
 const CALLBACKS_ITEM     = { to: '/callbacks',              label: 'Callbacks',       icon: PhoneForwarded };
@@ -124,7 +125,7 @@ const NAV_ITEMS = [
   CALLBACKS_ITEM,
   REPORTS_ITEM, AGENT_PERF_ITEM, BREAK_HISTORY_ITEM, CALL_HISTORY_ITEM, QUALITY_REPORT_ITEM,
   BREAK_CODES_ITEM, HOURS_ITEM, OUTCOMES_ITEM, ACTIVITY_ITEM,
-  QUALITY_FORMS_ITEM, USERS_ITEM, RECORDING_ITEM, HEALTH_ITEM,
+  QUALITY_FORMS_ITEM, USERS_ITEM, SESSIONS_ITEM, RECORDING_ITEM, HEALTH_ITEM,
 ];
 
 function SidebarContent({ onNavigate }) {

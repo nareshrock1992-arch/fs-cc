@@ -35,6 +35,7 @@ vi.mock('../pages/LiveOperations.jsx', () => ({ default: () => 'PAGE:LiveOperati
 vi.mock('../pages/Reports.jsx', () => ({ default: () => 'PAGE:Reports' }));
 vi.mock('../pages/AgentPerformanceDashboard.jsx', () => ({ default: () => 'PAGE:AgentPerformance' }));
 vi.mock('../pages/UserManagement.jsx', () => ({ default: () => 'PAGE:UserManagement' }));
+vi.mock('../pages/ActiveSessions.jsx', () => ({ default: () => 'PAGE:ActiveSessions' }));
 vi.mock('../pages/BreakCodes.jsx', () => ({ default: () => 'PAGE:BreakCodes' }));
 vi.mock('../pages/BusinessHours.jsx', () => ({ default: () => 'PAGE:BusinessHours' }));
 vi.mock('../pages/DispositionCodes.jsx', () => ({ default: () => 'PAGE:DispositionCodes' }));
@@ -83,6 +84,7 @@ const ROUTES = [
   ['/quality-forms', 'QualityForms', 'admin'],
   ['/quality-forms/7', 'QualityFormBuilder', 'admin'],
   ['/users', 'UserManagement', 'admin'],
+  ['/security/sessions', 'ActiveSessions', 'sup'],   // 0d: every staff user (own sessions at least); the server scopes the rest
   ['/quality/calls/abc-123', 'EvaluateCall', 'quality'],
   ['/quality/evaluations/5', 'EvaluationDetail', 'quality'],
   ['/login', 'Login', 'public'],
@@ -137,7 +139,8 @@ function expectedSidebar(u) {
     ...(has('manage_business_hours') ? ['Business hours'] : []),
     ...(has('manage_dispositions') ? ['Call Outcomes'] : []),
     ...(has('view_activity_log') ? ['Activity Log'] : []),
-    ...(isAdmin ? ['Quality forms', 'User Management', 'Call recording', 'System health'] : []),
+    ...(isAdmin ? ['Quality forms', 'User Management', 'Active sessions', 'Call recording', 'System health'] : []),
+    ...(!isAdmin && u?.role === 'supervisor' ? ['Active sessions'] : []),   // 0d: own sessions at least
   ];
   return { operations, management, managementHeading: management.length > 0 };
 }
