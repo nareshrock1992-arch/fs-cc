@@ -21,7 +21,7 @@ describe('ticket store', () => {
     const { ticket, expiresInMs } = s.issue({ agentId: 'alice', extension: '1001' });
     expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(expiresInMs).toBe(30_000);
-    expect(s.consume(ticket)).toEqual({ agentId: 'alice', extension: '1001', kind: 'connect' });
+    expect(s.consume(ticket)).toEqual({ agentId: 'alice', extension: '1001', kind: 'connect', sid: null });   // 0d: no sid given → null
   });
 
   it('is single use — replay is refused', () => {

@@ -10,7 +10,7 @@ import { ControlTile } from './PhoneParts.jsx';
  */
 export default function CallControls({
   interaction, inCall, consulting, consult, conference, showXfer, confMode, xferBusy,
-  onMute, onHold, onTransfer, onConference,
+  onMute, onHold, onTransfer, onConference, conferenceBlockedReason = null,
 }) {
   return (
     <div className="px-4 pb-3 grid grid-cols-4 gap-2" role="toolbar" aria-label="Call controls">
@@ -25,6 +25,7 @@ export default function CallControls({
       <ControlTile label="Conference" icon={Users}
         pressed={conference?.status === 'joined' || (showXfer && confMode)}
         disabled={consulting ? (consult?.status !== 'active' || consult?.completing) : (!inCall || xferBusy)}
+        blockedReason={(inCall || consulting) ? conferenceBlockedReason : null}
         onClick={onConference} />
     </div>
   );

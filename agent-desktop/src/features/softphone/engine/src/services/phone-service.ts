@@ -40,6 +40,14 @@ const RELAY_REPLACED = 4409;
 const REPLACED_MESSAGE =
   'Your browser phone was signed in on another computer or browser tab, so it stopped here. ' +
   'Close the other one, then sign in to the phone again here.';
+/**
+ * FS-CC local change (0d): relay close code — the agent's other (ended) desk is still
+ * finishing a call on this phone. Retry slowly, never in a tight loop; not a password error.
+ */
+const RELAY_IN_USE = 4423;
+export const RELAY_IN_USE_MESSAGE =
+  'Your phone is in use on another desk that is finishing a call. Try Reconnect phone when that call has ended.';
+export const RELAY_IN_USE_RETRY_MS = 30_000;
 /** WebSocket close code from a SIP.js transport error ("WebSocket closed … (code: 4409)"). */
 export function closeCodeOf(error?: Error): number | undefined {
   const m = /\(code: (\d{4})\)/.exec(error?.message ?? '');
@@ -86,6 +94,7 @@ export class PhoneService {
   private extraTracks: MediaStreamTrack[] = [];
   private pendingEndReason: string | undefined;
   private intentionalDisconnect = false;
+  private inUseTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly ringtone = new Ringtone();
   private readonly remoteAudio: RemoteAudio;
   private readonly reconnector: ReconnectScheduler;
@@ -177,7 +186,7 @@ export class PhoneService {
     this.client = new SipClient(this.config, creds, {
       onConnected: () => this.handleConnected(),
       onDisconnected: (error) => this.handleDisconnected(error),
-      onRegistered: () => this.store.update({ registration: 'registered', error: undefined }),
+      onRegistered: () => this.store.update({ registration: 'registered', error: undefined, relayInUse: undefined }),
       onUnregistered: () => {
         if (this.store.get().registration !== 'failed') {
           this.store.update({ registration: 'unregistered' });
@@ -211,6 +220,7 @@ export class PhoneService {
 
   async logout(): Promise<void> {
     this.intentionalDisconnect = true;
+    this.clearInUseRetry();
     this.reconnector.reset();
     if (this.consultSession) await this.cancelConsult();
     if (this.session) await this.hangup();
@@ -223,6 +233,7 @@ export class PhoneService {
       consult: undefined,
       conference: undefined,
       notice: undefined,
+      relayInUse: undefined,
       ...initialPhoneState(),
       devices: this.store.get().devices,
       online: this.store.get().online,
@@ -241,7 +252,9 @@ export class PhoneService {
 
   private handleConnected(): void {
     this.reconnector.reset();
-    this.store.update({ connection: 'connected', reconnectAttempt: 0, error: undefined });
+    // 0d: while the relay may still refuse (4423), keep its message until REGISTER succeeds.
+    const inUse = this.store.get().relayInUse === true;
+    this.store.update({ connection: 'connected', reconnectAttempt: 0, error: inUse ? RELAY_IN_USE_MESSAGE : undefined });
     void this.register();
   }
 
@@ -273,10 +286,43 @@ export class PhoneService {
       void this.stopReplaced();
       return;
     }
+    if (closeCodeOf(error) === RELAY_IN_USE) {
+      // 0d: the agent's other (ended) desk is still finishing a call on this phone. Not a
+      // password problem and not a reason to sign anything out: keep the account, wait,
+      // try again slowly (or when the agent presses Reconnect phone).
+      this.reconnector.cancel();
+      this.store.update({ connection: 'disconnected', relayInUse: true, error: RELAY_IN_USE_MESSAGE });
+      this.scheduleInUseRetry();
+      return;
+    }
     this.store.update({
       error: 'Connection to the phone server was lost. Reconnecting…',
     });
     this.reconnector.schedule();
+  }
+
+  /** FS-CC (0d): one slow retry after a 4423 refusal. */
+  private scheduleInUseRetry(): void {
+    this.clearInUseRetry();
+    this.inUseTimer = setTimeout(() => {
+      this.inUseTimer = undefined;
+      if (this.client && !this.client.isConnected() && !this.intentionalDisconnect) this.reconnector.now();
+    }, RELAY_IN_USE_RETRY_MS);
+  }
+
+  private clearInUseRetry(): void {
+    if (this.inUseTimer !== undefined) clearTimeout(this.inUseTimer);
+    this.inUseTimer = undefined;
+  }
+
+  /**
+   * FS-CC (0d): "Reconnect phone" — connect again now with a fresh relay ticket, keeping the
+   * same account (no password asked). No-op when signed out or already connected.
+   */
+  reconnectNow(): void {
+    if (!this.client || this.client.isConnected() || this.intentionalDisconnect) return;
+    this.clearInUseRetry();
+    this.reconnector.now();
   }
 
   private async stopReplaced(): Promise<void> {

@@ -296,6 +296,7 @@ describe('unknown storage: calls unaffected, plain errors', () => {
   const db = (rec = REC) => vi.fn(async (sql, p) => {
     if (/FROM users WHERE id = \$1/.test(sql)) return { rows: USERS[p[0]] ? [USERS[p[0]]] : [] };
     if (/FROM call_recordings r JOIN calls c/.test(sql)) return { rows: [rec] };
+    if (/FROM login_sessions/.test(sql)) return { rows: [{ x: 1 }] };   // 0d: the ticket's session is open
     throw new Error(`unexpected SQL ${sql}`);
   });
   const res = () => ({ code: 200, body: null, headers: {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; },
@@ -312,7 +313,7 @@ describe('unknown storage: calls unaffected, plain errors', () => {
     expect(r2.code).toBe(404);                                              // an agent learns nothing
     expect(tickets.size()).toBe(0);
 
-    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', sid: '11111111-1111-4111-8111-111111111111' });
     const serve = ctl.makeServe('stream', { db: db(), tickets: () => tickets, audit: vi.fn(), storage: () => ftp });
     const r3 = res(); await serve({ params: { callUuid: U1 }, query: { t }, headers: {} }, r3);
     expect(r3.code).toBe(503);
@@ -325,7 +326,7 @@ describe('unknown storage: calls unaffected, plain errors', () => {
     const issue = ctl.makeIssueTicket({ db: db({ ...REC, storage: 's3' }), tickets: () => tickets, storage: () => local });
     const r = res(); await issue({ params: { callUuid: U1 }, body: {}, user: { id: 1 } }, r);
     expect(r.code).toBe(503);
-    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', sid: '11111111-1111-4111-8111-111111111111' });
     const serve = ctl.makeServe('stream', { db: db({ ...REC, storage: 's3' }), tickets: () => tickets, audit: vi.fn(), storage: () => local });
     const r2 = res(); await serve({ params: { callUuid: U1 }, query: { t }, headers: {} }, r2);
     expect(r2.code).toBe(503);
@@ -359,7 +360,7 @@ describe('unknown storage: calls unaffected, plain errors', () => {
     const keys = [];
     const fake = { ...st.createLocalStorage({ baseDir: '/nonexistent' }), openRead: async (k) => { keys.push(k); return { ok: false, reason: 'missing' }; } };
     const row = { ...REC, storage: 'local', rel_path: `cc/${U1}.wav`, object_key: `cc/${U2}.wav` };
-    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+    const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', sid: '11111111-1111-4111-8111-111111111111' });
     const r = res(); await ctl.makeServe('stream', { db: db(row), tickets: () => tickets, audit: vi.fn(), storage: () => fake })(
       { params: { callUuid: U1 }, query: { t }, headers: {} }, r);
     expect(keys).toEqual([`cc/${U2}.wav`]);
@@ -375,7 +376,7 @@ describe('unknown storage: calls unaffected, plain errors', () => {
     const tickets = rs.createRecordingTicketStore();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (const bad of ['../secret.wav', 'cc/../secret.wav', `/etc/${U1}.wav`, `cc/${U1}.mp3`, `other/${U1}.wav`]) {
-      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream' });
+      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', sid: '11111111-1111-4111-8111-111111111111' });
       const r = res(); await ctl.makeServe('stream', { db: db({ ...REC, storage: 'local', object_key: bad }), tickets: () => tickets, audit: vi.fn(), storage: () => local })(
         { params: { callUuid: U1 }, query: { t }, headers: {} }, r);
       expect(r.code, bad).toBe(404);

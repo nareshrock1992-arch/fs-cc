@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Stats } from '../api/client.js';
 import { useSocketEvent } from '../api/socket.js';
 import { fmtDur, formatTime, useBusinessZone } from '../lib/format.js';
+import { pollGate } from '../lib/authHealth.js'; // FS-CC 0d: slow down while the server cannot check sign-ins
 
 // Durations as m:ss like everywhere else. A real 0 s stays "0:00"; "—" only when unknown.
 const fmtSeconds = (s) => (s == null || s === '' || Number.isNaN(Number(s)) ? '—' : fmtDur(Math.round(Number(s))));
@@ -192,7 +193,7 @@ export default function QueueStats() {
   // Polling — unchanged
   useEffect(() => {
     load();
-    const t = setInterval(load, 8000);
+    const t = setInterval(pollGate(load), 8000);
     return () => clearInterval(t);
   }, [load]);
 

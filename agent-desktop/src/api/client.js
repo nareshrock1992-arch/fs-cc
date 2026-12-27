@@ -1,4 +1,18 @@
-import { isSessionEnded, markSessionEnded, sessionEndedError } from './session.js';
+import {
+  isSessionEnded, markSessionEnded, sessionEndedError,
+  noteAuthUnavailable, noteAuthAvailable, pollsHeldBack, setSessionExpiresAt, AUTH_UNAVAILABLE_MESSAGE,
+} from './session.js';
+import { recentlyActive, startActivityTracking } from './activity.js';
+
+startActivityTracking();
+
+/** Thrown for a poll held back while the sign-in cannot be checked (nothing is sent). */
+function authUnavailableError() {
+  const err = new Error(AUTH_UNAVAILABLE_MESSAGE);
+  err.status = 503;
+  err.code = 'auth_unavailable';
+  return err;
+}
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const LOGIN_PATH = '/agent-desk/login';
@@ -8,12 +22,32 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function request(method, path, body) {
+// 0d Renew race: the server commits the renew (old session ends as 'renewed') a moment
+// before the desk has stored the new token. A poll sent with the old token in that
+// window gets 401 — that is NOT the end of the desk session.
+//  - while a renew is in flight, a 401 for the token being renewed is held (not acted on);
+//  - when it settles: success → the held 401s are ignored (that token was replaced);
+//    failure → the old token is still the desk's token, so the first held 401 is handled
+//    normally (if that token is still current);
+//  - a 401 for a token that was renewed away from is always ignored.
+let renewInFlight = null;            // { auth, held: [{ code, reason, endedBy }] } | null
+const renewedAway = [];              // Authorization values replaced by a successful renew (last 3)
+function isRenewedAway(auth) { return renewedAway.includes(auth); }
+
+async function request(method, path, body, { renew = false } = {}) {
   const isLogin = path === LOGIN_PATH;
   // F-1a (D3): once the session has ended, desk requests are not sent any more —
   // no 401 loops from the polls. Only the sign-in request goes out.
   if (!isLogin && isSessionEnded()) throw sessionEndedError();
-  const headers = { 'Content-Type': 'application/json', ...authHeaders() };
+  // 0d: while the server cannot check the sign-in (503), polls (GET) wait out the
+  // back-off instead of asking every 3 s. Actions the agent takes (POST) still go out.
+  if (!isLogin && method === 'GET' && pollsHeldBack()) throw authUnavailableError();
+  // The sign-in page sends no token. 0d Renew (§8): the in-place sign-in sends the CURRENT
+  // token, so the server ends the old session as 'renewed' and moves the browser phone's
+  // relay to the new session (no phone drop).
+  const headers = { 'Content-Type': 'application/json', ...(!isLogin || renew ? authHeaders() : {}) };
+  // 0d: real activity in the last 60 s (key, click, pointer, focus) — never for polls alone.
+  if (recentlyActive()) headers['X-User-Active'] = '1';
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
@@ -21,15 +55,29 @@ async function request(method, path, body) {
   });
 
   const data = await res.json().catch(() => ({ error: res.statusText }));
+  const current = headers.Authorization === authHeaders().Authorization;
   // F-1a (D3): a 401 on an authenticated desk call (never the sign-in itself) means
-  // the server ended this session: revoked, deactivated, PIN reset or expired. Older
-  // backends answer {error:'Invalid or expired token'} without a code — same meaning.
-  // A late answer for a token that is no longer the current one (the agent already
-  // signed in again) does not end the new session.
+  // the server ended this session. 0d: the body says why (reason) and, when someone
+  // ended it, who (endedBy). Older backends answer {error:'Invalid or expired token'}
+  // without a code — same meaning. A late answer for a token that is no longer the
+  // current one (the agent already signed in again) does not end the new session.
   if (res.status === 401 && !isLogin && headers.Authorization) {
-    if (headers.Authorization === authHeaders().Authorization) markSessionEnded(data.code || 'session_expired');
+    const detail = { code: data.code || 'session_expired', reason: data.reason, endedBy: data.endedBy };
+    if (isRenewedAway(headers.Authorization)) { /* old token after a renew: ignored */ }
+    else if (renewInFlight && renewInFlight.auth === headers.Authorization) renewInFlight.held.push(detail);
+    else if (current) markSessionEnded(detail.code, { reason: detail.reason, endedBy: detail.endedBy });
     throw sessionEndedError();
   }
+  // 0d: a 5xx never signs the agent out. 503 (sign-in could not be checked) and a
+  // gateway error (backend not reachable) show "retrying" and back the polls off.
+  if (!isLogin && headers.Authorization && (res.status === 503 || res.status === 502 || res.status === 504)) {
+    if (current) noteAuthUnavailable();
+  } else if (res.ok && !isLogin && headers.Authorization && current) {
+    noteAuthAvailable();
+    const exp = res.headers?.get?.('X-Session-Expires-At');
+    if (exp) setSessionExpiresAt(exp);
+  }
+  if (res.ok && isLogin && data?.session?.expiresAt) setSessionExpiresAt(data.session.expiresAt);
   if (!res.ok) {
     // Same message as before; status and server error code are attached so callers
     // can tell e.g. "browser phone not allowed" (403) from "too many requests" (429).
@@ -39,6 +87,30 @@ async function request(method, path, body) {
     throw err;
   }
   return data;
+}
+
+/** 0d Renew: in-place sign-in with the current token; see the renew-race notes above. */
+async function renewLogin(agent_id, pin) {
+  const auth = authHeaders().Authorization;
+  const mine = auth ? { auth, held: [] } : null;
+  if (mine) renewInFlight = mine;
+  let ok = false;
+  try {
+    const data = await request('POST', LOGIN_PATH, { agent_id, pin }, { renew: true });
+    ok = Boolean(data?.token);
+    return data;
+  } finally {
+    if (mine && renewInFlight === mine) renewInFlight = null;
+    if (mine) {
+      if (ok) {
+        renewedAway.push(mine.auth);
+        if (renewedAway.length > 3) renewedAway.shift();
+      } else if (mine.held.length && authHeaders().Authorization === mine.auth) {
+        const d = mine.held[0];
+        markSessionEnded(d.code, { reason: d.reason, endedBy: d.endedBy });
+      }
+    }
+  }
 }
 
 /** The API base (e.g. "/api" or "/cc/api"); the SIP relay lives next to it. */
@@ -73,6 +145,11 @@ function qs(params = {}) {
 
 export const api = {
   login:       (agent_id, pin) => request('POST', '/agent-desk/login', { agent_id, pin }),
+  // 0d Renew: in-place sign-in before the time limit (sends the current token, see request()).
+  renewLogin:  (agent_id, pin) => renewLogin(agent_id, pin),
+  // 0d: ends THIS desk session on the server. 409 call_in_progress (F-1b) when it is the
+  // last desk session and a call is up; with other desks open only this one ends.
+  logout:      ()              => request('POST', '/agent-desk/logout', {}),
   me:          ()              => request('GET',  '/agent-desk/me'),
   // setStatus keeps backward compatibility: with no breakCode it sends only
   // { status }. A break code is included only when explicitly provided.

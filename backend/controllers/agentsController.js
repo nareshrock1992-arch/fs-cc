@@ -6,6 +6,8 @@ import { writeAudit, staffActor } from '../services/auditService.js';
 import { revokeSockets } from '../services/socketRegistry.js';
 import { modeAllowsWebrtc, effectiveWebrtc } from '../utils/telephony.js';
 import { getPhonePresence, phoneStatusOf } from '../services/phonePresenceService.js';
+import { endAgentSessions, releaseRemovedAgentSessions, requestIp } from '../services/loginSessionService.js';
+import { noteStaffStatus } from '../services/sessionEndGuard.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Browser phone (WebRTC) per-agent permission — CP3.
@@ -458,6 +460,12 @@ export async function updateAgent(req, res) {
   }
   // F-1a (owner 2026-12-23): a deactivated agent is set Logged Out so no new call is offered.
   if (previous?.active !== false && updated.active === false) {
+    // 0d §2.4: the desk sign-in sessions end (status: logOutRemovedAgent below, also for
+    // agents who never had a desk session). A call in progress continues.
+    try {
+      await endAgentSessions(agentId, { all: true }, { endKind: 'revoked', endReason: 'deactivated',
+        endedBy: req.user?.username, endedByIp: requestIp(req), actorRole: req.user?.role }, { logout: 'none' });
+    } catch (err) { console.error(`[agents] desk sessions of ${agentId} not ended on deactivate: ${err.message}`); }
     await logOutRemovedAgent(agentId, 'deactivated');
     updated.status = 'Logged Out';
   }
@@ -465,10 +473,18 @@ export async function updateAgent(req, res) {
   res.json(publicAgent(rows[0]));
 }
 
+// 0d §2.4: the desk sessions go with the agent (ON DELETE CASCADE); the open ones are read
+// in the same statement so their sockets and phones can be released.
+export const DELETE_AGENT_SQL =
+  `WITH open AS (SELECT l.sid FROM login_sessions l JOIN agents a ON a.id = l.agent_pk
+                 WHERE a.agent_id = $1 AND l.ended_at IS NULL)
+   DELETE FROM agents WHERE agent_id = $1 RETURNING (SELECT array_agg(sid) FROM open) AS open_sids`;
+
 export async function deleteAgent(req, res) {
   const { agentId } = req.params;
-  const { rowCount } = await query(`DELETE FROM agents WHERE agent_id = $1`, [agentId]);
+  const { rowCount, rows: deleted } = await query(DELETE_AGENT_SQL, [agentId]);
   if (!rowCount) return res.status(404).json({ error: 'Agent not found' });
+  releaseRemovedAgentSessions(agentId, deleted?.[0]?.open_sids || []);
   // F-1a (owner 2026-12-23, no new call after delete): `agent del` removes the agent and its
   // tiers from mod_callcenter, so nothing new is offered; a bridged call continues. Do NOT send
   // `agent set status` here: its agent-status-change echo upserts the agents row
@@ -521,6 +537,7 @@ export async function setAgentStatus(req, res) {
       code: 'agent_switched_off',
     });
   }
+  if (status === 'On Break') noteStaffStatus(agentId);   // 0d D-S6: a supervisor's On Break is never "corrected"
   try { await cc.agentSetStatus(agentId, status); } catch (e) { /* ESL offline */ }
   // Admin-forced status changes carry no break reason. Keep the agent's current
   // break_code / break_started_at consistent: cleared unless forced On Break.

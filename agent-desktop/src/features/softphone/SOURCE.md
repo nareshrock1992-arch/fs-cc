@@ -9,7 +9,13 @@ The `engine/` folder is a **verbatim copy** of the FS-WebRTC phone engine. **Do 
 | Copied on | 2026-11-08 (CP-3, WebRTC Phase 2) |
 | Method | `git archive 23ab1ce <paths>`, extracted into `engine/` (taken from Git objects; no line-ending conversion) |
 | Layout | Mirrors the source repository (`engine/src/…`, `engine/tests/unit/…`), so the tests' relative imports (`../../src/…`) resolve unchanged |
-| Local changes | **None** |
+| Local changes | See "Local changes" below. Note: the SHA-256 table lists the 2026-11-08 copy; `phone-service.ts` and `types/phone.ts` were changed in place afterwards (CP3-E relay: ticketProvider, 4409) without being recorded here — to be reconciled with FS-WebRTC. |
+
+## Local changes
+
+| Date | Files | Change | Reason |
+|---|---|---|---|
+| 2026-12-26 (fs-cc 0d) | `src/services/phone-service.ts`, `src/types/phone.ts` | Relay close code **4423** ("phone in use by an ended desk until its call ends"): keep the account, `relayInUse: true` + plain message, no fast reconnect loop, one slow retry after 30 s, new public `reconnectNow()` ("Reconnect phone"); cleared on REGISTER success / logout. Not a credential failure. | The fs-cc relay refuses a new phone connection while the agent's other, ended desk session still finishes a call (0d §2a.19). The engine had no hook for relay close codes other than 4409. Port to FS-WebRTC before the next engine re-copy. |
 
 ## Included
 

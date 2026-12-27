@@ -140,6 +140,44 @@ export const config = {
   },
 };
 
+// 0d §8 — sign-in session limits. Every value is validated; a missing or invalid value
+// falls back to the safe default (with a warning) and never stops the server.
+//   SESSION_MAX_HOURS        staff (portal) maximum, default = JWT_TTL (if hours/minutes/seconds), else 8
+//   AGENT_SESSION_MAX_HOURS  agent desk maximum, default 12
+//   SESSION_IDLE_MINUTES     idle sign-out, default 30 (agents: only while Logged Out, §2a.8)
+//   SESSION_HISTORY_DAYS     ended rows kept, default 90
+/** JWT_TTL ('8h', '480m', '28800s', '28800') → hours, or null. */
+export function ttlToHours(ttl) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([hms]?)\s*$/i.exec(String(ttl ?? ''));
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  return unit === 'h' ? n : unit === 'm' ? n / 60 : n / 3600;
+}
+
+export function sessionConfigFrom(env = process.env, warn = (msg) => console.warn(`[config] ${msg}`)) {
+  const num = (name, def, min, max) => {
+    const raw = env[name];
+    if (raw === undefined || String(raw).trim() === '') return def;
+    const n = Number(String(raw).trim());
+    if (!Number.isFinite(n) || n < min || n > max) {
+      warn(`${name}="${raw}" is invalid (allowed ${min}–${max}); using ${def}.`);
+      return def;
+    }
+    return n;
+  };
+  const fromTtl = ttlToHours(env.JWT_TTL);
+  const staffDefault = fromTtl && fromTtl >= 0.05 && fromTtl <= 24 ? fromTtl : 8;
+  return {
+    // Hours may be fractional (e.g. 0.1 = 6 min) for lab tests of the maximum (§6 case 7).
+    staffMaxHours: num('SESSION_MAX_HOURS', staffDefault, 0.05, 24),
+    agentMaxHours: num('AGENT_SESSION_MAX_HOURS', 12, 0.05, 24),
+    idleMinutes:   Math.round(num('SESSION_IDLE_MINUTES', 30, 1, 1440)),
+    historyDays:   Math.round(num('SESSION_HISTORY_DAYS', 90, 1, 3650)),
+  };
+}
+config.sessions = sessionConfigFrom();
+
 export const TELEPHONY_MODES = ['EXTERNAL_PBX', 'FREESWITCH_WEBRTC', 'HYBRID'];
 
 // Returns a list of configuration problems (empty = valid). Pure, for tests.

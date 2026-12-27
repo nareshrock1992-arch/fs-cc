@@ -41,15 +41,26 @@ export function PhoneDisabledNotice({ inCall }) {
  * controls stay; the desk signs in again after the call. Polite: it must not talk over
  * the caller's audio cues for a screen-reader user.
  */
-export function SessionEndedNotice() {
+export function SessionEndedNotice({ message }) {
+  // 0d: says why and who ("Your session was ended by <name> — finish this call …").
+  const lead = message || 'Your session has ended — finish this call, then sign in again.';
   return (
     <div role="status" aria-live="polite" aria-label="Session ended"
       className="flex items-start gap-3 rounded-lg border border-status-ringing/50 bg-status-ringing/10 px-4 py-3">
       <PhoneOff size={18} className="mt-0.5 text-status-ringing shrink-0" aria-hidden="true" />
       <p className="text-sm text-ink">
-        Your session has ended — finish this call, then sign in again. Outcomes, notes and
-        status changes cannot be saved until you sign in.
+        {lead} Outcomes, notes and status changes cannot be saved until you sign in.
       </p>
+    </div>
+  );
+}
+
+/** 0d: the server could not check the sign-in (503). Not a sign-out; the desk retries. */
+export function AuthUnavailableNotice() {
+  return (
+    <div role="status" aria-live="polite" aria-label="Sign-in check"
+      className="flex items-center gap-3 rounded-lg border border-status-ringing/50 bg-status-ringing/10 px-4 py-2">
+      <span className="text-sm text-ink">Can't check your sign-in — retrying. You stay signed in; calls are not affected.</span>
     </div>
   );
 }

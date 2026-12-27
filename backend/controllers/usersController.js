@@ -3,6 +3,7 @@ import { query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import { revokeSockets } from '../services/socketRegistry.js';
 import { signStaffToken } from './authController.js';
+import { endStaffSessions, revokeSessionSockets, requestIp } from '../services/loginSessionService.js';
 
 const SAFE_COLS = `id, username, role, permissions, monitor_extension, monitor_gateway, created_at`;
 
@@ -66,11 +67,14 @@ export const UPDATE_USER_SQL =
    UPDATE users SET username=$1, role=$2 WHERE id=$3
       AND (role <> 'admin' OR $2::text = 'admin' OR (SELECT count(*) FROM admins) > 1)
    RETURNING ${SAFE_COLS}, (SELECT username FROM prev) AS previous_username, (SELECT role FROM prev) AS previous_role`;
+// 0d §2.4: open_sids = the user's open sign-in sessions, read in the same statement (the rows
+// go with the user, ON DELETE CASCADE) so their live connections can be disconnected.
 export const DELETE_USER_SQL =
-  `WITH admins AS (SELECT id FROM users WHERE role='admin' ORDER BY id FOR UPDATE)
+  `WITH admins AS (SELECT id FROM users WHERE role='admin' ORDER BY id FOR UPDATE),
+        open AS (SELECT sid FROM login_sessions WHERE user_id=$1 AND ended_at IS NULL)
    DELETE FROM users WHERE id=$1
       AND (role <> 'admin' OR (SELECT count(*) FROM admins) > 1)
-   RETURNING id, username, role`;
+   RETURNING id, username, role, (SELECT array_agg(sid) FROM open) AS open_sids`;
 
 const isUniqueViolation = (err) => err?.code === '23505';
 
@@ -117,6 +121,7 @@ export async function deleteUser(req, res) {
     return res.status(204).end();   // unknown user: 204 as before
   }
   await auditUser(req, 'USER_DELETED', rows[0], { username: rows[0].username, role: rows[0].role }, null);
+  revokeSessionSockets(rows[0].open_sids || [], 'revoked');
   revokeSockets({ userId: rows[0].id }, 'account_removed');
   res.status(204).end();
 }
@@ -167,10 +172,24 @@ export async function resetPassword(req, res) {
   );
   if (!rows[0]) return res.status(404).json({ error: 'User not found' });
   await auditUser(req, 'USER_PASSWORD_RESET', rows[0], null, null);   // the fact only, never the password
+  // 0d §2.4 / §2a.10: the sign-in sessions end too (sessions_valid_after stays as a second
+  // guard). An own reset keeps THIS session: the fresh token carries the current sid.
+  const own = Number(req.user?.id) === id;
+  const keepSid = own ? req.user?.sid : null;
+  // B8: the password is already changed and sessions_valid_after already refuses every older
+  // token, so a failure to end the rows is logged and the answer (with the own new token) stands.
+  try {
+    await endStaffSessions(id, { all: true, exceptSid: keepSid }, {
+      endKind: 'revoked', endedBy: req.user?.username, endedByIp: requestIp(req), actorRole: req.user?.role,
+      endReason: 'password_reset', entityName: rows[0].username });
+  } catch (err) {
+    console.error(`[users] sign-in sessions of user ${id} not ended after the password reset: ${err?.message}`);
+  }
   revokeSockets({ userId: id }, 'password_reset');
-  if (Number(req.user?.id) === id) {
-    // Own reset: a new token issued at the cut-off (iat = cutoff is not "before" it).
-    return res.json({ ok: true, token: signStaffToken(rows[0], { iat: cutoff }) });
+  if (own) {
+    // Own reset: a new token issued at the cut-off (iat = cutoff is not "before" it), same session.
+    const expiresAt = Number.isFinite(Number(req.user?.exp)) ? new Date(Number(req.user.exp) * 1000) : undefined;
+    return res.json({ ok: true, token: signStaffToken(rows[0], { iat: cutoff, sid: keepSid, expiresAt }) });
   }
   res.json({ ok: true });
 }

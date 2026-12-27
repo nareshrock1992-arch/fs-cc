@@ -70,6 +70,8 @@ export function usePhone() {
       selectOutput: call('selectOutput'),
       unlockAudio: call('unlockAudio'),
       clearError: call('clearError'),
+      // 0d: "Reconnect phone" after the relay refused the phone (in use on an ended desk).
+      reconnectNow: call('reconnectNow'),
     };
   }, [service]);
 

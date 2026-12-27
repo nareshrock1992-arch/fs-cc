@@ -110,4 +110,10 @@ export interface PhoneState {
   notice?: string;
   online: boolean;
   reconnectAttempt: number;
+  /**
+   * FS-CC local change (0d): the relay refused this connection (close 4423) because the
+   * agent's other, ended desk is still finishing a call on the phone. Not a credential
+   * failure; the phone retries slowly (30 s) or on reconnectNow().
+   */
+  relayInUse?: boolean;
 }

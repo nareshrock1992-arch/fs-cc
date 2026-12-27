@@ -210,7 +210,8 @@ export function createRecordingTicketStore({ ttlMs = TICKET_TTL_MS, maxLifeMs = 
   function sweep() { const t = now(); for (const [k, v] of tickets) if (v.exp <= t) tickets.delete(k); }
 
   // sessionIat: issue time (JWT iat) of the sign-in that asked for the ticket (F-1a D3).
-  function issue({ callUuid, userId, kind = 'stream', durationSec = 0, sessionIat = null }) {
+  // sid: that sign-in session (0d §2a.11) — the ticket stops playing when the session ends.
+  function issue({ callUuid, userId, kind = 'stream', durationSec = 0, sessionIat = null, sid = null }) {
     if (!isCallUuid(callUuid) || userId == null) throw new Error('callUuid and userId are required');
     if (kind !== 'stream' && kind !== 'download') throw new Error('invalid ticket kind');
     sweep();
@@ -219,7 +220,7 @@ export function createRecordingTicketStore({ ttlMs = TICKET_TTL_MS, maxLifeMs = 
     const ticket = random(32).toString('base64url');
     const t = now();
     const windowMs = Math.min(maxLifeMs, listenWindowMs(durationSec));
-    tickets.set(ticket, { callUuid: callUuid.toLowerCase(), userId, kind, sessionIat, exp: t + ttlMs, windowMs, used: false, audited: false });
+    tickets.set(ticket, { callUuid: callUuid.toLowerCase(), userId, kind, sessionIat, sid, exp: t + ttlMs, windowMs, used: false, audited: false });
     return ticket;
   }
 

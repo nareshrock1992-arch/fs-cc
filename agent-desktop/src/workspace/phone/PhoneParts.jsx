@@ -103,15 +103,17 @@ export function LastCallLine({ interaction }) {
 }
 
 /** 56-px control tile. When `unavailable` is set it is disabled and says why. */
-export function ControlTile({ label, icon: Icon, pressed = false, disabled = false, unavailable, onClick }) {
-  const why = unavailable ? `${label} is not available yet` : undefined;
+export function ControlTile({ label, icon: Icon, pressed = false, disabled = false, unavailable, blockedReason, onClick }) {
+  // blockedReason (0d): a real reason why the control cannot be used now — shown and read out.
+  const why = blockedReason || (unavailable ? `${label} is not available yet` : undefined);
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled || !!unavailable}
+      disabled={disabled || !!unavailable || !!blockedReason}
       aria-pressed={pressed}
       aria-label={unavailable ? `${label} (not available yet)` : label}
+      aria-description={blockedReason || undefined}
       title={why || label}
       className={`h-14 rounded-lg border flex flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium transition-colors
         focus:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40 disabled:cursor-not-allowed

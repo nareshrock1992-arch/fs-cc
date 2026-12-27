@@ -2,11 +2,12 @@
  * Single-use, short-lived tickets for the browser-phone SIP relay (CP3).
  *
  *  - 256-bit random value (base64url); stored only in memory in this process.
- *  - Bound to { agentId, extension, kind }.
+ *  - Bound to { agentId, extension, kind, sid } (0d §2a.1: sid = the desk sign-in session).
  *  - consume() deletes the ticket on first lookup → replay is impossible.
  *  - Expired tickets are refused and swept.
  *  - At most MAX_LIVE_PER_AGENT unexpired tickets per agent (oldest dropped).
- *  - revokeAgent() invalidates every ticket of an agent (logout / permission change).
+ *  - revokeAgent() invalidates every ticket of an agent (logout / permission change);
+ *    revokeSid() every unused ticket of one desk session (0d: that session ended).
  *
  * Tickets are secrets: never log them. Use ticketHint() for diagnostics.
  * Single backend instance today (same assumption as loginLimiter.js); a shared
@@ -18,7 +19,7 @@ export const MAX_LIVE_PER_AGENT = 3;
 const KINDS = new Set(['connect', 'reconnect']);
 
 export function createTicketStore({ ttlMs = 30_000, now = Date.now, random = crypto.randomBytes } = {}) {
-  const tickets = new Map(); // ticket -> { agentId, extension, kind, exp }
+  const tickets = new Map(); // ticket -> { agentId, extension, kind, sid, exp }
 
   function sweep() {
     const t = now();
@@ -29,7 +30,7 @@ export function createTicketStore({ ttlMs = 30_000, now = Date.now, random = cry
     return [...tickets.entries()].filter(([, v]) => v.agentId === agentId);
   }
 
-  function issue({ agentId, extension, kind = 'connect' }) {
+  function issue({ agentId, extension, kind = 'connect', sid = null }) {
     if (!agentId || !extension) throw new Error('agentId and extension are required');
     if (!KINDS.has(kind)) throw new Error('invalid ticket kind');
     sweep();
@@ -38,7 +39,7 @@ export function createTicketStore({ ttlMs = 30_000, now = Date.now, random = cry
     for (let i = 0; i <= live.length - MAX_LIVE_PER_AGENT; i++) tickets.delete(live[i][0]);
     const ticket = random(32).toString('base64url');
     const exp = now() + ttlMs;
-    tickets.set(ticket, { agentId, extension, kind, exp });
+    tickets.set(ticket, { agentId, extension, kind, sid: sid ?? null, exp });
     return { ticket, expiresInMs: ttlMs };
   }
 
@@ -49,7 +50,7 @@ export function createTicketStore({ ttlMs = 30_000, now = Date.now, random = cry
     if (!entry) return null;
     tickets.delete(ticket);
     if (entry.exp <= now()) return null;
-    return { agentId: entry.agentId, extension: entry.extension, kind: entry.kind };
+    return { agentId: entry.agentId, extension: entry.extension, kind: entry.kind, sid: entry.sid };
   }
 
   function revokeAgent(agentId) {
@@ -58,7 +59,23 @@ export function createTicketStore({ ttlMs = 30_000, now = Date.now, random = cry
     return n;
   }
 
-  return { issue, consume, revokeAgent, sweep, size: () => tickets.size };
+  /** 0d §2a.1: unused tickets of an ended desk session no longer open the phone. */
+  function revokeSid(sid) {
+    if (!sid) return 0;
+    let n = 0;
+    for (const [k, v] of tickets) if (v.sid === sid) { tickets.delete(k); n++; }
+    return n;
+  }
+
+  /** 0d §8 Renew: unused tickets of the old desk session now belong to the new one. */
+  function moveSid(fromSid, toSid) {
+    if (!fromSid || !toSid) return 0;
+    let n = 0;
+    for (const v of tickets.values()) if (v.sid === fromSid) { v.sid = toSid; n++; }
+    return n;
+  }
+
+  return { issue, consume, revokeAgent, revokeSid, moveSid, sweep, size: () => tickets.size };
 }
 
 /** Safe diagnostic label: never the full ticket. */

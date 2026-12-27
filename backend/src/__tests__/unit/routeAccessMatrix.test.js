@@ -39,11 +39,12 @@ vi.mock('../../../db/pool.js', () => ({
     const s = String(sql);
     if (/FROM\s+users\b/i.test(s) && /\bid\s*=\s*\$1/i.test(s)) {
       const u = DB.users.get(Number(params[0]));
-      return { rows: u ? [u] : [], rowCount: u ? 1 : 0 };
+      // 0d: the session column is only there for a token sid ($2); no sid → no session
+      return { rows: u ? [{ ...u, session: params[1] ? u.session : null }] : [], rowCount: u ? 1 : 0 };
     }
     if (/FROM\s+agents\b/i.test(s) && /agent_id\s*=\s*\$1/i.test(s)) {
       const a = DB.agents.get(String(params[0]));
-      return { rows: a ? [a] : [], rowCount: a ? 1 : 0 };
+      return { rows: a ? [{ ...a, session: params[1] ? a.session : null }] : [], rowCount: a ? 1 : 0 };
     }
     return { rows: [], rowCount: 0 };
   },
@@ -169,18 +170,24 @@ const PERM_COLS = {
   vci: 'view_caller_id', val: 'view_activity_log', mbh: 'manage_business_hours', evc: 'evaluate_calls',
 };
 
-function staff(id, username, role, permissions, { dbRole = role, dbPerms = permissions, deleted = false, validAfter = null, iat } = {}) {
+// 0d: every identity has an open sign-in session (the `session` column of the person row)
+// and a token with its sid — except the "Old" columns (a token from before 0d, no sid).
+const SID = '11111111-1111-4111-8111-111111111111';
+const OPEN = () => ({ state: 'open', expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+function staff(id, username, role, permissions, { dbRole = role, dbPerms = permissions, deleted = false, validAfter = null, iat, sid = SID } = {}) {
   if (!deleted) {
     DB.users.set(id, { id, username, role: dbRole, permissions: dbPerms, monitor_extension: null, monitor_gateway: null,
-      sessions_valid_after: validAfter });
+      sessions_valid_after: validAfter, session: OPEN() });
   }
   const payload = { id, username, role, permissions };
+  if (sid) payload.sid = sid;
   if (iat) payload.iat = iat;
   return jwt.sign(payload, SECRET, { expiresIn: '8h' });
 }
-function agentTok(agentId, { active = true, deleted = false, validAfter = null, iat } = {}) {
-  if (!deleted) DB.agents.set(agentId, { agent_id: agentId, full_name: `Agent ${agentId}`, active, sessions_valid_after: validAfter });
+function agentTok(agentId, { active = true, deleted = false, validAfter = null, iat, sid = SID } = {}) {
+  if (!deleted) DB.agents.set(agentId, { agent_id: agentId, full_name: `Agent ${agentId}`, active, sessions_valid_after: validAfter, session: OPEN() });
   const payload = { agentId, fullName: `Agent ${agentId}`, role: 'agent' };
+  if (sid) payload.sid = sid;
   if (iat) payload.iat = iat;
   return jwt.sign(payload, SECRET, { expiresIn: '12h' });
 }
@@ -200,6 +207,8 @@ function makeIdentities() {
   TOKENS.agInact = agentTok('agent_inactive', { active: false });
   TOKENS.agDel = agentTok('agent_deleted', { deleted: true });
   TOKENS.agReset = agentTok('agent_reset', { validAfter: RESET_AT, iat: HOUR_AGO_S });
+  TOKENS.admOld = staff(5, 'oldadmin', 'admin', [], { sid: null });
+  TOKENS.agOld = agentTok('agent_old', { sid: null });
 }
 
 // ── Route discovery from the real routers ──

@@ -20,6 +20,11 @@ vi.mock('../../../services/agentSessionService.js', () => ({
   startLoginSession: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('bcryptjs', () => ({ default: { compare: vi.fn() } }));
+// 0d: the desk sign-in session row (and its audit) is written by loginSessionService.
+vi.mock('../../../services/loginSessionService.js', () => ({
+  createAgentSession: vi.fn(async () => ({ sid: '11111111-1111-4111-8111-111111111111', expiresAt: new Date(Date.now() + 12 * 3600_000) })),
+  endAgentSessions: vi.fn(), requestIp: () => null,
+}));
 vi.mock('jsonwebtoken', () => ({ default: { sign: vi.fn(() => 'signed.jwt.token') } }));
 
 import { query } from '../../../db/pool.js';
@@ -27,6 +32,7 @@ import * as agentSession from '../../../services/agentSessionService.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { agentLogin } from '../../../controllers/agentDeskController.js';
+import { createAgentSession } from '../../../services/loginSessionService.js';
 
 // Canonical stored row — note the stored casing is "Agent1@default.com".
 const CANONICAL = 'Agent1@default.com';
@@ -74,7 +80,8 @@ describe('agentLogin — case-insensitive lookup', () => {
 
       // Downstream identity uses the canonical stored id.
       expect(agentSession.startLoginSession).toHaveBeenCalledWith(CANONICAL);
-      expect(jwt.sign.mock.calls[0][0]).toMatchObject({ agentId: CANONICAL, role: 'agent' });
+      expect(jwt.sign.mock.calls[0][0]).toMatchObject({ agentId: CANONICAL, role: 'agent', sid: '11111111-1111-4111-8111-111111111111' });
+      expect(createAgentSession.mock.calls[0][0]).toMatchObject({ id: 1, agent_id: CANONICAL });
     });
   }
 });

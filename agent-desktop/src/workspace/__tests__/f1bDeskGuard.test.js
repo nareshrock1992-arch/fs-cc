@@ -13,7 +13,7 @@ import { LayoutDashboard, ListOrdered } from 'lucide-react';
 
 const apiMock = vi.hoisted(() => ({
   callHistory: vi.fn(async () => ({ data: [] })), callerHistory: vi.fn(async () => ({ calls_30d: 0, calls: [] })),
-  breakHistory: vi.fn(async () => ({ data: [] })), setStatus: vi.fn(async () => ({})),
+  breakHistory: vi.fn(async () => ({ data: [] })), setStatus: vi.fn(async () => ({})), logout: vi.fn(async () => ({ ok: true })),
   wrapups: vi.fn(async () => ({ calls: [] })), saveWrapup: vi.fn(), readyNow: vi.fn(),
   queues: vi.fn(async () => []), calls: vi.fn(async () => []), performance: vi.fn(async () => null),
   eslStatus: vi.fn(async () => ({ connected: true })), me: vi.fn(async () => ({ status: 'Available' })),
@@ -30,6 +30,7 @@ vi.mock('../../api/socket.js', () => ({
     emit: vi.fn(),
   },
   authenticateAgent: vi.fn(),
+  renewSocketSession: vi.fn(),
 }));
 const softphone = vi.hoisted(() => ({ stopSoftphoneIfIdle: vi.fn(async () => 'stopped'), stopSoftphoneIfActive: vi.fn(async () => {}) }));
 vi.mock('../../features/softphone/index.js', () => softphone);
@@ -126,13 +127,14 @@ describe('Dashboard — the server has the last word; live events', () => {
 
   it('409 call_in_progress: the phone is not stopped, the agent stays signed in, the reason is shown', async () => {
     const err = Object.assign(new Error('Finish the call first. You can sign out when the call has ended.'), { status: 409, code: 'call_in_progress' });
-    apiMock.setStatus.mockRejectedValueOnce(err);
+    apiMock.logout.mockRejectedValueOnce(err);
     const a = auth();
     render(createElement(Dashboard, { auth: a, theme: THEME }));
     await flush();
     await act(async () => { signOut().click(); });
     await flush();
-    expect(apiMock.setStatus).toHaveBeenCalledWith('Logged Out');
+    // 0d: the desk's own Sign out uses POST /agent-desk/logout (409 = F-1b text)
+    expect(apiMock.logout).toHaveBeenCalledTimes(1);
     expect(softphone.stopSoftphoneIfActive).not.toHaveBeenCalled();
     expect(a.logout).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Finish the call first.');
@@ -144,14 +146,15 @@ describe('Dashboard — the server has the last word; live events', () => {
     await flush();
     await act(async () => { signOut().click(); });
     await flush();
-    expect(apiMock.setStatus).toHaveBeenCalledWith('Logged Out');
+    expect(apiMock.logout).toHaveBeenCalledTimes(1);
+    expect(apiMock.setStatus).not.toHaveBeenCalledWith('Logged Out');
     expect(a.logout).toHaveBeenCalled();
-    const order = [apiMock.setStatus.mock.invocationCallOrder[0], softphone.stopSoftphoneIfActive.mock.invocationCallOrder[0]];
+    const order = [apiMock.logout.mock.invocationCallOrder[0], softphone.stopSoftphoneIfActive.mock.invocationCallOrder[0]];
     if (order[1] !== undefined) expect(order[0]).toBeLessThan(order[1]);
   });
 
   it('other failures (offline, ended session) still sign out as before', async () => {
-    apiMock.setStatus.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 0 }));
+    apiMock.logout.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 0 }));
     const a = auth();
     render(createElement(Dashboard, { auth: a, theme: THEME }));
     await flush();

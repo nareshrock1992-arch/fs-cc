@@ -33,6 +33,9 @@ export function relayUrlFor(t, apiBase, loc = window.location) {
 export function ticketErrorMessage(err) {
   // The relay locked the phone after repeated refused passwords; the server says for how long.
   if (err?.code === 'PHONE_SIGNIN_LOCKED') return err.message || 'Too many failed phone sign-ins. Check your phone password and try again in a few minutes.';
+  // 0d: the desk session was ended — no ticket was even asked for (client.js). The phone
+  // keeps a call in progress; it cannot reconnect until the agent signs in again.
+  if (err?.code === 'session_ended') return 'Your session has ended. The phone cannot reconnect until you sign in again.';
   if (err?.status === 403 || err?.status === 404) return 'The browser phone is not enabled for you. Use your desk phone or ask your supervisor.';
   if (err?.status === 401) return 'Your session has expired. Sign in to the Agent Desktop again.';
   if (err?.status === 429) return 'Too many phone connection attempts. Wait a moment and try again.';

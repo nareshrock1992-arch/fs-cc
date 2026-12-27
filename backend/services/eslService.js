@@ -11,6 +11,7 @@ import { QUEUE_XML_COLUMNS, RECORDING_TEMPLATE } from './queueOptions.js';
 import { noteCallEnded } from './recordingService.js';
 import { outsideRequestContext } from '../utils/logger.js';
 import { createSwitchedOffGuard } from './switchedOffGuard.js';
+import { createSessionEndGuard } from './sessionEndGuard.js';
 
 const { host: FS_ESL_HOST, port: FS_ESL_PORT,
         password: FS_ESL_PASSWORD, reconnectMs: RECONNECT_MS } = config.esl;
@@ -329,6 +330,8 @@ export const cc = {
 
 // Switched-off agents never stay Available or On Break (see switchedOffGuard.js).
 const switchedOffGuard = createSwitchedOffGuard({ setStatus: (agentId, status) => cc.agentSetStatus(agentId, status) });
+// 0d D-S6: an agent whose desk session was just ended is not left On Break by max-no-answer (sessionEndGuard.js).
+const sessionEndGuard = createSessionEndGuard({ setStatus: (agentId, status) => cc.agentSetStatus(agentId, status) });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Hourly stats helper — called when a call is finalized
@@ -1034,6 +1037,7 @@ async function handleCallcenterEvent(evt) {
       // Owner decision 2026-12-23: a switched-off agent is set Logged Out again; the wrong
       // status is neither stored nor broadcast (the correction's own Logged Out event follows).
       if (await switchedOffGuard.onStatusEvent(agentId, status)) break;
+      if (await sessionEndGuard.onStatusEvent(agentId, status)) break;
       try {
         await upsertAgentStatus(agentId, status, null);
         await query(

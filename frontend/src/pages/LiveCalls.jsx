@@ -9,6 +9,7 @@ import KpiCard from '../components/KpiCard.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { KpiSkeleton } from '../components/LoadingState.jsx';
 import { formatTime, useBusinessZone } from '../lib/format.js';
+import { pollGate } from '../lib/authHealth.js'; // FS-CC 0d: slow down while the server cannot check sign-ins
 
 function elapsed(fromIso, tickMs) {
   if (!fromIso) return 0;
@@ -153,7 +154,7 @@ export default function LiveCalls() {
 
   useEffect(() => {
     load();
-    const poll  = setInterval(load, 5000);
+    const poll  = setInterval(pollGate(load), 5000);
     const clock = setInterval(() => setTick(Date.now()), 1000);
     return () => { clearInterval(poll); clearInterval(clock); };
   }, [load]);

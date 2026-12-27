@@ -149,7 +149,8 @@ export default function ColleaguesPanel({ phone = null, interaction = null }) {
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       <Button size="sm" variant="primary" className="h-7" onClick={() => transfer(c, false)}>Transfer now</Button>
-                      <Button size="sm" className="h-7" onClick={() => transfer(c, true)}>Consult first</Button>
+                      <Button size="sm" className="h-7" onClick={() => transfer(c, true)}
+                        disabled={Boolean(phone?.finishOnly)} title={phone?.finishOnly ? phone.finishOnlyReason : undefined}>Consult first</Button>
                       <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirmId(null)}>Cancel</Button>
                     </div>
                   </div>

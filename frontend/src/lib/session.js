@@ -6,6 +6,23 @@ import { clearToken } from '../hooks/useAuth.js';
 
 export const SESSION_ENDED_MESSAGE = 'Your session has ended. Please sign in again.';
 
+// FS-CC 0d: the server says why (401 / client:revoked `reason`, `endedBy` = display name).
+const REASON_MESSAGES = {
+  signed_out: 'You were signed out. Please sign in again.',
+  expired:    'Your session reached its time limit. Please sign in again.',
+  idle:       'You were signed out because the portal was not used for a while. Please sign in again.',
+  revoked:    'Your account was changed, so you were signed out. Please sign in again.',
+};
+
+/** The login page's words for a reason; unknown or missing reason = the general message. */
+export function sessionEndedMessage(reason, endedBy) {
+  if (reason === 'ended') {
+    const who = typeof endedBy === 'string' ? endedBy.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80) : '';
+    return who ? `Your session was ended by ${who}. Please sign in again.` : 'Your session was ended. Please sign in again.';
+  }
+  return REASON_MESSAGES[reason] || SESSION_ENDED_MESSAGE;
+}
+
 const RETURN_KEY = 'cc-return-to';
 const NOTICE_KEY = 'cc-session-ended';
 
@@ -45,10 +62,10 @@ export function safeReturnPath(p) {
 }
 
 /** Record that the session ended (message + where the user was), without redirecting. */
-export function noteSessionEnded(path = currentAppPath()) {
+export function noteSessionEnded(path = currentAppPath(), { reason, endedBy } = {}) {
   const s = ss();
   if (!s) return;
-  s.setItem(NOTICE_KEY, '1');
+  s.setItem(NOTICE_KEY, reason ? JSON.stringify({ reason: String(reason), endedBy: endedBy ?? null }) : '1');
   const safe = safeReturnPath(path);
   if (safe) s.setItem(RETURN_KEY, safe); else s.removeItem(RETURN_KEY);
 }
@@ -56,19 +73,26 @@ export function noteSessionEnded(path = currentAppPath()) {
 /**
  * The session ended: clear the token, remember the page, go to the login page — once.
  * `withNotice` = false when there was no session to end (no message then).
+ * `reason` / `endedBy` (FS-CC 0d) choose the message on the login page.
  */
-export function endSession({ withNotice = true } = {}) {
+export function endSession({ withNotice = true, reason, endedBy } = {}) {
   if (ending) return;
   if (/^\/login(?:[/?#]|$)/.test(currentAppPath())) { clearToken(); return; }
   ending = true;
-  if (withNotice) noteSessionEnded();
+  if (withNotice) noteSessionEnded(currentAppPath(), { reason, endedBy });
   clearToken();
   sessionNav.go(basePath() + '/login');
 }
 
 /** The login page's one-time message (read on show, cleared with clearSessionNotice). */
 export function peekSessionNotice() {
-  return ss()?.getItem(NOTICE_KEY) === '1' ? SESSION_ENDED_MESSAGE : '';
+  const v = ss()?.getItem(NOTICE_KEY);
+  if (!v) return '';
+  if (v === '1') return SESSION_ENDED_MESSAGE;
+  try {
+    const { reason, endedBy } = JSON.parse(v) || {};
+    return sessionEndedMessage(reason, endedBy);
+  } catch { return SESSION_ENDED_MESSAGE; }
 }
 
 export function clearSessionNotice() {

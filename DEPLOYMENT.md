@@ -385,6 +385,27 @@ docker compose down           # Stops containers, keeps volumes (data preserved)
 docker compose down -v        # Stops containers AND deletes volumes (wipes DB!)
 ```
 
+### Session control (0d) — deploy and rollback
+
+From 0d on, every sign-in has a session row (`login_sessions`, migration 029), and tokens carry its `sid`.
+
+- **Only deploy or roll back when no call is up** (check Live Calls). A backend restart closes every
+  browser-phone relay, and a token from before 0d cannot get a reconnect ticket.
+- **Deploy:** everyone (staff and agents) signs in once. Tokens from before 0d have no session.
+- **Rollback is not free:** the old code ignores `sid`, so a session that was ended or signed out
+  would work again until its token expires (up to 12 h). Right after rolling back, sign everyone
+  out with the existing cut-off:
+
+```bash
+docker compose exec db psql -U fs_cc -d fs_cc -c \
+  "UPDATE users SET sessions_valid_after = now(); UPDATE agents SET sessions_valid_after = now();"
+```
+
+  Everyone then signs in again. The `login_sessions` table can stay; the old code does not read it.
+- **One backend process only:** ending a session disconnects its sockets and closes its browser
+  phone. Both live in memory in the backend process, so do not run more than one backend
+  process (no scaling of `backend`).
+
 ---
 
 ## Production Checklist

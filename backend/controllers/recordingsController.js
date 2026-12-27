@@ -3,6 +3,8 @@ import { pool, query } from '../db/pool.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import { revokeSockets } from '../services/socketRegistry.js';
 import { issuedBeforeCutoff } from '../services/principalService.js';
+import { isStaffSessionOpen } from '../services/loginSessionService.js';
+import { AUTH_UNAVAILABLE } from '../middleware/auth.js';
 import {
   isCallUuid, loadRecordingFor, parseRange,
   getRecordingTickets, recordingSummary, getRecordingDir,
@@ -50,7 +52,7 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets, bas
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
     if (unavailableFor(storage(), rec)) return storageUnavailable(res);
     const kind = download ? 'download' : 'stream';
-    const t = tickets().issue({ callUuid, userId: rec.user.id, kind, durationSec: rec.duration_s, sessionIat: req.user?.iat ?? null });
+    const t = tickets().issue({ callUuid, userId: rec.user.id, kind, durationSec: rec.duration_s, sessionIat: req.user?.iat ?? null, sid: req.user?.sid ?? null });
     res.set('Cache-Control', 'no-store');
     res.json({ url: `/api/recordings/${encodeURIComponent(callUuid.toLowerCase())}/${kind}?t=${encodeURIComponent(t)}` });
   };
@@ -61,7 +63,8 @@ export function makeIssueTicket({ db = query, tickets = getRecordingTickets, bas
 const gone = (res) => Boolean(res.destroyed || res.closed || res.socket?.destroyed);
 
 export function makeServe(kind, { db = query, tickets = getRecordingTickets, audit = writeAudit, baseDir = getRecordingDir,
-  open = openRecording, storage = () => recordingStorageFor({ baseDir: baseDir(), openFile: open }) } = {}) {
+  open = openRecording, storage = () => recordingStorageFor({ baseDir: baseDir(), openFile: open }),
+  sessionOpen = (sid, userId) => isStaffSessionOpen(sid, userId, db) } = {}) {
   return async function serve(req, res) {
     const { callUuid } = req.params;
     const entry = tickets().use(String(req.query?.t ?? ''), { callUuid, kind });
@@ -70,6 +73,14 @@ export function makeServe(kind, { db = query, tickets = getRecordingTickets, aud
     if (!rec || rec.deleted_at || !rec.end_time) return notFound(res);
     // F-1a D3: a ticket from a session that ended (password reset after it was issued) no longer plays.
     if (issuedBeforeCutoff(entry.sessionIat, rec.user.sessions_valid_after)) return notFound(res);
+    // 0d §2a.11: nor one whose sign-in session has ended (signed out, ended, expired, idle).
+    // A database error is 503 auth_unavailable (B8): the session is not known to be over.
+    let sessionIsOpen;
+    try { sessionIsOpen = await sessionOpen(entry.sid, entry.userId); } catch (err) {
+      console.error('[recording] session check failed:', err?.message);
+      return res.status(503).json(AUTH_UNAVAILABLE);
+    }
+    if (!sessionIsOpen) return notFound(res);
     const store = storage();
     if (unavailableFor(store, rec)) return storageUnavailable(res);
     // Opened once through the storage (path guard, no symlinks followed for local files);

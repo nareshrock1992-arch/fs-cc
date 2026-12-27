@@ -28,11 +28,13 @@
 //   agInact    agent token, the agent was deactivated (active = false)
 //   agDel      agent token, the agent was deleted
 //   agReset    agent token issued before the PIN reset (iat < sessions_valid_after)
+//   -- 0d sign-in sessions: a valid, unexpired token from before 0d (no sid claim):
+//   admOld     admin token without sid      agOld      agent token without sid
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const COLUMNS = [
   'anon', 'agent', 'sup', 'rep', 'cas', 'mbc', 'mdi', 'vci', 'val', 'mbh', 'evc', 'admin',
-  'supDel', 'admDem', 'supPerm', 'admReset', 'agInact', 'agDel', 'agReset',
+  'supDel', 'admDem', 'supPerm', 'admReset', 'agInact', 'agDel', 'agReset', 'admOld', 'agOld',
 ];
 
 // One row per access rule. Columns as above.
@@ -41,22 +43,24 @@ export const COLUMNS = [
 //   admDem           → treated as the supervisor the database says (admin routes 403; were H)
 //   supPerm          → the live permissions (PERM_view_reports 403; was H)
 //   agInact / agDel / agReset → 401 session_revoked on every desk route (were H)
-//                             anon agent sup  rep  cas  mbc  mdi  vci  val  mbh  evc  admin | supDel admDem supPerm admReset | agInact agDel agReset
+// 0d added the two "Old" columns: tokens without a session id are refused (401 no_session)
+// where their kind of token is accepted; the other kind keeps its 403.
+//                             anon agent sup  rep  cas  mbc  mdi  vci  val  mbh  evc  admin | supDel admDem supPerm admReset | agInact agDel agReset | admOld agOld
 export const POLICIES = {
-  PUBLIC:                     'H    H     H    H    H    H    H    H    H    H    H    H       H      H      H       H          H       H     H',
+  PUBLIC:                     'H    H     H    H    H    H    H    H    H    H    H    H       H      H      H       H          H       H     H   H      H',
   // recordings stream/download: no login on the route (<audio> can't send it); the handler checks the play ticket.
-  TICKET:                     'H    H     H    H    H    H    H    H    H    H    H    H       H      H      H       H          H       H     H',
-  INTERNAL:                   '401  401   401  401  401  401  401  401  401  401  401  401     401    401    401     401        401     401   401',
-  AGENT:                      '401  H     403  403  403  403  403  403  403  403  403  403     403    403    403     403        401     401   401',
-  STAFF:                      '401  403   H    H    H    H    H    H    H    H    H    H       401    H      H       401        403     403   403',
-  SUPERVISOR:                 '401  403   H    H    H    H    H    H    H    H    H    H       401    H      H       401        403     403   403',
-  ADMIN:                      '401  403   403  403  403  403  403  403  403  403  403  H       401    403    403     401        403     403   403',
-  PERM_view_reports:          '401  403   403  H    403  403  403  403  403  403  403  H       401    403    403     401        403     403   403',
-  PERM_change_agent_state:    '401  403   403  403  H    403  403  403  403  403  403  H       401    403    403     401        403     403   403',
-  PERM_manage_break_codes:    '401  403   403  403  403  H    403  403  403  403  403  H       401    403    403     401        403     403   403',
-  PERM_manage_dispositions:   '401  403   403  403  403  403  H    403  403  403  403  H       401    403    403     401        403     403   403',
-  PERM_view_activity_log:     '401  403   403  403  403  403  403  403  H    403  403  H       401    403    403     401        403     403   403',
-  PERM_manage_business_hours: '401  403   403  403  403  403  403  403  403  H    403  H       401    403    403     401        403     403   403',
+  TICKET:                     'H    H     H    H    H    H    H    H    H    H    H    H       H      H      H       H          H       H     H   H      H',
+  INTERNAL:                   '401  401   401  401  401  401  401  401  401  401  401  401     401    401    401     401        401     401   401   401    401',
+  AGENT:                      '401  H     403  403  403  403  403  403  403  403  403  403     403    403    403     403        401     401   401   403    401',
+  STAFF:                      '401  403   H    H    H    H    H    H    H    H    H    H       401    H      H       401        403     403   403   401    403',
+  SUPERVISOR:                 '401  403   H    H    H    H    H    H    H    H    H    H       401    H      H       401        403     403   403   401    403',
+  ADMIN:                      '401  403   403  403  403  403  403  403  403  403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_view_reports:          '401  403   403  H    403  403  403  403  403  403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_change_agent_state:    '401  403   403  403  H    403  403  403  403  403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_manage_break_codes:    '401  403   403  403  403  H    403  403  403  403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_manage_dispositions:   '401  403   403  403  403  403  H    403  403  403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_view_activity_log:     '401  403   403  403  403  403  403  403  H    403  403  H       401    403    403     401        403     403   403   401    403',
+  PERM_manage_business_hours: '401  403   403  403  403  403  403  403  403  H    403  H       401    403    403     401        403     403   403   401    403',
 };
 
 // Every route the backend serves (method + full path) → its rule.
@@ -70,6 +74,7 @@ export const ROUTES = {
   'POST /api/agent-desk/login':                        'PUBLIC',
   'GET /api/agent-desk/me':                            'AGENT',
   'POST /api/agent-desk/status':                       'AGENT',
+  'POST /api/agent-desk/logout':                       'AGENT',
   'GET /api/agent-desk/queues':                        'AGENT',
   'GET /api/agent-desk/calls':                         'AGENT',
   'GET /api/agent-desk/performance':                   'AGENT',
@@ -105,6 +110,7 @@ export const ROUTES = {
 
   // ── /api/auth ──
   'POST /api/auth/login':                              'PUBLIC',
+  'POST /api/auth/logout':                             'STAFF',
   'GET /api/auth/me':                                  'STAFF',
 
   // ── /api/recordings (mounted before the global requireAuth) ──
