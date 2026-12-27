@@ -38,6 +38,7 @@ import systemHealthRoutes from './routes/systemHealth.js';
 import recordingsRoutes from './routes/recordings.js';
 import settingsRoutes  from './routes/settings.js';
 import qualityRoutes   from './routes/quality.js';
+import securityRoutes  from './routes/security.js';
 import { writeRecordingFiles } from './services/recordingFileService.js';
 import { startRecordingCleanup, stopRecordingCleanup } from './services/recordingCleanup.js';
 import { logRecordingStorage } from './services/recordingStorage.js';
@@ -133,6 +134,7 @@ app.use('/api/schedules', schedulesRoutes);
 app.use('/api/system-health', systemHealthRoutes); // OPS-10, admins only, read-only
 app.use('/api/settings', settingsRoutes);          // M5 recording keep period (admins)
 app.use('/api/quality', qualityRoutes);            // QM1 quality scoring (forms, evaluations, report)
+app.use('/api/security', securityRoutes);          // 0d PR 2a sign-in sessions (scope in the handlers)
 
 // Customer telephony mode (CP3) — read-only, lets the admin UI show or hide the
 // per-agent browser-phone setting. Admin JWT required (requireAuth above).
