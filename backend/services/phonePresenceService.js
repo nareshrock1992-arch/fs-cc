@@ -142,6 +142,7 @@ export function createPhonePresence({
     const was = e.phone;
     clearTimer(e);
     e.pendingOffline = false;
+    e.forgetOnClose = false;      // 0d: a new desk session's phone (an ended one cannot REGISTER)
     e.callEndedInGrace = false;   // phone back in time: the agent records the outcome
     e.outcomeOnCallEnd = false;
     setPhone(agentId, e, 'online');
@@ -158,6 +159,9 @@ export function createPhonePresence({
   function onLost({ agentId }, why) {
     if (relay?.hasSession(agentId)) return; // a newer session (refresh/replacement) is active
     const e = agents.get(agentId);
+    // 0d: the phone of a signed-out agent (last desk session ended) closed after its call —
+    // not a lost phone: forget it, as agentLoggedOut does.
+    if (e?.forgetOnClose) { clearTimer(e); agents.delete(agentId); reloads.delete(agentId); return; }
     if (!e || e.phone === 'none') return;   // never registered: nothing to lose
     startGrace(agentId, lossGraceMs(agentId), why);
   }
@@ -226,6 +230,32 @@ export function createPhonePresence({
     relay?.closeAgent(agentId, 'agent logged out');
   }
 
+  /**
+   * 0d §2a.1-2: the desk sign-in session `sid` ended (by someone, maximum, idle, cut-off or
+   * own sign-out). Only that session's relay is closed — at once when it carries no call,
+   * otherwise after its last call (the relay's own dialogs; hard cap in the relay). Never
+   * cuts a call and never sends a status. Not permissionChanged / agentLoggedOut (§2a.2).
+   * @param {{ lastSession?: boolean }} [opts] true = the agent has no open desk session left
+   *        (they are Logged Out): the phone is then forgotten, not counted as lost.
+   * @returns {'none'|'closed'|'deferred'}
+   */
+  function sessionEnded(agentId, sid, { lastSession = false } = {}) {
+    const ownsRelay = relay?.sessionSid?.(agentId) === sid;
+    if (lastSession && ownsRelay) {
+      const e = agents.get(agentId);
+      if (e) { e.forgetOnClose = true; e.pendingOffline = false; }
+    }
+    const result = relay?.endSession ? relay.endSession(sid) : 'none';
+    if (result === 'closed' && lastSession) {
+      const e = agents.get(agentId);
+      if (e) clearTimer(e);
+      agents.delete(agentId);
+      reloads.delete(agentId);
+    }
+    if (result !== 'none') log('info', `${agentId} sign-in session ended; phone ${result === 'closed' ? 'closed' : 'closes after the call'}`);
+    return result;
+  }
+
   /** Admin changed the agent's browser-phone permission (or mode prevents it). */
   async function permissionChanged(agentId, allowed) {
     emit('agent:webrtc-changed', agentId, { agentId, allowed });
@@ -267,7 +297,7 @@ export function createPhonePresence({
 
   return {
     attach, onRegistered, onLost, onUnregistered, onAgentState, evaluate, expectReload,
-    agentLoggedOut, permissionChanged, startupRecovery,
+    agentLoggedOut, permissionChanged, startupRecovery, sessionEnded,
     getPhoneStatus: (agentId) => agents.get(agentId)?.phone ?? 'none',
     /** True when the agent has phone presence or a live relay session. */
     isTracked: (agentId) => agents.has(agentId) || Boolean(relay?.hasSession(agentId)),

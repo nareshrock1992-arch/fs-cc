@@ -18,6 +18,7 @@ export const PHONE = {
   RECONNECTING: 'reconnecting',
   OFFLINE: 'offline',
   FAILED: 'failed',
+  IN_USE: 'in-use',         // 0d: relay refused (4423) — the agent's other, ended desk is finishing a call
 };
 
 const VIEW = {
@@ -27,6 +28,7 @@ const VIEW = {
   [PHONE.RECONNECTING]: { level: 'warn',  label: 'Phone reconnecting…', detail: 'Connection lost. Reconnecting — calls in progress are not ended.' },
   [PHONE.OFFLINE]:      { level: 'error', label: 'Phone offline', detail: 'The browser phone is offline. You cannot take calls until it reconnects.' },
   [PHONE.FAILED]:       { level: 'error', label: 'Phone sign-in failed', detail: 'Check your SIP password and sign in again.' },
+  [PHONE.IN_USE]:       { level: 'warn',  label: 'Phone in use on another desk', detail: 'Your phone is in use on another desk that is finishing a call. Try Reconnect phone when that call has ended.' },
 };
 
 /**
@@ -38,6 +40,7 @@ export function phonePresence({ allowed, engine, server = 'none' }) {
   const e = engine || {};
   let key;
   if (e.registration === 'registered' && e.connection === 'connected') key = PHONE.REGISTERED;
+  else if (e.account && e.relayInUse) key = PHONE.IN_USE;
   else if (e.connection === 'reconnecting' || (e.account && server === 'grace')) key = PHONE.RECONNECTING;
   else if (server === 'offline') key = PHONE.OFFLINE;
   else if (e.registration === 'failed' || (!e.account && e.error)) key = PHONE.FAILED;
@@ -57,6 +60,7 @@ export function availableBlockedReason(presence) {
     case PHONE.OFFLINE: return 'Your browser phone is offline. Reconnect it before becoming Available.';
     case PHONE.SIGNED_OUT: return 'Sign in to the browser phone before becoming Available.';
     case PHONE.FAILED: return 'Sign in to the browser phone again before becoming Available.';
+    case PHONE.IN_USE: return 'Your phone is in use on another desk that is finishing a call. Reconnect the phone before becoming Available.';
     default: return null;
   }
 }

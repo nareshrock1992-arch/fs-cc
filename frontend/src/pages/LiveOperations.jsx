@@ -27,6 +27,7 @@ import { Drawer, QueueDetail, AgentDetail, CallDetail } from './liveops/Drawer.j
 import { fmtDur, qn, secsSince, timeOf } from './liveops/format.js';
 import { useNow, setClockSkew } from './liveops/clock.js';
 import Elapsed from './liveops/Elapsed.jsx';
+import { pollGate } from '../lib/authHealth.js'; // FS-CC 0d: slow down while the server cannot check sign-ins
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Live Operations — the primary real-time supervisor workspace. It does NOT own
@@ -550,7 +551,7 @@ export default function LiveOperations() {
   useEffect(() => { load(); }, [load]);
 
   // Fallback polling (resilience if a socket event is missed).
-  useEffect(() => { const p = setInterval(load, 6000); return () => clearInterval(p); }, [load]);
+  useEffect(() => { const p = setInterval(pollGate(load), 6000); return () => clearInterval(p); }, [load]);
 
 
   // Debounced socket-driven refetch (union of the two legacy pages' events).

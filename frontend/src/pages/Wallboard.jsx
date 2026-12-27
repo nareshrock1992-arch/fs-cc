@@ -4,6 +4,7 @@ import { ArrowLeft, Settings2, WifiOff, AlertTriangle } from 'lucide-react';
 import { Stats } from '../api/client.js';
 import { fmtPct1, formatTime, useBusinessZone, zoneNote } from '../lib/format.js';
 import { selectQueues, agentsForQueues, wallboardTiles, slBand, mmss } from './wallboard/model.js';
+import { pollGate } from '../lib/authHealth.js'; // FS-CC 0d: slow down while the server cannot check sign-ins
 
 // M2 Part C — Wallboard: full screen for a TV, read-only, refreshes every 5 s.
 // Owner decision 2026-11-23: a supervisor signs in once on the TV browser.
@@ -55,7 +56,7 @@ export default function Wallboard() {
 
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, REFRESH_MS);
+    const t = setInterval(pollGate(refresh), REFRESH_MS);
     const c = setInterval(() => setNow(Date.now()), 1000);
     return () => { clearInterval(t); clearInterval(c); };
   }, [refresh]);

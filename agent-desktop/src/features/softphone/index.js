@@ -14,6 +14,7 @@ export { usePhone } from './usePhone';
 export { isWebrtcEnabled, getSoftphoneEligibility } from './adapters/configAdapter';
 export { describePhoneIndicator } from './adapters/agentStateAdapter';
 export { phoneHasLiveCall } from './presence';
+export { finishOnlyPhone, declineRingingOffer, FINISH_ONLY_REASON, CONFERENCE_BLOCKED_REASON } from './sessionGuard';
 
 /**
  * Log the browser phone out if it was ever started. Called on desk logout.

@@ -29,7 +29,24 @@ function newReqId() {
   seq += 1;
   return `${Date.now().toString(36)}-${seq}`;
 }
+// 0d Renew: the server said this socket's session was replaced by a new one
+// ('session_renewed'). Until the page has the new token, nothing is sent with the old
+// one (the server would refuse it and that must not end the desk).
+const RENEW_WAIT_MS = 10_000;
+let renewPending = false;
+let renewTimer = null;
+let reconnectAfterRenew = false;
+function clearRenewPending() {
+  renewPending = false;
+  if (renewTimer) clearTimeout(renewTimer);
+  renewTimer = null;
+}
+/** The newest token on this page (another tab may have renewed: tabs share localStorage). */
+function latestStoredToken() {
+  try { return localStorage.getItem('agent_token'); } catch { return null; }
+}
 function sendAuthenticate() {
+  if (renewPending) return;
   const reqId = newReqId();
   pending.set(reqId, agentToken);
   socket.emit('agent:authenticate', { token: agentToken, reqId });
@@ -74,10 +91,15 @@ function scheduleAuthRetry() {
 export function authenticateAgent(token) {
   const hadToken = agentToken;
   agentToken = token || null;
+  if (agentToken !== hadToken) { clearRenewPending(); reconnectAfterRenew = false; }
   if (agentToken !== hadToken) cancelAuthRetry();
   // Signed out: answers still on the way are about a session that is over.
   if (!agentToken) pending.clear();
   if (agentToken && socket.connected) sendAuthenticate();
+  // 0d: the server disconnects the socket of an ended session ('io server disconnect'
+  // is never retried by socket.io). A sign-in on this page opens it again; the
+  // 'connect' handler then authenticates with the new token.
+  if (agentToken && agentToken !== hadToken && !socket.connected && typeof socket.connect === 'function') socket.connect();
   // SEC-5: logout → leave the live-event rooms on this open connection.
   if (!agentToken && hadToken && socket.connected) socket.emit('client:deauthenticate');
 }
@@ -87,7 +109,15 @@ socket.on('connect', () => {
   if (agentToken) sendAuthenticate();
 });
 // A new connection signs in again on 'connect'; no retry timer across a reconnect.
-socket.on('disconnect', () => { pending.clear(); cancelAuthRetry(); });
+socket.on('disconnect', (reason) => {
+  pending.clear();
+  cancelAuthRetry();
+  // 0d Renew: the server closed the old session's socket — open it again for the new one.
+  if (reason === 'io server disconnect' && reconnectAfterRenew && agentToken && typeof socket.connect === 'function') {
+    reconnectAfterRenew = false;
+    socket.connect();
+  }
+});
 socket.on('agent:authenticated', (reply) => {
   const { known, token } = takePending(reply);
   if (!known || token === agentToken) cancelAuthRetry();
@@ -95,9 +125,56 @@ socket.on('agent:authenticated', (reply) => {
 // F-1a (D3): the server changed something about this agent and removed the socket
 // from its rooms. Sign the socket in again with the current token: the server
 // decides — 'agent:authenticated' (still allowed) or 'agent:auth-failed' (ended).
-socket.on('client:revoked', () => {
+// 0d: { code:'session_revoked', reason, endedBy? } = THIS session was ended and the
+// server is closing the socket: no re-authenticate, the desk's session-ended path runs
+// at once (a call in progress is kept — see Dashboard/Desk).
+socket.on('client:revoked', (payload) => {
+  // 0d Renew: NOT a session end — sign the socket in with the new token (now, if the page
+  // already has it; else as soon as authenticateAgent(newToken) runs).
+  if (payload && payload.code === 'session_renewed') {
+    if (!agentToken) return;
+    cancelAuthRetry();
+    reconnectAfterRenew = true;
+    const latest = latestStoredToken();
+    if (latest && latest !== agentToken) {
+      agentToken = latest;
+      clearRenewPending();
+      if (socket.connected) sendAuthenticate();
+      return;
+    }
+    renewPending = true;
+    if (renewTimer) clearTimeout(renewTimer);
+    // No new token arrived: ask with whatever is newest, the server decides.
+    renewTimer = setTimeout(() => {
+      renewTimer = null;
+      renewPending = false;
+      const t = latestStoredToken();
+      if (t) agentToken = t;
+      if (agentToken && socket.connected) sendAuthenticate();
+    }, RENEW_WAIT_MS);
+    return;
+  }
+  if (payload && payload.code === 'session_revoked') {
+    if (!agentToken) return; // already signed out on this page
+    cancelAuthRetry();
+    pending.clear();
+    markSessionEnded('session_revoked', { reason: payload.reason, endedBy: payload.endedBy });
+    return;
+  }
   if (agentToken && socket.connected) sendAuthenticate();
 });
+
+/**
+ * 0d in-place sign-in (session time limit): the new token belongs to a NEW session.
+ * Open a fresh connection so this socket is only in the new session's rooms — when
+ * the old session reaches its limit, its revoke does not reach this page.
+ */
+export function renewSocketSession() {
+  reconnectAfterRenew = false; // this fresh connection replaces any reopen after a renew
+  if (typeof socket.disconnect !== 'function' || typeof socket.connect !== 'function') return;
+  if (socket.connected) socket.disconnect();
+  socket.connect();
+}
 // The server refused the current token: the session has ended. The desk handles a
 // call in progress (it is never cut) — see Dashboard/Desk.
 socket.on('agent:auth-failed', (reply) => {

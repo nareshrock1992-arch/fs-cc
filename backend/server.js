@@ -46,6 +46,7 @@ import { startHoursWriter, stopHoursWriter } from './services/hoursFileService.j
 import { writeOverflowFiles } from './services/overflowFileService.js';
 import { syncTts } from './services/ttsService.js';
 import { startPositionAnnouncer } from './services/positionAnnouncer.js';
+import { startSessionJobs, stopSessionJobs, isAgentSessionOpen } from './services/loginSessionService.js';
 
 // CN-4: LOG_FORMAT=json turns every console line into one JSON object (text: unchanged).
 const logFormat = normalizeLogFormat(config.observability.logFormat);
@@ -77,7 +78,8 @@ app.disable('x-powered-by');
 app.use(requestId);                   // CN-4: X-Request-Id on every response, in log lines
 app.use(metrics.middleware);          // CN-4: request count + duration by route template (no-op when off)
 app.use(securityHeaders);
-app.use(cors({ origin: config.cors.origin }));
+// 0d §8: the browsers read the session end time from X-Session-Expires-At (expiry warning).
+app.use(cors({ origin: config.cors.origin, exposedHeaders: ['X-Session-Expires-At'] }));
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
 app.use(requestLogger(config.env, { logFormat }));   // recording tickets (?t=) are blanked in the log
 
@@ -161,6 +163,8 @@ const sipRelay = initSipRelay({
     );
     return rows[0] || null;
   },
+  // 0d §2a.1: the ticket's desk sign-in session must still be open (a database error refuses).
+  checkSession: (sid, agentId) => isAgentSessionOpen(sid, agentId),
 });
 if (sipRelay) console.log(`[sip-relay] enabled on ${RELAY_PATH} (mode ${config.telephony.mode})`);
 
@@ -229,6 +233,8 @@ async function start() {
     syncTts().catch(() => {});
     // "You are caller number N" for queues that have it on.
     startPositionAnnouncer().catch((e) => console.error('[position] could not start:', e.message));
+    // 0d: sign-in sessions — expired / idle every 10 min, ended history clean-up daily.
+    startSessionJobs();
     // After a restart nothing is restored from memory: logged-in browser-phone
     // agents must re-register (with a fresh ticket) within the startup grace.
     if (phonePresence) {
@@ -259,6 +265,7 @@ async function shutdown(signal) {
     phonePresence?.stop();
     stopHoursWriter();
     stopRecordingCleanup();
+    stopSessionJobs();
     if (sipRelay) await sipRelay.close().catch((e) => console.error('[sip-relay] close error:', e.message));
     await new Promise((resolve) => server.close(resolve)); // drain in-flight HTTP
     await pool.end();                                       // close DB pool cleanly

@@ -1,5 +1,4 @@
 import { Server } from 'socket.io';
-import jwt         from 'jsonwebtoken';
 import { ccEvents, isConnected } from './eslService.js';
 import { config } from '../config/index.js';
 import { checkStaff, checkAgent } from './principalService.js';
@@ -8,9 +7,18 @@ import { query } from '../db/pool.js';
 import { canSeeCallerId } from './callerMask.js';
 import { createLiveEventRouter, ROOMS } from './liveEventRouter.js';
 import { tierEvents } from './liveTiers.js';
+import { getSipRelay } from './sipRelayService.js';
+import { endLapsed, verifyToken, EXPIRED_RESULT } from '../middleware/auth.js';
 
 let io = null;
 let router = null;
+
+// 0d: socket sign-ins check the session like an API request (no touch: a socket is not activity).
+function sessionCheckOpts(agent) {
+  const opts = { idleMinutes: config.sessions?.idleMinutes };
+  if (agent) opts.hasLiveCall = (agentId) => Boolean(getSipRelay()?.hasLiveDialog?.(agentId));
+  return opts;
+}
 
 /** Agent ids tiered in a queue (for the content-free queue:changed ping). */
 async function agentsInQueue(queueName) {
@@ -52,14 +60,19 @@ const nextAuth = (socket) => { socket.authSeq = (socket.authSeq || 0) + 1; retur
 /** Leave every live-event room (agent:<id>, supervisors, subscribers, …) and forget who signed in. */
 function leaveLiveRooms(socket) {
   if (socket.agentId) socket.leave(`agent:${socket.agentId}`);
+  if (socket.sid) socket.leave(`session:${socket.sid}`);   // 0d
   socket.leave('supervisors');
   socket.leave(SUBSCRIBERS);
   socket.leave(ROOMS.AGENTS); socket.leave(ROOMS.FULL); socket.leave(ROOMS.MASKED);   // F-1b rooms
   for (const room of [...(socket.rooms || [])]) if (room !== socket.id) socket.leave(room);
   socket.agentId = undefined;
   socket.userId = undefined;
+  socket.sid = undefined;
   socket.isSupervisor = false;
 }
+/** 0d §8: the refusal carries the reason (ended, signed_out, expired, idle, revoked, no_session). */
+const refusal = (result) => ({ code: 'session_revoked', ...(result?.reason ? { reason: result.reason } : {}),
+  ...(result?.endedBy ? { endedBy: result.endedBy } : {}) });
 const cleanReqId = (v) => ((typeof v === 'string' && v.length <= 64) || (Number.isSafeInteger(v)) ? v : undefined);
 /** Emit arguments: the payload plus reqId when the client sent one; no payload at all when both are empty (old replies). */
 function withReqId(reqId, payload) {
@@ -102,28 +115,35 @@ export function initSocket(httpServer, corsOrigin) {
     socket.on('agent:authenticate', async ({ token, reqId } = {}) => {
       if (!token) return;
       const rid = cleanReqId(reqId);
-      let decoded;
-      try {
-        decoded = jwt.verify(token, config.jwt.secret);
-      } catch {
-        return socket.emit('agent:auth-failed', ...withReqId(rid));
+      const v = verifyToken(token, config.jwt.secret);   // 0d §2a.12: HS256 pinned
+      if (!v) return socket.emit('agent:auth-failed', ...withReqId(rid));
+      if (v.expired) {   // 0d B2: past the session maximum → the row is ended, refusal says expired
+        if (v.expired.role !== 'agent') return;
+        nextAuth(socket);
+        endLapsed(EXPIRED_RESULT, { kind: 'agent', agentId: v.expired.agentId, sid: v.expired.sid });
+        leaveLiveRooms(socket);
+        return socket.emit('agent:auth-failed', ...withReqId(rid, refusal(EXPIRED_RESULT)));
       }
+      const { decoded } = v;
       if (decoded.role !== 'agent') return;
       const seq = nextAuth(socket);
       socket.agentId = decoded.agentId;   // so a revoke during the check finds this socket
+      socket.sid = decoded.sid;           // 0d §2a.12: also a session end during the check
       let result;
       try {
-        result = await checkAgent(decoded);
+        result = await checkAgent(decoded, undefined, sessionCheckOpts(true));
       } catch {
         if (socket.authSeq !== seq) return;
         return socket.emit('agent:auth-error', ...withReqId(rid, { code: 'auth_unavailable' }));
       }
       if (socket.authSeq !== seq) return;   // superseded while waiting: discard
       if (!result.ok) {
+        endLapsed(result, { kind: 'agent', agentId: decoded.agentId, sid: decoded.sid });   // §8 Expiry / idle
         leaveLiveRooms(socket);
-        return socket.emit('agent:auth-failed', ...withReqId(rid, { code: 'session_revoked' }));
+        return socket.emit('agent:auth-failed', ...withReqId(rid, refusal(result)));
       }
       const agentId = result.agent.agentId;
+      socket.join(`session:${decoded.sid}`);   // 0d §2.4
       socket.join(`agent:${agentId}`);
       socket.join(ROOMS.AGENTS);   // F-1b: colleague presence only — never `subscribers`
       socket.agentId = agentId;
@@ -142,29 +162,36 @@ export function initSocket(httpServer, corsOrigin) {
     socket.on('supervisor:authenticate', async ({ token, reqId } = {}) => {
       const rid = cleanReqId(reqId);
       if (!token) return socket.emit('supervisor:auth-failed', ...withReqId(rid));
-      let decoded;
-      try {
-        decoded = jwt.verify(token, config.jwt.secret);
-      } catch {
-        return socket.emit('supervisor:auth-failed', ...withReqId(rid));
+      const v = verifyToken(token, config.jwt.secret);   // 0d §2a.12: HS256 pinned
+      if (!v) return socket.emit('supervisor:auth-failed', ...withReqId(rid));
+      if (v.expired) {   // 0d B2
+        if (v.expired.role !== 'admin' && v.expired.role !== 'supervisor') return socket.emit('supervisor:auth-failed', ...withReqId(rid));
+        nextAuth(socket);
+        endLapsed(EXPIRED_RESULT, { kind: 'staff', userId: v.expired.id, sid: v.expired.sid });
+        leaveLiveRooms(socket);
+        return socket.emit('supervisor:auth-failed', ...withReqId(rid, refusal(EXPIRED_RESULT)));
       }
+      const { decoded } = v;
       if (decoded.role !== 'admin' && decoded.role !== 'supervisor') {
         return socket.emit('supervisor:auth-failed', ...withReqId(rid));
       }
       const seq = nextAuth(socket);
       socket.userId = decoded.id;   // so a revoke during the check finds this socket
+      socket.sid = decoded.sid;     // 0d §2a.12: also a session end during the check
       let result;
       try {
-        result = await checkStaff(decoded);
+        result = await checkStaff(decoded, undefined, sessionCheckOpts(false));
       } catch {
         if (socket.authSeq !== seq) return;
         return socket.emit('supervisor:auth-error', ...withReqId(rid, { code: 'auth_unavailable' }));
       }
       if (socket.authSeq !== seq) return;   // superseded while waiting: discard
       if (!result.ok) {
+        endLapsed(result, { kind: 'staff', userId: decoded.id, sid: decoded.sid });
         leaveLiveRooms(socket);
-        return socket.emit('supervisor:auth-failed', ...withReqId(rid, { code: 'session_revoked' }));
+        return socket.emit('supervisor:auth-failed', ...withReqId(rid, refusal(result)));
       }
+      socket.join(`session:${decoded.sid}`);   // 0d §2.4
       socket.join('supervisors');
       socket.join(SUBSCRIBERS);
       // F-1b D1: full caller numbers only for admins and view_caller_id (live from the database).

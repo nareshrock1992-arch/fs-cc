@@ -26,6 +26,11 @@ vi.mock('../../../services/agentSessionService.js', () => ({
 vi.mock('bcryptjs', () => ({ default: { compare: vi.fn().mockResolvedValue(true) } }));
 // Relay lock state for the ticket service (lab 2026-11-24: locked phone looked like a certificate error).
 const relayLock = vi.hoisted(() => ({ value: { locked: false, retryAfterMs: 0 } }));
+// 0d: the desk sign-in session row is written by loginSessionService (own tests).
+vi.mock('../../../services/loginSessionService.js', () => ({
+  createAgentSession: vi.fn(async () => ({ sid: '11111111-1111-4111-8111-111111111111', expiresAt: new Date(Date.now() + 3600_000) })),
+  endAgentSessions: vi.fn(async () => ({ sids: [], lastSession: false, loggedOut: false })), requestIp: () => null,
+}));
 vi.mock('../../../services/sipRelayService.js', () => ({
   getSipRelay: () => ({ authLock: vi.fn(() => relayLock.value) }),
 }));
@@ -44,7 +49,7 @@ function makeRes() {
   };
 }
 const internalOn = { agent_id: 'alice', agent_type: 'internal', webrtc_enabled: true, active: true, contact: '{sip_cid_type=pid}user/1001@pbx.example' };
-const req = (over = {}) => ({ agentId: 'alice', body: {}, params: {}, query: {}, ...over });
+const req = (over = {}) => ({ agentId: 'alice', sessionId: '11111111-1111-4111-8111-111111111111', body: {}, params: {}, query: {}, ...over });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -98,7 +103,8 @@ describe('POST /webrtc/ticket', () => {
       // The SQL is scoped to the authenticated agent only.
       expect(query.mock.calls[0][1]).toEqual(['alice']);
       const store = getTicketStore();
-      expect(store.consume(res.body.ticket)).toEqual({ agentId: 'alice', extension: '1001', kind: 'connect' });
+      // 0d §2a.1: bound to the desk sign-in session too
+      expect(store.consume(res.body.ticket)).toEqual({ agentId: 'alice', extension: '1001', kind: 'connect', sid: '11111111-1111-4111-8111-111111111111' });
       expect(store.consume(res.body.ticket)).toBeNull(); // replay
     });
 

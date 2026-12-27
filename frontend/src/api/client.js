@@ -1,6 +1,12 @@
 import axios from 'axios';
-import { getToken } from '../hooks/useAuth.js';
+import { getToken, setToken } from '../hooks/useAuth.js';
 import { endSession } from '../lib/session.js';
+import { installActivityTracker, isUserActive } from '../lib/userActivity.js';
+import { isServerTrouble, noteServerOk, noteServerTrouble } from '../lib/authHealth.js';
+import { clearSessionExpiry, setSessionExpiry } from '../lib/sessionExpiry.js';
+
+// FS-CC 0d: real key / click / focus input in the last 60 s → `X-User-Active: 1`.
+installActivityTracker();
 
 // VITE_API_URL is baked in at build time:
 //   Dev  (npm run dev):  /api      — Vite proxy forwards /api/* → cc-backend:4000
@@ -13,27 +19,61 @@ export const api = axios.create({
   timeout: 10_000,
 });
 
-// Attach JWT on every request
+// Attach JWT on every request (+ the "someone is using the portal" mark, FS-CC 0d)
 api.interceptors.request.use(cfg => {
   const token = getToken();
-  if (token) cfg.headers.Authorization = `Bearer ${token}`;
+  if (token) {
+    cfg.headers.Authorization = `Bearer ${token}`;
+    if (isUserActive()) cfg.headers['X-User-Active'] = '1';
+  }
   return cfg;
 });
+
+// A request sent with an older token while a new one was stored (own password reset or
+// in-place sign-in returns a fresh token): its answer belongs to the old session.
+// FS-CC 0d Renew: while the in-place sign-in is in flight, the server may already have ended
+// the old session as 'renewed' — a background poll with the old token then gets 401 before
+// the new token is stored. Such a 401 is held, not acted on; when the renew settles it is
+// dropped if a new token was stored, and acted on if the old token is still the one in use.
+let renewingToken = null;
+let held401 = null;
+
+function sentWithOldToken(config) {
+  const sent = config?.headers?.Authorization;
+  const now = getToken();
+  return Boolean(sent && now && sent !== `Bearer ${now}`);
+}
 
 // 401 on an authenticated call = the session has ended (F-1a P2: user removed, demoted,
 // password reset, token expired; older servers send no `code`). lib/session.js clears the
 // token once, remembers the page and shows one message on the login page. The sign-in
 // request itself uses plain axios below, so a wrong password never lands here.
+// FS-CC 0d: 401 `session_revoked` carries `reason` (+ `endedBy`) for the login page's message.
+// 503 `auth_unavailable` and every other 5xx never sign out: the token stays, a short note
+// shows, background polls slow down (lib/authHealth.js).
 api.interceptors.response.use(
-  r => r,
+  r => {
+    noteServerOk();
+    const exp = r?.headers?.['x-session-expires-at'];
+    if (exp && !sentWithOldToken(r.config)) setSessionExpiry(exp);
+    return r;
+  },
   err => {
-    const sent = err.config?.headers?.Authorization;
-    const now = getToken();
-    // A request sent with an older token while a new one was stored (own password reset
-    // returns a fresh token): that 401 is stale, the session is fine.
-    const stale = Boolean(sent && now && sent !== `Bearer ${now}`);
+    const stale = sentWithOldToken(err.config);
     if (err.response?.status === 401 && !stale) {
-      endSession({ withNotice: Boolean(err.config?.headers?.Authorization) });
+      const body = err.response.data || {};
+      const revoked = body.code === 'session_revoked';
+      const ending = {
+        withNotice: Boolean(err.config?.headers?.Authorization),
+        reason:     revoked ? body.reason : undefined,
+        endedBy:    revoked ? body.endedBy : undefined,
+      };
+      if (renewingToken && err.config?.headers?.Authorization === `Bearer ${renewingToken}`) held401 = held401 || ending;
+      else endSession(ending);
+    } else if (isServerTrouble(err)) {
+      noteServerTrouble(err);
+    } else if (err.response) {
+      noteServerOk();          // the server answered (4xx / 500): it can check the sign-in
     }
     return Promise.reject(err);
   }
@@ -41,9 +81,44 @@ api.interceptors.response.use(
 
 // Auth API (no JWT — uses same relative base so proxy handles routing)
 export const Auth = {
-  login: (username, password) =>
-    axios.post(`${API_URL}/auth/login`, { username, password }).then(r => r.data),
+  // `renewToken` (FS-CC 0d "Renew"): the in-place sign-in sends the current token, so the
+  // server ends the old session as 'renewed' instead of leaving it open. The Login page sends none.
+  login: (username, password, renewToken) =>
+    axios.post(`${API_URL}/auth/login`, { username, password },
+      renewToken ? { headers: { Authorization: `Bearer ${renewToken}` } } : undefined).then(r => r.data),
+  // FS-CC 0d: end this session on the server before the token is cleared. Plain axios on
+  // purpose (a 401 here must not start the "session ended" flow); never throws — the
+  // caller clears the token locally whatever happens.
+  logout: async () => {
+    const token = getToken();
+    if (!token) return false;
+    try {
+      await axios.post(`${API_URL}/auth/logout`, null, { headers: { Authorization: `Bearer ${token}` }, timeout: 5000 });
+      return true;
+    } catch { return false; }
+  },
 };
+
+/**
+ * FS-CC 0d Renew — the in-place sign-in: sends the current token with the sign-in, stores the
+ * new token and time limit (no page reload). Throws the sign-in error (wrong password …).
+ */
+export async function renewSession(username, password) {
+  const old = getToken();
+  renewingToken = old; held401 = null;
+  try {
+    const res = await Auth.login(username, password, old);
+    if (!res?.token) throw new Error('Sign-in failed. Please try again.');
+    setToken(res.token);
+    if (res.session?.expiresAt) setSessionExpiry(res.session.expiresAt);
+    else clearSessionExpiry();                       // the next answer brings the new limit
+    return res;
+  } finally {
+    const held = held401;
+    renewingToken = null; held401 = null;
+    if (held && old && getToken() === old) endSession(held);   // not renewed: that 401 was real
+  }
+}
 
 // ---- Users (admin only) ----
 export const Users = {

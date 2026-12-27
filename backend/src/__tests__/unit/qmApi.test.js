@@ -14,10 +14,12 @@ const db = vi.hoisted(() => ({ users: {}, queues: {}, calls: {}, evals: {}, log:
 vi.mock('../../../db/pool.js', () => {
   const run = async (sql, p = []) => {
     db.log.push(sql);
-    if (/FROM users WHERE id = \$1/.test(sql)) return { rows: db.users[p[0]] ? [db.users[p[0]]] : [] };
+    // 0d: the person row carries the token's (open) session
+    const session = { state: 'open', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    if (/FROM users WHERE id = \$1/.test(sql)) return { rows: db.users[p[0]] ? [{ ...db.users[p[0]], session }] : [] };
     // F-1a D3: the desk sign-in is re-checked on every request (agent exists and is active).
-    if (/SELECT agent_id, full_name, active, sessions_valid_after FROM agents WHERE agent_id = \$1/.test(sql)) {
-      return { rows: [{ agent_id: p[0], full_name: 'Agent', active: true, sessions_valid_after: null }] };
+    if (/SELECT agent_id, full_name, active, sessions_valid_after,[\s\S]*FROM agents WHERE agent_id = \$1/.test(sql)) {
+      return { rows: [{ agent_id: p[0], full_name: 'Agent', active: true, sessions_valid_after: null, session }] };
     }
     if (/FROM supervisor_queues sq JOIN queues q ON q.id = sq.queue_id WHERE sq.user_id/.test(sql)) {
       return { rows: (db.queues[p[0]] || []).map((name) => ({ name })) };
@@ -84,8 +86,9 @@ beforeEach(() => {
   vi.mocked(writeAudit).mockClear();
 });
 
-const staff = (id) => `Bearer ${jwt.sign({ id, username: db.users[id].username, role: db.users[id].role, permissions: db.users[id].permissions }, JWT_SECRET)}`;
-const agentTok = (agentId = 'agent_1001') => `Bearer ${jwt.sign({ role: 'agent', agentId, fullName: 'A' }, JWT_SECRET)}`;
+const SID = '11111111-1111-4111-8111-111111111111';
+const staff = (id) => `Bearer ${jwt.sign({ sid: SID, id, username: db.users[id].username, role: db.users[id].role, permissions: db.users[id].permissions }, JWT_SECRET)}`;
+const agentTok = (agentId = 'agent_1001') => `Bearer ${jwt.sign({ sid: SID, role: 'agent', agentId, fullName: 'A' }, JWT_SECRET)}`;
 async function call(method, path, auth, body) {
   const r = await fetch(base + path, { method, headers: { authorization: auth, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text();

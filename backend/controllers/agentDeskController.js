@@ -13,6 +13,9 @@ import { getSipRelay } from '../services/sipRelayService.js';
 import { slaPct } from '../services/metricsSql.js';
 import { writeAudit, staffActor } from '../services/auditService.js';
 import { revokeSockets } from '../services/socketRegistry.js';
+import { createAgentSession, endAgentSessions, requestIp } from '../services/loginSessionService.js';
+import { AUTH_UNAVAILABLE } from '../middleware/auth.js';
+import { renewableSid } from './authController.js';
 
 // Browser-phone permission for response bodies (no secrets).
 function webrtcInfo(agent) {
@@ -73,27 +76,42 @@ export async function agentLogin(req, res) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
+  // 0d §2.2: the desk sign-in session row and the AGENT_SIGN_IN audit are written in one
+  // transaction; if that fails there is no token (never an untracked sign-in).
+  let session;
+  try {
+    session = await createAgentSession(agent, req, {
+      renewFrom: renewableSid(req, (d) => d.role === 'agent' && d.agentId === agent.agent_id) });   // §8 Renew
+  } catch (err) {
+    console.error(`[agentLogin] sign-in session could not be written for ${agent.agent_id}: ${err?.message}`);
+    return res.status(503).json(AUTH_UNAVAILABLE);
+  }
+
   // Session boundary: close any stale session/state event left by a previous
   // unclean logout and start a fresh session, so the Live Agents timer never
   // carries over the previous session's duration. Best-effort — a failure here
   // must not block a valid login (the session-scoped transition logic is a
   // safety net that will still close a cross-session event on the next status).
-  try {
-    await agentSession.startLoginSession(agent.agent_id);
-  } catch (e) {
-    console.warn(`[agentLogin] session reconcile failed for ${agent.agent_id}: ${e.message}`);
+  // 0d §8 Renew: an in-place sign-in of the same desk is not a new login period.
+  if (!session.renewedFrom) {
+    try {
+      await agentSession.startLoginSession(agent.agent_id);
+    } catch (e) {
+      console.warn(`[agentLogin] session reconcile failed for ${agent.agent_id}: ${e.message}`);
+    }
   }
 
+  // 0d §8: { agentId, fullName, role:'agent', sid }, exp = the session's expires_at (AGENT_SESSION_MAX_HOURS).
   const token = jwt.sign(
-    { agentId: agent.agent_id, fullName: agent.full_name, role: 'agent' },
+    { agentId: agent.agent_id, fullName: agent.full_name, role: 'agent', sid: session.sid,
+      exp: Math.floor(session.expiresAt.getTime() / 1000) },
     config.jwt.secret,
-    { expiresIn: '12h' }
+    { algorithm: 'HS256' }
   );
 
-  await writeAudit({ actor: agent.agent_id, actorRole: 'agent', action: 'AGENT_SIGN_IN', entityType: 'agent',
-    entityId: agent.agent_id, newValue: { ip } });
   res.json({
     token,
+    session: { sid: session.sid, expiresAt: session.expiresAt.toISOString(), renewed: Boolean(session.renewedFrom) },
     agent: {
       agent_id:        agent.agent_id,
       full_name:       agent.full_name,
@@ -181,7 +199,8 @@ export async function agentWebrtcTicket(req, res) {
     });
   }
   const store = getTicketStore(config.telephony.ticketTtlMs);
-  const { ticket, expiresInMs } = store.issue({ agentId: rows[0].agent_id, extension: eff.extension, kind });
+  // 0d §2a.1: the ticket is bound to this desk sign-in session (the relay re-checks it).
+  const { ticket, expiresInMs } = store.issue({ agentId: rows[0].agent_id, extension: eff.extension, kind, sid: req.sessionId });
   console.log(`[webrtc] ${kind} ${ticketHint(ticket)} issued for ${rows[0].agent_id}`);
   res.set?.('Cache-Control', 'no-store');
   res.json({
@@ -207,11 +226,15 @@ const VALID_STATUSES = ['Available', 'On Break', 'Logged Out'];
 export const CALL_STATES = ['Receiving', 'In a queue call'];
 
 /** True while the agent has a ringing or connected call (server state only).
- *  A database error answers false (sign-out allowed, as before F-1b): never lock an agent in. */
-export async function agentHasActiveCall(agentId) {
+ *  A database error answers false (sign-out allowed, as before F-1b): never lock an agent in.
+ *  0d B9: with `client` (a transaction holding the agent's locks) the check runs on THAT
+ *  connection, inside a savepoint so an error cannot abort the transaction. */
+export async function agentHasActiveCall(agentId, { client = null } = {}) {
   let rows;
+  const run = client ? (sql, p) => client.query(sql, p) : query;
   try {
-    ({ rows } = await query(
+    if (client) await client.query('SAVEPOINT call_check');
+    ({ rows } = await run(
     `SELECT (a.state = ANY($2::text[])) AS ringing_or_queue_call,
             EXISTS (SELECT 1 FROM calls c
                      WHERE c.agent_id = a.agent_id AND c.end_time IS NULL
@@ -219,8 +242,10 @@ export async function agentHasActiveCall(agentId) {
        FROM agents a WHERE a.agent_id = $1`,
     [agentId, CALL_STATES]
     ));
+    if (client) await client.query('RELEASE SAVEPOINT call_check');
   } catch (err) {
     console.error('[agent-desk] call check failed, sign-out allowed:', err?.message);
+    if (client) { try { await client.query('ROLLBACK TO SAVEPOINT call_check'); } catch { /* the transaction fails on */ } }
     return false;
   }
   return Boolean(rows?.[0]?.ringing_or_queue_call || rows?.[0]?.open_call);
@@ -272,10 +297,7 @@ export async function agentSetStatus(req, res) {
   // in a queue call) or an open call row of this agent (closed by the 30 s ghost reaper).
   // A supervisor can still log the agent out (PUT /api/agents/:id/status, unchanged).
   if (status === 'Logged Out' && await agentHasActiveCall(req.agentId)) {
-    return res.status(409).json({
-      error: 'Finish the call first. You can sign out when the call has ended. If no call is in progress, ask your supervisor to log you out.',
-      code: 'call_in_progress',
-    });
+    return res.status(409).json(CALL_IN_PROGRESS);
   }
 
   try { await cc.agentSetStatus(req.agentId, status); } catch { /* ESL offline — DB is still updated */ }
@@ -303,6 +325,16 @@ export async function agentSetStatus(req, res) {
   }
   try { await agentSession.handleStatusTransition(req.agentId, status, 'agent_self', breakInfo); }
   catch (err) { console.error('[sessions] agentSetStatus transition failed:', err.message); }
+  // 0d §3 item 10: signing out through the status keeps working and also ends this desk's
+  // sign-in session (the status was set above, so the session end does not set it again).
+  if (status === 'Logged Out' && req.sessionId) {
+    try {
+      await endAgentSessions(req.agentId, { sids: [req.sessionId] },
+        { endKind: 'logout', endedBy: req.agentId, endedByIp: requestIp(req), actorRole: 'agent' }, { logout: 'none' });
+      await writeAudit({ actor: req.agentId, actorRole: 'agent', action: 'AGENT_SIGN_OUT', entityType: 'agent',
+        entityId: req.agentId, newValue: { ip: requestIp(req), sid: req.sessionId, via: 'status' } });
+    } catch (err) { console.error('[sessions] desk session end on Logged Out failed:', err.message); }
+  }
 
   if (breakInfo) {
     console.log(`[break] ${req.agentId} On Break (${breakInfo.break_code})`);
@@ -310,6 +342,34 @@ export async function agentSetStatus(req, res) {
 
   res.json({ agent_id: req.agentId, status, break_code: breakInfo?.break_code ?? null,
              break_name: breakInfo?.break_name ?? null });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/agent-desk/logout   (0d §8, §2a.7)
+//   last open desk session + a call up → 409 call_in_progress (F-1b text);
+//   other desk sessions open           → ends this row only, status unchanged;
+//   else                               → ends the row and sets Logged Out (as today's sign-out).
+// The call check is the server's (queue state, open call row, the relay's own dialogs).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const CALL_IN_PROGRESS = {
+  error: 'Finish the call first. You can sign out when the call has ended. If no call is in progress, ask your supervisor to log you out.',
+  code: 'call_in_progress',
+};
+
+export async function agentLogout(req, res) {
+  const sid = req.sessionId;
+  // The "other desks open?" decision is made inside the locked transaction (guardLast runs
+  // only when this would be the last open desk session), on the transaction's own client (B9).
+  // Accepted (B13): a ringing offer (state Receiving) counts as a call here — the agent's own
+  // sign-out is refused with 409 until the offer is answered, declined or times out.
+  const callUp = async (c) => Boolean(getSipRelay()?.hasLiveDialog?.(req.agentId)) || await agentHasActiveCall(req.agentId, { client: c });
+  const out = await endAgentSessions(req.agentId, { sids: [sid] },
+    { endKind: 'logout', endedBy: req.agentId, endedByIp: requestIp(req), actorRole: 'agent' }, { logout: 'self', guardLast: callUp });
+  if (out.refused) return res.status(409).json(CALL_IN_PROGRESS);
+  await writeAudit({ actor: req.agentId, actorRole: 'agent', action: 'AGENT_SIGN_OUT', entityType: 'agent',
+    entityId: req.agentId, newValue: { ip: requestIp(req), sid, logged_out: out.loggedOut, other_desks: !out.lastSession } });
+  res.json({ ok: true, loggedOut: out.loggedOut, otherSessions: !out.lastSession });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -696,6 +756,12 @@ export async function setAgentPin(req, res) {
 
   // Activity log (M2): the fact only, never the PIN.
   await writeAudit({ ...staffActor(req), action: 'AGENT_PIN_SET', entityType: 'agent', entityId: agentId });
+  // 0d §2.4: the desk sign-in sessions end (sessions_valid_after stays as a second guard);
+  // the last one ending sets the agent Logged Out (D-S4); a call in progress continues.
+  try {
+    await endAgentSessions(agentId, { all: true }, { endKind: 'revoked', endReason: 'pin_reset',
+      endedBy: req.user?.username, endedByIp: requestIp(req), actorRole: req.user?.role });
+  } catch (err) { console.error(`[agents] desk sessions of ${agentId} not ended after PIN reset: ${err.message}`); }
   revokeSockets({ agentId }, 'pin_reset');
   res.json({ ok: true, message: `PIN updated for ${agentId}` });
 }

@@ -8,6 +8,7 @@ import EmptyState from '../components/EmptyState.jsx';
 import { Metric, CallsByHour, fmtDur } from './liveops/Panels.jsx';
 import { overallServiceLevel, overallAvgWait, sumToday, qn } from './liveops/model.js';
 import { formatTime, useBusinessZone } from '../lib/format.js';
+import { pollGate } from '../lib/authHealth.js'; // FS-CC 0d: slow down while the server cannot check sign-ins
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dashboard — TODAY's summary (business day). Live, second-by-second supervision
@@ -112,7 +113,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     load();
-    const poll = setInterval(load, 60_000); // daily figures: once a minute is enough
+    const poll = setInterval(pollGate(load), 60_000); // daily figures: once a minute is enough
     return () => clearInterval(poll);
   }, [load]);
   // A finished or abandoned call changes today's totals.

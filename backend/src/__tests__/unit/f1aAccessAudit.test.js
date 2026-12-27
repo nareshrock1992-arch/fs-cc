@@ -8,7 +8,8 @@ import jwt from 'jsonwebtoken';
 const h = vi.hoisted(() => ({ impl: null }));
 vi.mock('../../../db/pool.js', () => ({
   query: vi.fn(async (sql, p) => (h.impl ? h.impl(String(sql), p ?? []) : { rows: [], rowCount: 0 })),
-  pool: { connect: vi.fn() },
+  // 0d: transactions (sign-in session, ending sessions) run on a client that answers like query.
+  pool: { connect: vi.fn(async () => ({ query: async (sql, p) => (h.impl ? h.impl(String(sql), p ?? []) : { rows: [], rowCount: 0 }), release() {} })) },
 }));
 vi.mock('../../../services/eslService.js', () => ({
   cc: {
@@ -19,10 +20,13 @@ vi.mock('../../../services/eslService.js', () => ({
 }));
 vi.mock('../../../services/auditService.js', () => ({
   writeAudit: vi.fn(async () => 1),
+  // 0d: SIGN_IN / AGENT_SIGN_IN are written inside the sign-in transaction; recorded with the others.
+  writeAuditStrict: vi.fn(async (_c, e) => { (globalThis.__strictAudits ||= []).push(e); }),
   staffActor: (req) => ({ actor: req.user?.username, actorRole: req.user?.role }),
 }));
 vi.mock('../../../services/socketRegistry.js', () => ({ revokeSockets: vi.fn(() => 1), registerIO: vi.fn() }));
-vi.mock('../../../services/agentSessionService.js', () => ({ startLoginSession: vi.fn(), handleStatusTransition: vi.fn() }));
+vi.mock('../../../services/agentSessionService.js', () => ({ startLoginSession: vi.fn(), handleStatusTransition: vi.fn(), closeLoginPeriodTx: vi.fn() }));
+import { SID, OPEN, withSid } from '../helpers/sessions.js';
 const presence = vi.hoisted(() => ({ agentLoggedOut: vi.fn(), permissionChanged: vi.fn(async () => {}), isTracked: vi.fn(() => true) }));
 vi.mock('../../../services/phonePresenceService.js', () => ({ getPhonePresence: () => presence, phoneStatusOf: () => 'none' }));
 vi.mock('../../../utils/queueXml.js', () => ({ writeAndReloadXml: vi.fn(), generateCallcenterXml: vi.fn() }));
@@ -55,7 +59,8 @@ const res = () => {
   return r;
 };
 const admin = { id: 1, username: 'admin', role: 'admin', permissions: [], iat: 1_700_000_000 };
-const audits = () => writeAudit.mock.calls.map(([a]) => a);
+const audits = () => [...writeAudit.mock.calls.map(([a]) => a), ...(globalThis.__strictAudits || [])];
+beforeEach(() => { globalThis.__strictAudits = []; });
 const sqlCalls = () => query.mock.calls.map(([s, p]) => ({ sql: String(s), p }));
 const dup = () => Object.assign(new Error('duplicate key'), { code: '23505' });
 
@@ -161,12 +166,12 @@ describe('D3 immediate revocation — middleware reads the person on every reque
   const people = { users: {}, agents: {} };
   const useDb = () => {
     h.impl = (sql, p) => {
-      if (/FROM users WHERE id = \$1/.test(sql)) return { rows: people.users[p[0]] ? [people.users[p[0]]] : [] };
-      if (/FROM agents WHERE agent_id = \$1/.test(sql)) return { rows: people.agents[p[0]] ? [people.agents[p[0]]] : [] };
+      if (/FROM users WHERE id = \$1/.test(sql)) return { rows: people.users[p[0]] ? [{ ...people.users[p[0]], session: OPEN() }] : [] };
+      if (/FROM agents WHERE agent_id = \$1/.test(sql)) return { rows: people.agents[p[0]] ? [{ ...people.agents[p[0]], session: OPEN() }] : [] };
       return { rows: [] };
     };
   };
-  const bearer = (payload, opts = {}) => ({ headers: { authorization: `Bearer ${jwt.sign(payload, JWT_SECRET, opts)}` } });
+  const bearer = (payload, opts = {}) => ({ headers: { authorization: `Bearer ${jwt.sign(withSid(payload), JWT_SECRET, opts)}` } });
   const run = async (mw, req) => { const r = res(); const next = vi.fn(); await mw(req, r, next); return { r, next, req }; };
   const NOW = Math.floor(Date.now() / 1000);
 
@@ -183,7 +188,7 @@ describe('D3 immediate revocation — middleware reads the person on every reque
     people.users[2].permissions = ['view_reports', 'evaluate_calls'];
     const { next, req } = await run(auth.requireAuth, bearer({ id: 2, username: 'sam', role: 'supervisor', permissions: [] }));
     expect(next).toHaveBeenCalledOnce();
-    expect(Object.keys(req.user).sort()).toEqual(['exp', 'iat', 'id', 'permissions', 'role', 'username']);
+    expect(Object.keys(req.user).sort()).toEqual(['exp', 'iat', 'id', 'permissions', 'role', 'sid', 'username']);   // 0d: + sid
     expect(req.user.permissions).toEqual(['view_reports', 'evaluate_calls']);
   });
 
@@ -192,7 +197,7 @@ describe('D3 immediate revocation — middleware reads the person on every reque
     const { r, next } = await run(auth.requireAuth, bearer({ id: 2, username: 'sam', role: 'supervisor', permissions: [] }));
     expect(next).not.toHaveBeenCalled();
     expect(r.statusCode).toBe(401);
-    expect(r.body).toEqual({ error: 'Your session has ended. Please sign in again.', code: 'session_revoked' });
+    expect(r.body).toEqual({ error: 'Your session has ended. Please sign in again.', code: 'session_revoked', reason: 'revoked' });
   });
 
   it('demoted admin → admin route 403 on the next request', async () => {
@@ -214,20 +219,27 @@ describe('D3 immediate revocation — middleware reads the person on every reque
     expect(a.statusCode).toBe(403);
   });
 
-  it('expired or forged token → 401 with the old text and code session_expired; no token → 401 as before', async () => {
-    const e = await run(auth.requireAuth, bearer({ id: 1, role: 'admin', exp: NOW - 10 }));
+  it('expired (no sid) or forged token → 401 with the old text and code session_expired; no token → 401 as before', async () => {
+    const old = jwt.sign({ id: 1, role: 'admin', exp: NOW - 10 }, JWT_SECRET);
+    const e = await run(auth.requireAuth, { headers: { authorization: `Bearer ${old}` } });
     expect(e.r.statusCode).toBe(401);
     expect(e.r.body).toEqual({ error: 'Invalid or expired token', code: 'session_expired' });
+    // 0d B2: an expired token WITH a sid is a session past its maximum
+    const x = await run(auth.requireAuth, bearer({ id: 1, role: 'admin', exp: NOW - 10 }));
+    expect(x.r.statusCode).toBe(401);
+    expect(x.r.body).toMatchObject({ code: 'session_revoked', reason: 'expired' });
     const f = await run(auth.requireAgentAuth, { headers: { authorization: 'Bearer forged' } });
     expect(f.r.body).toEqual({ error: 'Invalid or expired token', code: 'session_expired' });
     const n = await run(auth.requireAuth, { headers: {} });
     expect(n.r.body).toEqual({ error: 'No token provided' });
   });
 
-  it('the database being down fails closed (error handler, no access)', async () => {
+  it('the database being down fails closed (0d: 503 auth_unavailable, no access)', async () => {
     h.impl = () => { throw new Error('db down'); };
-    const { next, req } = await run(auth.requireAuth, bearer({ id: 1, username: 'boss', role: 'admin' }));
-    expect(next).toHaveBeenCalledWith(expect.any(Error));
+    const { next, req, r } = await run(auth.requireAuth, bearer({ id: 1, username: 'boss', role: 'admin' }));
+    expect(next).not.toHaveBeenCalled();
+    expect(r.statusCode).toBe(503);
+    expect(r.body.code).toBe('auth_unavailable');
     expect(req.user).toBeUndefined();
   });
 
@@ -302,7 +314,7 @@ describe('D3 resets end older sessions; P2 sockets re-check on every change', ()
 
   it('own password reset: every older session ends (also one newer than the admin\'s), a fresh token is returned', async () => {
     const NOW = Math.floor(Date.now() / 1000);
-    const me = { id: 1, username: 'admin', role: 'admin', permissions: [], iat: NOW - 3600 };
+    const me = { id: 1, username: 'admin', role: 'admin', permissions: [], iat: NOW - 3600, sid: SID, exp: NOW + 3600 };
     h.impl = (sql) => (/^UPDATE users SET password_hash/.test(sql)
       ? { rows: [{ id: 1, username: 'admin', role: 'admin', permissions: [] }] } : { rows: [] });
     const r = res();
@@ -311,14 +323,14 @@ describe('D3 resets end older sessions; P2 sockets re-check on every change', ()
     expect(cutoff).toBeGreaterThanOrEqual(NOW);           // now, not the admin's own iat
     expect(r.body.ok).toBe(true);
     const fresh = jwt.verify(r.body.token, JWT_SECRET);
-    expect(fresh).toMatchObject({ id: 1, username: 'admin', role: 'admin', permissions: [], iat: cutoff });
+    expect(fresh).toMatchObject({ id: 1, username: 'admin', role: 'admin', permissions: [], iat: cutoff, sid: SID, exp: NOW + 3600 });   // 0d §2a.10: same session
     // the database now says: cut-off = cutoff
-    const db = { 1: { id: 1, username: 'admin', role: 'admin', permissions: [], sessions_valid_after: new Date(cutoff * 1000) } };
+    const db = { 1: { id: 1, username: 'admin', role: 'admin', permissions: [], sessions_valid_after: new Date(cutoff * 1000), session: OPEN() } };
     h.impl = (sql, p) => (/FROM users WHERE id = \$1/.test(sql) ? { rows: db[p[0]] ? [db[p[0]]] : [] } : { rows: [] });
     const tryTok = async (t) => { const x = res(); const n = vi.fn(); await auth.requireAuth({ headers: { authorization: `Bearer ${t}` } }, x, n); return n.mock.calls.length ? 'ok' : x.statusCode; };
     // a session opened AFTER the admin's own one but BEFORE the reset (e.g. with a stolen password)
-    const stolen = jwt.sign({ id: 1, username: 'admin', role: 'admin', iat: cutoff - 5 }, JWT_SECRET);
-    const own = jwt.sign({ id: 1, username: 'admin', role: 'admin', iat: me.iat }, JWT_SECRET);
+    const stolen = jwt.sign({ id: 1, username: 'admin', role: 'admin', iat: cutoff - 5, sid: SID }, JWT_SECRET);
+    const own = jwt.sign({ id: 1, username: 'admin', role: 'admin', iat: me.iat, sid: SID }, JWT_SECRET);
     expect(await tryTok(stolen)).toBe(401);
     expect(await tryTok(own)).toBe(401);
     expect(await tryTok(r.body.token)).toBe('ok');
@@ -391,6 +403,51 @@ describe('D3 resets end older sessions; P2 sockets re-check on every change', ()
     expect(revokeSockets).toHaveBeenCalledWith({ agentId: 'a1' }, 'account_deactivated');
     expect(r.body.status).toBe('Logged Out');
     expect(r.body).not.toHaveProperty('previous_values');
+  });
+
+  it('0d: deactivate ends every desk session row (revoked, reason deactivated) without a second Logged Out', async () => {
+    const SID2 = '22222222-2222-4222-8222-222222222222';
+    const ends = [];
+    const all = [];   // every statement, pool and transaction client
+    h.impl = (sql, p) => {
+      all.push({ sql, p });
+      if (/RETURNING agents\.\*/.test(sql)) return { rows: [{ agent_id: 'a1', full_name: 'Ann', active: false, status: 'Available', previous_values: { agent_id: 'a1', active: true } }] };
+      if (/FROM agents WHERE agent_id = \$1 FOR UPDATE/.test(sql)) return { rows: [{ id: 7, agent_id: 'a1', status: 'Available', state: null }] };
+      if (/SELECT sid FROM login_sessions WHERE agent_pk/.test(sql)) return { rows: [{ sid: SID }, { sid: SID2 }] };
+      if (/^\s*UPDATE login_sessions SET ended_at/.test(sql)) { ends.push({ sql, p }); return { rows: [{ sid: SID }, { sid: SID2 }] }; }
+      return { rows: [] };
+    };
+    const r = res();
+    await agents.updateAgent({ params: { agentId: 'a1' }, body: { active: false }, user: admin }, r);
+    expect(r.statusCode).toBe(200);
+    expect(ends).toHaveLength(1);
+    expect(ends[0].p[0]).toBe(7);                     // all open rows of this agent (no sid filter)
+    expect(ends[0].sql).not.toMatch(/sid = ANY|sid <>/);
+    expect(ends[0].p[1]).toBe('revoked');             // end_kind
+    expect(ends[0].p[2]).toBe(admin.username);        // ended_by
+    expect(ends[0].p[4]).toBe('deactivated');         // end_reason
+    // the session path sets no status (logout 'none'); only the existing deactivate path does, once
+    expect(all.filter(({ sql }) => /UPDATE agents SET status = 'Logged Out', break_code = NULL, break_started_at = NULL, updated_at = now\(\) WHERE id = \$1/.test(sql))).toHaveLength(0);
+    expect(all.filter(({ sql, p }) => /INSERT INTO agent_state_log/.test(sql) && p?.[1] === 'session_ended')).toHaveLength(0);
+    expect(all.filter(({ sql, p }) => /INSERT INTO agent_state_log/.test(sql) && p?.[1] === 'deactivated')).toHaveLength(1);
+    expect(cc.agentSetStatus).toHaveBeenCalledTimes(1);
+    expect(cc.agentSetStatus).toHaveBeenCalledWith('a1', 'Logged Out');
+  });
+
+  it('0d D-S6: only a supervisor\'s On Break is noted for the session-end guard (Available / Logged Out are not)', async () => {
+    const { createSessionEndGuard } = await import('../../../services/sessionEndGuard.js');
+    const guard = () => createSessionEndGuard({ setStatus: vi.fn(async () => '+OK'), audit: vi.fn(), log: { warn() {}, error() {} },
+      db: async () => ({ rows: [{ just_ended: true, has_open: false, staff_break: false }] }) });
+    h.impl = (sql) => (/SELECT status, active FROM agents/.test(sql) ? { rows: [{ status: 'Logged Out', active: true }] } : { rows: [], rowCount: 1 });
+    guard()._reset();
+    for (const status of ['Available', 'Logged Out']) {
+      await agents.setAgentStatus({ params: { agentId: 'a1' }, body: { status }, user: admin }, res());
+    }
+    expect(await guard().onStatusEvent('a1', 'On Break')).toBe(true);    // not noted → the correction runs
+    guard()._reset();
+    await agents.setAgentStatus({ params: { agentId: 'a1' }, body: { status: 'On Break' }, user: admin }, res());
+    expect(await guard().onStatusEvent('a1', 'On Break')).toBe(false);   // noted → left alone
+    guard()._reset();
   });
 
   it('saving an agent that was already inactive sends no Logged Out again', async () => {
@@ -499,6 +556,7 @@ describe('P7 activity log', () => {
   it('staff SIGN_IN and SIGN_IN_FAILED: username, ip, reason — never the password', async () => {
     h.impl = (sql, p) => (/FROM users WHERE username/.test(sql) && p[0] === 'boss'
       ? { rows: [{ id: 1, username: 'boss', password_hash: 'h', role: 'admin', permissions: [] }] } : { rows: [] });
+    // 0d: sign-in answers also carry the session; SIGN_IN carries sid + approximate device
     await authCtl.login({ body: { username: 'Boss', password: 'wrong secret!' }, ip: '10.0.0.9' }, res());
     await authCtl.login({ body: { username: 'nobody', password: 'wrong secret!' }, ip: '10.0.0.9' }, res());
     const ok = res();
@@ -507,14 +565,14 @@ describe('P7 activity log', () => {
     expect(audits()).toEqual([
       { actor: 'boss', actorRole: 'admin', action: 'SIGN_IN_FAILED', entityType: 'user', entityId: 'boss', newValue: { ip: '10.0.0.9', reason: 'wrong_password' } },
       { actor: 'unknown', actorRole: 'unknown', action: 'SIGN_IN_FAILED', entityType: 'user', entityId: 'unknown', newValue: { ip: '10.0.0.9', reason: 'unknown_user' } },
-      { actor: 'boss', actorRole: 'admin', action: 'SIGN_IN', entityType: 'user', entityId: 'boss', newValue: { ip: '10.0.0.9' } },
+      { actor: 'boss', actorRole: 'admin', action: 'SIGN_IN', entityType: 'user', entityId: 'boss', newValue: { ip: '10.0.0.9', sid: ok.body.session.sid, browser: null, os: null, device: null } },
     ]);
     expect(JSON.stringify(audits())).not.toMatch(/wrong secret|correct horse|nobody/);
   });
 
   it('desk AGENT_SIGN_IN and AGENT_SIGN_IN_FAILED — never the PIN', async () => {
     h.impl = (sql, p) => (/FROM agents WHERE LOWER\(agent_id\)/.test(sql) && p[0] === 'a1'
-      ? { rows: [{ agent_id: 'a1', full_name: 'Ann', pin_hash: 'h', active: true, agent_type: 'internal' }] } : { rows: [] });
+      ? { rows: [{ id: 7, agent_id: 'a1', full_name: 'Ann', pin_hash: 'h', active: true, agent_type: 'internal' }] } : { rows: [] });
     await desk.agentLogin({ body: { agent_id: 'a1', pin: '9999' }, ip: '10.0.0.7' }, res());
     await desk.agentLogin({ body: { agent_id: 'zz', pin: '9999' }, ip: '10.0.0.7' }, res());
     const ok = res();
@@ -523,7 +581,7 @@ describe('P7 activity log', () => {
     expect(audits()).toEqual([
       { actor: 'a1', actorRole: 'agent', action: 'AGENT_SIGN_IN_FAILED', entityType: 'agent', entityId: 'a1', newValue: { ip: '10.0.0.7', reason: 'wrong_pin' } },
       { actor: 'unknown', actorRole: 'agent', action: 'AGENT_SIGN_IN_FAILED', entityType: 'agent', entityId: 'unknown', newValue: { ip: '10.0.0.7', reason: 'unknown_user' } },
-      { actor: 'a1', actorRole: 'agent', action: 'AGENT_SIGN_IN', entityType: 'agent', entityId: 'a1', newValue: { ip: '10.0.0.7' } },
+      { actor: 'a1', actorRole: 'agent', action: 'AGENT_SIGN_IN', entityType: 'agent', entityId: 'a1', newValue: { ip: '10.0.0.7', sid: ok.body.session.sid, browser: null, os: null, device: null } },
     ]);
     expect(JSON.stringify(audits())).not.toMatch(/9999|right-pin|zz/);
   });

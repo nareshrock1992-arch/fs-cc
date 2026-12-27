@@ -347,11 +347,14 @@ describe('play tickets', () => {
 });
 
 // ── Access matrix + HTTP (ticket → stream / download, Range, audit) ─────────
-const USERS = { 1: { id: 1, username: 'boss', role: 'admin' }, 2: { id: 2, username: 'sam', role: 'supervisor' },
-  3: { id: 3, username: 'sue', role: 'supervisor' } };
+// 0d: the user rows also answer the sign-in check (open session); play tickets carry the sid.
+const OPEN_S = { state: 'open', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+const USERS = { 1: { id: 1, username: 'boss', role: 'admin', session: OPEN_S }, 2: { id: 2, username: 'sam', role: 'supervisor', session: OPEN_S },
+  3: { id: 3, username: 'sue', role: 'supervisor', session: OPEN_S } };
 function accessDb({ base, recs, sq = [[2, 'sales@default']] }) {
   return vi.fn(async (sql, p) => {
     if (/FROM users WHERE id = \$1/.test(sql)) return { rows: USERS[p[0]] ? [USERS[p[0]]] : [] };
+    if (/FROM login_sessions/.test(sql)) return { rows: p[0] === '11111111-1111-4111-8111-111111111111' ? [{ x: 1 }] : [] };
     if (/FROM call_recordings r JOIN calls c/.test(sql)) return { rows: recs.filter((r) => r.call_uuid === p[0]) };
     if (/FROM supervisor_queues sq JOIN queues q/.test(sql)) return { rows: sq.some(([u, q]) => u === p[0] && q === p[1]) ? [{ x: 1 }] : [] };
     if (/UPDATE call_recordings SET legal_hold/.test(sql)) {
@@ -372,7 +375,7 @@ describe('access matrix and the play / download API', () => {
     });
     r.on('error', reject); if (body) r.write(JSON.stringify(body)); r.end();
   });
-  const tok = (u) => `Bearer ${jwt.sign(u, JWT_SECRET)}`;
+  const tok = (u) => `Bearer ${jwt.sign({ sid: '11111111-1111-4111-8111-111111111111', ...u }, JWT_SECRET)}`;
 
   beforeAll(async () => {
     base = await recDir('api');
@@ -491,7 +494,7 @@ describe('access matrix and the play / download API', () => {
     const fakeRes = (destroyed) => Object.assign(new EventEmitter(), { destroyed, headers: {}, code: null,
       set(k, v) { this.headers[k] = v; return this; }, status(c) { this.code = c; return this; },
       json: vi.fn(), end: vi.fn(), write: vi.fn(), destroy: vi.fn() });
-    const tk = () => tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2 });
+    const tk = () => tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2, sid: '11111111-1111-4111-8111-111111111111' });
 
     const res1 = fakeRes(true);
     await serve({ params: { callUuid: U1 }, query: { t: tk() }, headers: {} }, res1);
@@ -516,7 +519,7 @@ describe('access matrix and the play / download API', () => {
     app2.get('/s/:callUuid', asyncHandler(ctl.makeServe('stream', { db, tickets: () => tickets, audit, baseDir: () => base, open })));
     const srv = app2.listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
     try {
-      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2 });
+      const t = tickets.issue({ callUuid: U1, userId: 1, kind: 'stream', durationSec: 2, sid: '11111111-1111-4111-8111-111111111111' });
       await new Promise((resolve) => {
         const r = http.get({ host: '127.0.0.1', port: srv.address().port, path: `/s/${U1}?t=${t}` }, (res) => {
           res.once('data', () => { r.destroy(); resolve(); });

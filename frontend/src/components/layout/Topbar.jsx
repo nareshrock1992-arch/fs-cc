@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Sun, Moon, ChevronDown, ShieldCheck, LogOut, WifiOff, Menu } from 'lucide-react';
 import { socket, useSocketEvent } from '../../api/socket.js';
+import { Auth } from '../../api/client.js';
 import { useAuth, clearToken } from '../../hooks/useAuth.js';
 import { canOpen } from '../../lib/can.js';
 import { pageMetaFor } from '../../lib/pageMeta.js';
@@ -28,7 +29,14 @@ function AdminMenu({ user }) {
     };
   }, []);
 
-  function logout() {
+  // FS-CC 0d: end this session on the server first; if that call fails the token is
+  // still cleared here (the server ends the session at its time limit anyway).
+  const [signingOut, setSigningOut] = useState(false);
+  async function logout() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setOpen(false);
+    await Auth.logout();
     clearToken();
     navigate('/login', { replace: true });
   }
@@ -89,6 +97,7 @@ function AdminMenu({ user }) {
             <button
               role="menuitem"
               onClick={logout}
+              disabled={signingOut}
               className="w-full flex items-center gap-3 px-4 py-2 text-[0.8125rem]
                 text-danger hover:bg-danger/10 transition-colors text-left"
             >

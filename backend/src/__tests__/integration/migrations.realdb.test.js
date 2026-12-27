@@ -330,24 +330,32 @@ d('fs-cc migrations on a real database', () => {
   it('F-1a D3: password reset writes a whole-second cut-off; an own reset ends older sessions and returns a working token', async () => {
     const users = await import('../../../controllers/usersController.js');
     const { checkStaff } = await import('../../../services/principalService.js');
+    const { createStaffSession } = await import('../../../services/loginSessionService.js');
     const id = (await q(`INSERT INTO users (username, password_hash, role) VALUES ('f1a_reset', 'x', 'supervisor') RETURNING id`))[0].id;
     try {
+      // 0d: tokens carry a sid; the cut-off stays as a second guard on an open session.
+      const { sid, expiresAt } = await createStaffSession({ id, username: 'f1a_reset', role: 'supervisor' }, { headers: {} });
       const res = { status() { return this; }, json(b) { this.body = b; return this; } };
-      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, user: { id: 1, username: 'admin', role: 'admin', iat: 1 } }, res);
+      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, headers: {}, user: { id: 1, username: 'admin', role: 'admin', iat: 1 } }, res);
       expect(res.body).toEqual({ ok: true });
       const [{ cut }] = await q(`SELECT extract(epoch FROM sessions_valid_after)::numeric AS cut FROM users WHERE id = $1`, [id]);
       expect(Number(cut) % 1).toBe(0);
-      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut) - 5 })).ok).toBe(false);
-      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut) })).ok).toBe(true);
+      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut) - 5, sid })).ok).toBe(false);
+      // the admin's reset of someone else ended that user's sessions (0d): re-open one for the next step
+      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut), sid })).reason).toBe('revoked');
+      const again = await createStaffSession({ id, username: 'f1a_reset', role: 'supervisor' }, { headers: {} });
+      expect((await checkStaff({ id, role: 'supervisor', iat: Number(cut), sid: again.sid })).ok).toBe(true);
       // own reset: every older session ends; the fresh token in the answer is accepted
       const iat = Math.floor(Date.now() / 1000) - 100;
-      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, user: { id, username: 'f1a_reset', role: 'supervisor', iat } }, res);
+      await users.resetPassword({ params: { id: String(id) }, body: { password: 'a-long-password' }, headers: {},
+        user: { id, username: 'f1a_reset', role: 'supervisor', iat, sid: again.sid, exp: Math.floor(expiresAt.getTime() / 1000) } }, res);
       const [{ own }] = await q(`SELECT extract(epoch FROM sessions_valid_after)::bigint AS own FROM users WHERE id = $1`, [id]);
       expect(Number(own)).toBeGreaterThan(iat);
-      expect((await checkStaff({ id, role: 'supervisor', iat })).ok).toBe(false);
+      expect((await checkStaff({ id, role: 'supervisor', iat, sid: again.sid })).ok).toBe(false);   // old token, same (kept) session
       const jwt = (await import('jsonwebtoken')).default;
       const { JWT_SECRET } = await import('../../../middleware/auth.js');
-      expect((await checkStaff(jwt.verify(res.body.token, JWT_SECRET))).ok).toBe(true);
+      expect((await checkStaff(jwt.verify(res.body.token, JWT_SECRET))).ok).toBe(true);            // §2a.10: this session kept
+      expect(jwt.verify(res.body.token, JWT_SECRET).sid).toBe(again.sid);
     } finally {
       await q(`DELETE FROM users WHERE id = $1`, [id]);
     }

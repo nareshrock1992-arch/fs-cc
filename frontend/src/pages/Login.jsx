@@ -4,6 +4,7 @@ import { Radio, Eye, EyeOff, LogIn, AlertCircle, Info } from 'lucide-react';
 import { Auth } from '../api/client.js';
 import { setToken } from '../hooks/useAuth.js';
 import { peekSessionNotice, clearSessionNotice, takeReturnPath } from '../lib/session.js';
+import { setSessionExpiry } from '../lib/sessionExpiry.js';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -27,8 +28,9 @@ export default function Login() {
     }
     setLoading(true);
     try {
-      const { token } = await Auth.login(username.trim().toLowerCase(), password);
+      const { token, session } = await Auth.login(username.trim().toLowerCase(), password);
       setToken(token);
+      if (session?.expiresAt) setSessionExpiry(session.expiresAt);   // FS-CC 0d: time-limit warning
       navigate(takeReturnPath(), { replace: true });   // back to the page the session ended on
     } catch (err) {
       const msg = err.response?.data?.error || err.message || 'Login failed.';

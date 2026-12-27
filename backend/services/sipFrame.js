@@ -118,3 +118,20 @@ export function registerExpires(parsed) {
   const e = parsed.headers.expires?.[0];
   return e != null && /^\d+$/.test(e) ? Number(e) : null;
 }
+
+/**
+ * 0d §2a.3: a minimal final response the relay itself answers to a browser request it
+ * refuses (new call or REGISTER on an ended sign-in session), so the browser fails at
+ * once instead of waiting for a timeout. Copies Via (all), From, To (+ a tag), Call-ID
+ * and CSeq of the request (RFC 3261 §8.2.6). Never forwarded to FreeSWITCH.
+ */
+export function buildLocalResponse(parsed, status = 403, reasonPhrase = 'Forbidden') {
+  const h = parsed?.headers || {};
+  const to = h.to?.[0] || '';
+  const toWithTag = /;\s*tag=/i.test(to) ? to : `${to};tag=relay${Math.random().toString(36).slice(2, 10)}`;
+  const lines = [`SIP/2.0 ${status} ${reasonPhrase}`];
+  for (const v of h.via || []) lines.push(`Via: ${v}`);
+  lines.push(`From: ${h.from?.[0] || ''}`, `To: ${toWithTag}`, `Call-ID: ${h['call-id']?.[0] || ''}`,
+    `CSeq: ${h.cseq?.[0] || ''}`, 'Content-Length: 0');
+  return `${lines.join('\r\n')}\r\n\r\n`;
+}

@@ -194,6 +194,20 @@ export async function handleStatusTransition(agentId, newStatus, source, breakIn
 }
 
 /**
+ * 0d §2a.6: the Logged Out part of handleStatusTransition on the CALLER's transaction
+ * (the caller already holds the per-agent advisory lock — taking it again in the same
+ * transaction is a no-op). Closes the open state event and the Live Agents session.
+ * The FreeSWITCH echo that follows finds nothing open (no-op).
+ */
+export async function closeLoginPeriodTx(client, agentId, source) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [agentId]);
+  const openEvent_   = await getOpenEvent(client, agentId);
+  const openSession_ = await getOpenSession(client, agentId);
+  if (openEvent_)   await closeEvent(client, openEvent_.id);
+  if (openSession_) await closeSession(client, openSession_.id, source);
+}
+
+/**
  * Establish a fresh session boundary at agent login. Atomically (per-agent
  * advisory lock + transaction) closes any stale open state event and stale open
  * session left behind by an unclean logout (browser close, crash, network

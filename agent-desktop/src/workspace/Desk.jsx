@@ -12,7 +12,8 @@ import { Section, EmptyState } from '../ui/primitives.jsx';
 import { correlate } from '../interactions/correlate.js';
 import PhoneConsole from './phone/PhoneConsole.jsx';
 import IncomingCallNotification from './phone/IncomingCallNotification.jsx';
-import { PhoneRecoveredPrompt, PhoneDisabledNotice, SessionEndedNotice } from './phone/PhoneNotices.jsx';
+import { PhoneRecoveredPrompt, PhoneDisabledNotice, SessionEndedNotice, AuthUnavailableNotice } from './phone/PhoneNotices.jsx';
+import SessionExpiryBanner from './SessionExpiryBanner.jsx';
 import WrapUpPanel from './WrapUpPanel.jsx';
 import PhoneConnectionStatus from '../shell/PhoneConnectionStatus.jsx';
 import { phonePresence, availableBlockedReason, showRecoveryPrompt, phoneHasLiveCall, PHONE } from '../features/softphone/presence.js';
@@ -51,11 +52,11 @@ export default function Desk({ phone, data, actions, theme, nav }) {
     agent, agentStatus, view, queues, perf, perfLoading, callState, apiOk, socketUp, eslConn,
     breakCodes, currentBreakCfg, toast, recentCalls, recentLoading, dialRequest,
     webrtcAllowed = false, serverPhone = 'none', webrtcRevoked = false, wrapUpSeconds = null,
-    sessionEnded = false,
+    sessionEnded = false, authUnavailable = false, expiresAt = null, sessionEndMessage = null,
   } = data;
   const {
     setView, setToast, setDialRequest, onLogout, onStatusChange, onReturnFromBreak,
-    onPhoneDisabled = () => {}, onSessionEndedIdle = () => {},
+    onPhoneDisabled = () => {}, onSessionEndedIdle = () => {}, onRenewSession = null,
   } = actions;
 
   // Browser phone in use by THIS agent (server decides: mode, switch, internal, active).
@@ -112,7 +113,7 @@ export default function Desk({ phone, data, actions, theme, nav }) {
   // Warn only when the phone really cannot take calls (signed out, failed, offline) —
   // not during a short reconnect, which the 15 s grace covers without any state change.
   const notReachable = usesBrowserPhone && agentStatus === 'Available'
-    && [PHONE.SIGNED_OUT, PHONE.FAILED, PHONE.OFFLINE].includes(presence.key);
+    && [PHONE.SIGNED_OUT, PHONE.FAILED, PHONE.OFFLINE, PHONE.IN_USE].includes(presence.key);
   const blockedReason = usesBrowserPhone ? availableBlockedReason(presence) : null;
   const recovered = usesBrowserPhone && showRecoveryPrompt({ presence, agentStatus, breakCode: agent?.break_code });
   // Keep the console (mute, hold, end call) for a call in progress even after a
@@ -236,7 +237,9 @@ export default function Desk({ phone, data, actions, theme, nav }) {
 
       <ShortcutHelp open={helpOpen} onClose={closeHelp} />
       {showConsole && presence.key === PHONE.REGISTERED && <RingAlertOffer />}
-      {sessionEnded && phoneLive && <SessionEndedNotice />}
+      {sessionEnded && phoneLive && <SessionEndedNotice message={sessionEndMessage} />}
+      {!sessionEnded && authUnavailable && <AuthUnavailableNotice />}
+      {!sessionEnded && onRenewSession && <SessionExpiryBanner expiresAt={expiresAt} onRenew={onRenewSession} />}
       {webrtcRevoked && <PhoneDisabledNotice inCall={callOnPhone} />}
       {recovered && <PhoneRecoveredPrompt onAvailable={onReturnFromBreak} />}
       {notReachable && <NotReachableBanner extension={phone?.eligibility?.extension || agent?.avaya_extension} />}

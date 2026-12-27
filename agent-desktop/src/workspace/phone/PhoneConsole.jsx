@@ -30,6 +30,8 @@ const TONE = /^[0-9*#]$/;
 /** Why the agent cannot dial now (null = can dial). Real phone state only. */
 export function dialBlockedReason(phone, presence = null) {
   if (!phone) return 'The browser phone is not enabled on this desktop.';
+  // 0d: the desk session was ended — the phone only finishes the call already up.
+  if (phone.finishOnly) return phone.finishOnlyReason || 'Your session has ended. New calls are not possible.';
   if (phone.configError) return phone.configError;
   if (!phone.eligibility?.eligible) return phone.eligibility?.reason || 'Browser phone not available for this agent.';
   if (!phone.state?.account) return 'Sign in to the phone to make calls.';
@@ -85,9 +87,13 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
   const conference = phone?.state?.conference;
   const consultTalk =useElapsed(consult?.status === 'active' ? consult.answeredAt : null);
   const showXfer = inCall && !consulting && (xferOpen || xferBusy);
+  // 0d: after the session ended a consult (a NEW call) is not possible; a blind transfer of this call is.
+  const consultBlocked = Boolean(phone?.finishOnly);
+  // 0d: a conference dials a room (a NEW call) — refused after the end, with the reason.
+  const conferenceBlocked = phone?.finishOnly ? (phone.conferenceBlockedReason || phone.finishOnlyReason) : null;
   async function consultNow() {
     const target = xferNumber.replace(DIAL_CHARS, '');
-    if (!target || xferBusy) return;
+    if (!target || xferBusy || consultBlocked) return;
     phone.clearError();
     setXferOpen(false);
     setXferNumber('');
@@ -162,6 +168,10 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
         <div role="alert" className="flex items-start gap-2 px-4 py-2.5 border-b border-status-error/30 bg-status-error/10 text-sm text-status-error">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span className="flex-1">{state.error}</span>
+          {/* 0d: relay refused (4423) — the agent's other, ended desk still finishes a call. */}
+          {state.relayInUse && !phone.finishOnly && (
+            <Button size="sm" className="shrink-0" onClick={() => phone.reconnectNow?.()}>Reconnect phone</Button>
+          )}
           <button type="button" className="text-xs underline shrink-0" onClick={() => phone.clearError()}>Dismiss</button>
         </div>
       )}
@@ -276,7 +286,8 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
         )}
         {ringingHere && (
           <div className="grid grid-cols-2 gap-2">
-            <Button variant="call" size="lg" className="h-12 text-base" onClick={() => phone.answer()}><Phone size={18} /> Answer</Button>
+            <Button variant="call" size="lg" className="h-12 text-base" onClick={() => phone.answer()} disabled={Boolean(phone.finishOnly)}
+              title={phone.finishOnly ? phone.finishOnlyReason : undefined}><Phone size={18} /> Answer</Button>
             <Button variant="danger" size="lg" className="h-12 text-base" onClick={() => phone.reject()}><PhoneOff size={18} /> Reject</Button>
           </div>
         )}
@@ -287,13 +298,18 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
           <div className="grid grid-cols-2 gap-2 mb-2">
             {confMode ? (
               <Button variant="primary" size="lg" className="col-span-2 h-12 text-base" onClick={consultNow}
-                disabled={!xferNumber.replace(DIAL_CHARS, '') || xferBusy}><Users size={18} /> Call colleague</Button>
+                disabled={!xferNumber.replace(DIAL_CHARS, '') || xferBusy || consultBlocked}
+                title={consultBlocked ? phone.finishOnlyReason : undefined}><Users size={18} /> Call colleague</Button>
             ) : (<>
               <Button variant="primary" size="lg" className="h-12 text-base" onClick={transferNow}
                 disabled={!xferNumber.replace(DIAL_CHARS, '') || xferBusy}><ArrowRightLeft size={18} /> Transfer now</Button>
               <Button size="lg" className="h-12 text-base" onClick={consultNow}
-                disabled={!xferNumber.replace(DIAL_CHARS, '') || xferBusy}><Users size={18} /> Consult first</Button>
+                disabled={!xferNumber.replace(DIAL_CHARS, '') || xferBusy || consultBlocked}
+                title={consultBlocked ? phone.finishOnlyReason : undefined}><Users size={18} /> Consult first</Button>
             </>)}
+            {consultBlocked && (
+              <p className="col-span-2 text-xs text-ink-dim" role="status">Your session has ended: you can transfer this call, but not call a colleague first.</p>
+            )}
             <Button size="md" className="col-span-2" disabled={xferBusy}
               onClick={() => { setXferOpen(false); setXferNumber(''); }}>Back to call</Button>
           </div>
@@ -308,8 +324,10 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
             </Button>
             <Button variant="danger" size="lg" className="h-12 text-base" onClick={() => phone.cancelConsult()}
               disabled={consult.completing}><PhoneOff size={18} /> Cancel consult</Button>
-            <Button size="lg" className="col-span-2 h-12 text-base" onClick={() => phone.mergeConference()}
-              disabled={consult.status !== 'active' || consult.completing}><Users size={18} /> Conference all three</Button>
+            <Button size="lg" className="col-span-2 h-12 text-base" onClick={() => { if (!conferenceBlocked) phone.mergeConference(); }}
+              disabled={consult.status !== 'active' || consult.completing || !!conferenceBlocked}
+              title={conferenceBlocked || undefined}><Users size={18} /> Conference all three</Button>
+            {conferenceBlocked && <p className="col-span-2 text-xs text-ink-dim" role="status">{conferenceBlocked}</p>}
           </div>
         )}
         {inCall && !consulting && conference?.status === 'joined' && (
@@ -336,7 +354,9 @@ export default function PhoneConsole({ phone, interaction, dialRequest, presence
         onMute={() => phone.toggleMute()}
         onHold={() => phone.toggleHold()}
         onTransfer={() => { setXferOpen((o) => !(o && !confMode)); setXferMode('transfer'); }}
+        conferenceBlockedReason={conferenceBlocked}
         onConference={() => {
+          if (conferenceBlocked) return;
           if (consulting) { phone.mergeConference(); return; }
           setXferOpen((o) => !(o && confMode)); setXferMode('conference');
         }}

@@ -22,6 +22,8 @@ router.post('/login', createLoginLimiter({ idField: 'agent_id' }), asyncHandler(
 router.use(requireAgentAuth);
 router.get('/me',          asyncHandler(desk.agentMe));
 router.post('/status',     asyncHandler(desk.agentSetStatus));
+// 0d §8: the desk's own Sign out (ends this desk session; F-1b 409 on the last one during a call)
+router.post('/logout',     asyncHandler(desk.agentLogout));
 router.get('/queues',      asyncHandler(desk.agentQueues));
 router.get('/calls',       asyncHandler(desk.agentCalls));
 router.get('/performance', asyncHandler(desk.agentPerformance));

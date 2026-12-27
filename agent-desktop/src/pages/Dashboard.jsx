@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { LayoutDashboard, PhoneCall, Coffee, ListOrdered, ClipboardCheck } from 'lucide-react';
 import { api, notifyPageReload } from '../api/client.js';
-import { socket }         from '../api/socket.js';
-import { isSessionEnded } from '../api/session.js';
+import { socket, authenticateAgent, renewSocketSession } from '../api/socket.js';
+import {
+  isSessionEnded, isAuthUnavailable, onAuthUnavailableChange,
+  getSessionExpiresAt, onSessionExpiryChange, sessionEndedMessage,
+} from '../api/session.js';
 import Desk               from '../workspace/Desk.jsx';
 
 // ── Browser phone (WebRTC) ──────────────────────────────────────────────────
@@ -54,7 +57,13 @@ const OFFER_HOLD_MS  = 120_000;
 const RING_SETTLE_MS = 1_500;
 
 export default function Dashboard({ auth, theme }) {
-  const { agent, logout, updateAgent, sessionEnded = false, finishEndedSession } = auth;
+  const { agent, logout, updateAgent, sessionEnded = false, finishEndedSession, endInfo = null, renewSession } = auth;
+  // 0d: the server could not check the sign-in (503) — shown as "retrying", never a sign-out.
+  const [authUnavailable, setAuthUnavailable] = useState(isAuthUnavailable);
+  useEffect(() => onAuthUnavailableChange(setAuthUnavailable), []);
+  // 0d: when the session reaches its time limit (X-Session-Expires-At / token exp).
+  const [expiresAt, setExpiresAt] = useState(getSessionExpiresAt);
+  useEffect(() => onSessionExpiryChange(setExpiresAt), []);
 
   const [queues,      setQueues]      = useState([]);
   const [perf,        setPerf]        = useState(null);
@@ -368,16 +377,14 @@ export default function Dashboard({ auth, theme }) {
     updateAgent({ webrtc_allowed: false });
   }, [updateAgent]);
 
-  // F-1a (D3): the server ended the session. Called by Desk when no call leg is live
-  // on the browser phone. Signs the phone out WITHOUT asking the server for a status:
-  // with the ended session that request is refused (401), so the desk sends none.
-  // Today the server does NOT set the agent Logged Out on its own (owner decision
-  // pending): mod_callcenter keeps the agent's last status. For a browser-phone agent
-  // the unregister starts the CP3-D phone-presence grace (15 s); after it, an Available
-  // agent is put On Break (PHONE_OFFLINE) by the server. A desk-phone agent keeps the
-  // status (calls can still reach the desk phone). Then the sign-in page shows
-  // the message. A call that is live is never touched: 'busy' → nothing happens now,
-  // Desk calls again when the call is over.
+  // F-1a (D3) / 0d: the server ended the session. Called by Desk when no call leg is live
+  // on the browser phone (a desk-phone agent: at once). Signs the phone out WITHOUT asking
+  // the server for a status: with the ended session that request is refused (401), so the
+  // desk sends none. 0d (D-S4): when the agent's LAST open desk session ends, the SERVER
+  // sets the agent Logged Out in mod_callcenter (a bridged call continues); with another
+  // desk still open nothing changes there. Then the sign-in page shows the message (who
+  // ended it / time limit / idle / signed out elsewhere). A call that is live is never
+  // touched: 'busy' → nothing happens now, Desk calls again when the call is over.
   const finishing = useRef(false);
   const retry = useRef(null);
   const onSessionEndedIdle = useCallback(async () => {
@@ -399,15 +406,34 @@ export default function Dashboard({ auth, theme }) {
   }, [finishEndedSession]);
   useEffect(() => () => clearTimeout(retry.current), []);
 
-  // F-1b D2: ask the server FIRST. During a call it refuses (409 call_in_progress) and the
-  // phone and the call stay up. Other failures (offline, ended session) sign out as before.
+  // F-1b D2 / 0d: ask the server FIRST (POST /agent-desk/logout ends THIS desk session;
+  // on the last one it also sets Logged Out). During a call it refuses (409
+  // call_in_progress) and the phone and the call stay up. Other failures (offline, ended
+  // session) sign out as before. A backend without the endpoint (404): the old way.
   async function handleLogout() {
-    try { await api.setStatus('Logged Out'); } catch (err) {
+    try { await api.logout(); } catch (err) {
       if (err?.code === 'call_in_progress') { setToast(err.message); return; }
+      if (err?.status === 404) {
+        try { await api.setStatus('Logged Out'); } catch (e2) {
+          if (e2?.code === 'call_in_progress') { setToast(e2.message); return; }
+        }
+      }
     }
     await stopSoftphone();
     logout();
   }
+
+  // 0d Renew: sign in again in place before the time limit (same agent id + PIN, the
+  // current token sent along). No reload: the desk and the browser phone stay up — the
+  // server moves the phone's relay to the new session, so the phone is NOT reconnected.
+  // Only the token is replaced; the socket opens a fresh connection for the new session.
+  const renewInPlace = useCallback(async (pin) => {
+    const data = await api.renewLogin(agentId, pin);
+    if (!data?.token) throw new Error('Sign-in failed. Please try again.');
+    renewSession?.(data.token);
+    authenticateAgent(data.token);
+    renewSocketSession();
+  }, [agentId, renewSession]);
 
   async function handleStatusChange(newStatus) {
     updateAgent({ status: newStatus });
@@ -430,19 +456,20 @@ export default function Dashboard({ auth, theme }) {
     agent, agentStatus, view, queues, perf, perfLoading, callState, apiOk, socketUp, eslConn,
     breakCodes, currentBreakCfg, toast, recentCalls, recentLoading, dialRequest,
     webrtcAllowed, serverPhone, webrtcRevoked, wrapUpSeconds: agent?.wrap_up_time ?? null,
-    sessionEnded,
+    sessionEnded, authUnavailable, expiresAt,
+    sessionEndMessage: sessionEnded ? sessionEndedMessage(endInfo, { inCall: true }) : null,
   };
   const deskActions = {
     setView, setToast, setDialRequest,
     onLogout: handleLogout, onStatusChange: handleStatusChange, onReturnFromBreak: handleReturnFromBreak,
-    onPhoneDisabled, onSessionEndedIdle,
+    onPhoneDisabled, onSessionEndedIdle, onRenewSession: renewInPlace,
   };
   const renderDesk = (phone) => <Desk phone={phone} data={deskData} actions={deskActions} theme={theme} nav={NAV} />;
 
   if (!PhoneBridge || !webrtcAllowed) return renderDesk(null);
   return (
     <Suspense fallback={renderDesk(null)}>
-      <PhoneBridge agent={agent}>{renderDesk}</PhoneBridge>
+      <PhoneBridge agent={agent} sessionEnded={sessionEnded}>{renderDesk}</PhoneBridge>
     </Suspense>
   );
 }

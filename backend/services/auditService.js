@@ -47,6 +47,21 @@ export async function writeAudit({ actor, actorRole, action, entityType, entityI
   }
 }
 
+/**
+ * 0d §2.2: the same audit row, but written on a given transaction client and NOT
+ * best-effort — an error is thrown so the caller's transaction (e.g. a sign-in and its
+ * session row) is rolled back as a whole.
+ */
+export async function writeAuditStrict(client, { actor, actorRole, action, entityType, entityId, oldValue, newValue }) {
+  await client.query(
+    `INSERT INTO audit_log
+       (actor, actor_role, action, entity_type, entity_id, old_value, new_value)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`,
+    [actor ?? null, actorRole ?? null, action, entityType, entityId != null ? String(entityId) : null,
+     oldValue != null ? JSON.stringify(oldValue) : null, newValue != null ? JSON.stringify(newValue) : null]
+  );
+}
+
 /** Resolve the actor identity from a staff (requireAuth) request. */
 export function staffActor(req) {
   return { actor: req.user?.username ?? String(req.user?.id ?? 'unknown'), actorRole: req.user?.role ?? 'unknown' };
