@@ -12,6 +12,7 @@ import { createLoginLimiter } from '../middleware/loginLimiter.js';
 import { config } from '../config/index.js';
 import { modeAllowsWebrtc } from '../utils/telephony.js';
 import { createAgentRateLimiter } from '../services/relayTicketStore.js';
+import { agentSessions, agentEndOthers } from '../controllers/sessionsController.js';
 
 const router = Router();
 
@@ -24,6 +25,9 @@ router.get('/me',          asyncHandler(desk.agentMe));
 router.post('/status',     asyncHandler(desk.agentSetStatus));
 // 0d §8: the desk's own Sign out (ends this desk session; F-1b 409 on the last one during a call)
 router.post('/logout',     asyncHandler(desk.agentLogout));
+// 0d PR 2a: my signed-in desks; sign out every other desk (this one stays, status unchanged).
+router.get('/sessions',             asyncHandler(agentSessions));
+router.post('/sessions/end-others', asyncHandler(agentEndOthers));
 router.get('/queues',      asyncHandler(desk.agentQueues));
 router.get('/calls',       asyncHandler(desk.agentCalls));
 router.get('/performance', asyncHandler(desk.agentPerformance));

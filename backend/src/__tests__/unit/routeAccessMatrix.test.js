@@ -91,6 +91,7 @@ vi.mock('../../../controllers/internalController.js', stub('controllers/internal
 vi.mock('../../../controllers/monitorController.js', stub('controllers/monitorController.js'));
 vi.mock('../../../controllers/overflowController.js', stub('controllers/overflowController.js'));
 vi.mock('../../../controllers/qualityController.js', stub('controllers/qualityController.js'));
+vi.mock('../../../controllers/sessionsController.js', stub('controllers/sessionsController.js'));
 vi.mock('../../../controllers/queuesController.js', stub('controllers/queuesController.js'));
 vi.mock('../../../controllers/recordingsController.js', stub('controllers/recordingsController.js'));
 vi.mock('../../../controllers/reportsController.js', stub('controllers/reportsController.js'));
@@ -120,6 +121,7 @@ const R = {
   recordingsRoutes:       (await import('../../../routes/recordings.js')).default,
   settingsRoutes:         (await import('../../../routes/settings.js')).default,
   qualityRoutes:          (await import('../../../routes/quality.js')).default,
+  securityRoutes:         (await import('../../../routes/security.js')).default,
 };
 
 // The mount sequence of server.js (checked against the file below). "inline" = a handler
@@ -146,6 +148,7 @@ const MOUNTS = [
   ['use', '/api/system-health', 'systemHealthRoutes'],
   ['use', '/api/settings', 'settingsRoutes'],
   ['use', '/api/quality', 'qualityRoutes'],
+  ['use', '/api/security', 'securityRoutes'],
   ['get', '/api/telephony/config', 'inline'],
 ];
 

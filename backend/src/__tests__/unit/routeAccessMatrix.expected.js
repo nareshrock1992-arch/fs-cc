@@ -75,6 +75,8 @@ export const ROUTES = {
   'GET /api/agent-desk/me':                            'AGENT',
   'POST /api/agent-desk/status':                       'AGENT',
   'POST /api/agent-desk/logout':                       'AGENT',
+  'GET /api/agent-desk/sessions':                      'AGENT',
+  'POST /api/agent-desk/sessions/end-others':          'AGENT',
   'GET /api/agent-desk/queues':                        'AGENT',
   'GET /api/agent-desk/calls':                         'AGENT',
   'GET /api/agent-desk/performance':                   'AGENT',
@@ -111,6 +113,8 @@ export const ROUTES = {
   // ── /api/auth ──
   'POST /api/auth/login':                              'PUBLIC',
   'POST /api/auth/logout':                             'STAFF',
+  'GET /api/auth/sessions':                            'STAFF',
+  'POST /api/auth/sessions/end-others':                'STAFF',
   'GET /api/auth/me':                                  'STAFF',
 
   // ── /api/recordings (mounted before the global requireAuth) ──
@@ -236,6 +240,11 @@ export const ROUTES = {
   'GET /api/settings/recording':                       'ADMIN',
   'PUT /api/settings/recording':                       'ADMIN',
 
+  // ── /api/security (0d PR 2a: staff only; what each caller sees and may end is checked in the handlers) ──
+  'GET /api/security/sessions':                        'SUPERVISOR',
+  'GET /api/security/sessions/:sid':                   'SUPERVISOR',
+  'POST /api/security/sessions/:sid/end':              'SUPERVISOR',
+  'POST /api/security/people/:kind/:id/end-sessions':  'SUPERVISOR',
   // ── /api/quality (role, permission and queue checked in each handler: qmService.loadStaff) ──
   'GET /api/quality/forms':                            'STAFF',
   'POST /api/quality/forms':                           'STAFF',
