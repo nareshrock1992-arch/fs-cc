@@ -271,6 +271,13 @@ export const BreakCodes = {
 };
 
 // ---- Call outcomes / dispositions (requires manage_dispositions; admin implicit) ----
+// 0d PR 2b: sign-in sessions (Security → Active sessions). The server decides the scope.
+export const Sessions = {
+  list:      (params) => api.get('/security/sessions', { params }).then(r => r.data),
+  end:       (sid, reason) => api.post(`/security/sessions/${encodeURIComponent(sid)}/end`, { reason }).then(r => r.data),
+  endPerson: (kind, id, reason) => api.post(`/security/people/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/end-sessions`, { reason }).then(r => r.data),
+};
+
 export const Activity = {
   list: (params) => api.get('/activity', { params }).then(r => r.data),
 };

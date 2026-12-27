@@ -64,6 +64,7 @@ export const ROUTE_ACCESS = Object.freeze({
   '/quality-forms': 'admin',
   '/quality-forms/:id': 'admin',
   '/users': 'admin',
+  '/security/sessions': 'supervisor',   // 0d: everyone sees at least their own sessions; the server scopes the rest
   '/quality/calls/:callUuid': 'quality',
   '/quality/evaluations/:id': 'quality',
 });

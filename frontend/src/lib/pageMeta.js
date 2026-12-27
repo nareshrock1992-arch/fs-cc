@@ -29,6 +29,7 @@ export const PAGE_META = {
   '/business-hours':         { title: 'Business hours',  description: 'When each team is open, with holidays and closures' },
   '/disposition-codes':      { title: 'Call Outcomes',   description: 'Wrap-up outcomes agents choose after a call' },
   '/users':                  { title: 'User Management', description: 'Admin and supervisor accounts' },
+  '/security/sessions':      { title: 'Active sessions', description: 'Who is signed in, on which device' },
   '/activity-log':           { title: 'Activity Log',    description: 'Who changed what, and when' },
   '/quality-forms':          { title: 'Quality forms',   description: 'The questions supervisors answer when they score a call' },
   '/reports/quality':        { title: 'Quality',         description: 'Call scores by agent, queue, week and question' },

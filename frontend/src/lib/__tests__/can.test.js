@@ -58,7 +58,7 @@ describe('allows / canOpen', () => {
 describe('App.jsx uses the table', () => {
   it('every guarded route in App.jsx has an entry, and the old per-page guards are gone', () => {
     const guarded = [...appSource.matchAll(/guard\('([^']+)'/g)].map((x) => x[1]);
-    expect(guarded.length).toBe(17); // App.jsx routes behind a guard (8 more need only a sign-in)
+    expect(guarded.length).toBe(18); // App.jsx routes behind a guard (8 more need only a sign-in); 0d PR 2b added /security/sessions
     for (const p of guarded) expect([p, p in ROUTE_ACCESS]).toEqual([p, true]);
     expect(appSource).not.toMatch(/function (Admin|Reports|BreakCodes|BusinessHours|Outcomes|Activity|Supervisor)Route/);
     expect(appSource).not.toMatch(/permissions\.includes/);

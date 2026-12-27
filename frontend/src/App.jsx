@@ -18,6 +18,7 @@ const LiveOperations = lazy(() => import('./pages/LiveOperations.jsx'));
 const Reports = lazy(() => import('./pages/Reports.jsx'));
 const AgentPerformanceDashboard = lazy(() => import('./pages/AgentPerformanceDashboard.jsx'));
 const UserManagement = lazy(() => import('./pages/UserManagement.jsx'));
+const ActiveSessions = lazy(() => import('./pages/ActiveSessions.jsx'));
 const BreakCodes = lazy(() => import('./pages/BreakCodes.jsx'));
 const BusinessHours = lazy(() => import('./pages/BusinessHours.jsx'));
 const DispositionCodes = lazy(() => import('./pages/DispositionCodes.jsx'));
@@ -98,6 +99,7 @@ export default function App() {
         <Route path="quality/calls/:callUuid" element={guard('/quality/calls/:callUuid', <EvaluateCall />)} />
         <Route path="quality/evaluations/:id" element={guard('/quality/evaluations/:id', <EvaluationDetail />)} />
         <Route path="users" element={guard('/users', <UserManagement />)} />
+        <Route path="security/sessions" element={guard('/security/sessions', <ActiveSessions />)} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
